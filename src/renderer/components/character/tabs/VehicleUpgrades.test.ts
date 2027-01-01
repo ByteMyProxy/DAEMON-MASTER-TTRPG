@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+// #592: fitting upgrades and drawing from the Family Motorpool on the sheet, and what a vehicle with upgrades is called and worth. Invented data.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, createElement, type ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MotorpoolPanel, VehicleUpgradeLine } from './VehicleUpgrades';
+import { apiClient } from '@/lib/api';
+import { useCombatStore } from '@/state/combatStore';
+import { useInventoryStore } from '@/state/inventoryStore';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { canLeave, salePrice, saleTitle } from '@shared/rules/selling';
+import { UPGRADE_ERRORS } from '@shared/data/vehicleUpgrades';
+import type { CyberpunkCharacter } from '@shared/types/character';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const container = document.createElement('div');
+document.body.appendChild(container);
+let root = createRoot(container);
+afterEach(() => { act(() => { root.unmount(); }); root = createRoot(container); vi.restoreAllMocks(); });
+
+const CAR = { name: 'Tin Groundcar', category: 'Ground Vehicle', cost: 500, availability: 'luxury', description: '[EXAMPLE]' };
+const upgrade = (name: string, rank: number, more: object = {}) => ({ name, kind: 'vehicle-upgrade', rank, fits: ['all'], cost: 1000, availability: 'very_expensive', description: '[EXAMPLE]', ...more });
+beforeEach(() => setCatalogSnapshot({
+  vehicles: [CAR],
+  economy: [{ name: 'a', kind: 'motorpool', from: 1, to: 3, vehicles: ['Tin Groundcar', 'Ghost'] }, { name: 'b', kind: 'motorpool', from: 4, to: 10, vehicles: ['Tin Yacht'] }, upgrade('Horn', 1, { repeat: {} }), upgrade('Sail', 1, { fits: ['sea'] }), upgrade('Crane', 6)],
+} as never));
+
+const row = (id: string, item_category: string, item_name: string, data: object = {}) =>
+  ({ character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', quantity: 1, purchase_price: null, id, item_category, item_name, item_key: `${item_category}:${item_name.toLowerCase()}`, item_data: JSON.stringify(data), equipped: 0, slot: null });
+const nomad = { name: '[EXAMPLE] Vex', role: 'Nomad', role_ability_rank: 3 } as unknown as CyberpunkCharacter;
+const solo = { ...nomad, role: 'Solo' } as CyberpunkCharacter;
+const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === text);
+const click = (text: string) => act(async () => { button(text)!.click(); });
+const show = async (items: unknown[], what: ReactElement) => {
+  useInventoryStore.setState({ characterId: 'c', items, balance: 500, fetchInventory: async () => {} } as never);
+  useCombatStore.setState({ status: null, statusFor: null } as never);
+  await act(async () => { root.render(what); });
+};
+const line = (vehicle: ReturnType<typeof row>, character: CyberpunkCharacter, disabled = false) => createElement(VehicleUpgradeLine, { vehicle: vehicle as never, entry: CAR as never, character, disabled });
+const pick = (value: string) => act(async () => {
+  const s = container.querySelector('select')!;
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(s, value);
+  s.dispatchEvent(new Event('change', { bubbles: true }));
+});
+const post = () => vi.spyOn(apiClient, 'post').mockResolvedValue({} as never);
+
+it('fits an owned upgrade after it was confirmed, and says why one does not fit', async () => {
+  const send = post();
+  const car = row('v', 'vehicles', 'Tin Groundcar');
+  await show([car, row('h', 'gear', 'Horn'), row('s', 'gear', 'Sail'), row('o', 'gear', 'Horn', { on_vehicle: 'v' })], line(car, solo));
+  expect(container.textContent).toContain('groundcar. Upgrades: Horn');
+  expect([...container.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Choose an upgrade', 'Horn', 'Sail']); // neither the fitted one nor the Family's
+  await pick('s');
+  expect(container.textContent).toContain(UPGRADE_ERRORS.WRONG_CLASS);
+  expect(button('Fit')).toBeUndefined();
+  await pick('h');
+  await click('Fit');
+  expect(send).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('It stays on this vehicle for good.');
+  await click('Fit it');
+  expect(send).toHaveBeenCalledWith('/api/inventory/c/vehicles/v/upgrade', { item_id: 'h' });
+});
+
+it('offers the Family\'s upgrades on a vehicle of the Family only, by Moto rank', async () => {
+  const send = post();
+  const car = row('v', 'vehicles', 'Tin Groundcar', { family: true });
+  await show([car], line(car, nomad));
+  expect(container.textContent).toContain('lent by the Nomad Family');
+  await pick('family:Crane');
+  expect(container.textContent).toContain(UPGRADE_ERRORS.RANK);
+  await pick('family:Horn');
+  await click('Fit');
+  expect(container.textContent).toContain('uses up one Moto pick');
+  await click('Fit it');
+  expect(send).toHaveBeenCalledWith('/api/inventory/c/vehicles/v/upgrade', { family: 'Horn' });
+  const own = row('v', 'vehicles', 'Tin Groundcar');
+  await show([own], line(own, nomad));
+  expect(container.querySelector('select')).toBeNull();
+});
+
+it('a refusal is shown', async () => {
+  vi.spyOn(apiClient, 'post').mockRejectedValue(new Error(UPGRADE_ERRORS.REPEAT));
+  const car = row('v', 'vehicles', 'Tin Groundcar');
+  await show([car, row('h', 'gear', 'Horn')], line(car, solo));
+  await pick('h');
+  await click('Fit');
+  await click('Fit it');
+  expect(container.querySelector('[role="alert"]')!.textContent).toBe(UPGRADE_ERRORS.REPEAT);
+});
+
+it('the motorpool: picks left, ranks, what the catalog does not know; nothing for another Role', async () => {
+  const send = post();
+  const panel = (character: CyberpunkCharacter) => createElement(MotorpoolPanel, { character, characterId: 'c' });
+  await show([], panel(solo));
+  expect(container.textContent).toBe('');
+  await show([row('v', 'vehicles', 'Tin Groundcar', { family: true })], panel(nomad));
+  expect(container.textContent).toContain('2 of 3 picks left');
+  expect(container.textContent).toContain('from Moto Rank 4');
+  expect(container.textContent).toContain(UPGRADE_ERRORS.NO_VEHICLE);
+  await click('Take');
+  expect(send).not.toHaveBeenCalled();
+  await click('Take it');
+  expect(send).toHaveBeenCalledWith('/api/inventory/c/motorpool', { vehicle: 'Tin Groundcar' });
+  await show([1, 2, 3].map((n) => row(`v${n}`, 'vehicles', 'Tin Groundcar', { family: true })), panel(nomad));
+  expect(button('Take')!.disabled).toBe(true);
+});
+
+it('a vehicle goes with its upgrades, by name and price; fitted and lent ones do not go alone', () => {
+  const rows = [row('v', 'vehicles', 'Tin Groundcar'), row('a', 'gear', 'Horn', { on_vehicle: 'v' }), row('b', 'gear', 'Crane', { on_vehicle: 'v' }), row('f', 'vehicles', 'Tin Groundcar', { family: true }), row('l', 'gear', 'Horn')];
+  expect(rows.map((r) => saleTitle(r, rows))).toEqual(['Tin Groundcar with 2 upgrades', 'Horn', 'Crane', 'Tin Groundcar', 'Horn']);
+  expect([salePrice(rows[0], rows, () => 7), salePrice(rows[0], rows, (r) => (r.id === 'b' ? null : 7)), salePrice(rows[4], rows, () => 7)]).toEqual([21, null, 7]);
+  expect(rows.filter((r) => canLeave(r, rows)).map((r) => r.id)).toEqual(['v', 'l']);
+});

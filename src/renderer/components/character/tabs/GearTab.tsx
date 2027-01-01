@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
 import { useInventoryStore, type EquipSlot, type InventoryItem } from '@/state/inventoryStore';
-import { getWeaponByName, getCyberwareByName, getAmmunition, getWeapons, getArmor, getProgramByName, getVehicles } from '@shared/data/GameDataLoader';
+import { getWeaponByName, getCyberwareByName, getAmmunition, getWeapons, getArmor, getProgramByName, getVehicles, getEconomy } from '@shared/data/GameDataLoader';
 import type { Weapon, Armor, Cyberware, NetrunnerProgram, Vehicle } from '@shared/types/gamedata';
 import { useCombatStore } from '@/state/combatStore';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -21,6 +21,8 @@ import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { batteryOf, batteryStatus, packBattery, shotsLeft } from '@shared/data/battery';
 import { attachedMelee, endsConcealment, feedWith, fittedOn, underbarrelOf } from '@shared/data/attachments';
+import { MotorpoolPanel, VehicleUpgradeLine } from './VehicleUpgrades';
+import { ON_VEHICLE_KEY, isFamily, onVehicle, upgradeOf } from '@shared/data/vehicleUpgrades';
 import { AttachmentLine } from './AttachmentLine';
 import { WornHostLine } from './WornHostLine';
 import { wornHost } from '@/lib/wornHosts';
@@ -325,6 +327,7 @@ interface InventoryRowProps {
   item: InventoryItem;
   onEquip: (id: string, equipped: boolean, slot?: EquipSlot) => void;
   stats: CyberpunkCharacter['stats'] | undefined;
+  character: CyberpunkCharacter;
   onSell: (item: InventoryItem) => void;
   expanded: boolean;
   onToggle: () => void;
@@ -333,7 +336,7 @@ interface InventoryRowProps {
 
 /** #552: the implant a row is in, or the weapon a round is in (#522) or an attachment is on (#604); its link counts only while that is owned. */
 function useHolderName(item: InventoryItem): string | null {
-  return useInventoryStore((s) => fittedOn(item, s.items)?.item_name ?? s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
+  return useInventoryStore((s) => (fittedOn(item, s.items) ?? onVehicle(item, s.items))?.item_name ?? s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
     || (item.item_category === 'ammunition' && i.id === inWeapon(item.item_data)))?.item_name ?? null);
 }
 
@@ -383,7 +386,7 @@ function useCoat(item: InventoryItem, entry: unknown) {
   }, [item, entry, rows]);
 }
 
-function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
+function InventoryRow({ campaignId, item, stats, character, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
@@ -391,7 +394,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
   // #474: an ammunition purchase records its type and rounds per purchase; show the rounds held
   const holding = isAmmo ? ammoHoldingText(parsed, item.quantity) : null;
   // #474 A5: attachments are fitted, not equipped (the server refuses); no Equip for them or for ammunition
-  const canEquip = isEquippableCategory(effectiveCategory(item), classifyDeckRow(item, getProgramByName) === 'cyberdeck');
+  const canEquip = isEquippableCategory(effectiveCategory(item), classifyDeckRow(item, getProgramByName) === 'cyberdeck') && upgradeOf(item, getEconomy()) === undefined; // #592
   // "Either-slot" armor: may be worn on head or body (player picks the slot); the live catalog entry decides first (#270)
   const armorEntry = useCatalogEntry('armor', item);
   const isShieldItem = shieldRowHp({ item_category: item.item_category, item_data: parsed }) !== null;
@@ -432,6 +435,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
           {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
           {fired && <span className="ml-1.5 text-[10px] text-warning font-mono">(shot: found again after the fight)</span>}
           {readShorted(parsed) && <span className="ml-1.5 text-[10px] text-warning font-mono">(shorted out)</span>}
+          {isFamily(parsed) && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(the Family's)</span>}
           {onTheGround && <span className="ml-1.5 text-[10px] text-warning font-mono">(on the ground)</span>}
           {glove && <span className="ml-1.5 text-[10px] text-neon-cyan font-mono">(on the {glove} arm)</span>}
         </span>
@@ -451,7 +455,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
               ×{item.quantity}{holding !== null && ` (${holding})`}
             </span>
           )}
-          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">{item.item_category === 'weapon-attachments' ? 'On' : 'In'} {holder}</span>}
+          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">{item.item_category === 'weapon-attachments' || parsed[ON_VEHICLE_KEY] !== undefined ? 'On' : 'In'} {holder}</span>}
           {holder !== null && !isShieldItem ? null : isCyberware ? (
             <Button
               variant="ghost"
@@ -536,7 +540,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
               </Button>
             )
           )}
-          {!isCyberware && holder === null && !fired && (
+          {!isCyberware && holder === null && !fired && !isFamily(parsed) && (
             <Button
               variant="ghost"
               size="sm"
@@ -560,6 +564,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
       {frame && <p className={`mx-4 py-1 text-xs ${frame.working ? 'text-muted-foreground' : 'text-warning'}`}>{frameLine(frame)}</p>}
       {expanded && <WornHostLine campaignId={campaignId} item={item} stats={stats} disabled={gmControlled} />}
       {expanded && effectiveCategory(item) === 'weapon' && !host && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
+      {expanded && effectiveCategory(item) === 'vehicles' && <VehicleUpgradeLine vehicle={item} entry={entry as Vehicle | undefined} character={character} disabled={gmControlled} />}
       {expanded && facts?.own?.needsKey && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <KeyLine characterId={item.character_id} weaponId={item.id} isSet={facts.keyed === true} disabled={gmControlled} />
@@ -597,6 +602,7 @@ export function GearTab({ campaignId, ...props }: GearTabProps) {
   return (
     <>
       <GearList {...props} campaignId={campaignId} onSell={(item) => setSelling({ id: item.id, name: item.item_name })} />
+      {props.characterId && <div className="mt-3"><MotorpoolPanel character={props.character} characterId={props.characterId} /></div>}
       {/* Here, not in the list, whose rows change with the sale (#621) */}
       {selling && props.characterId && <SellDialog key={selling.id} item={selling} characterId={props.characterId} campaignId={campaignId} onClose={() => setSelling(null)} />}
     </>
@@ -725,7 +731,7 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
               ) : (
                 sortItems(filteredItems).map(item => (
                   <InventoryRow
-                    stats={character.stats} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    stats={character.stats} character={character} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                 ))
               )}
             </div>
@@ -741,7 +747,7 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
                 ) : (
                   equippedItems.map(item => (
                     <InventoryRow
-                    stats={character.stats} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    stats={character.stats} character={character} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))
                 )}
               </div>
@@ -753,7 +759,7 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
                 <div className="px-2 py-2 space-y-1">
                   {bagItems.map(item => (
                     <InventoryRow
-                    stats={character.stats} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    stats={character.stats} character={character} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))}
                 </div>
               </ScanPanel>

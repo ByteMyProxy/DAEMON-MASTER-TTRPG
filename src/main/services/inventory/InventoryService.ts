@@ -1,7 +1,7 @@
 import { BARTER_ERRORS, tradeText, type Given, type Good } from '../../../shared/rules/barter.js';
 import { CHARGES_KEY, STASIS_BROKEN_KEY, STASIS_ERRORS, chargesLeft, isDeviceBroken, readStasisGear, type StasisGear, type StasisKind } from '../../../shared/combat/stasis.js';
 import { inQuality, otherQualities, pricedAs, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
-import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
+import { isBroken, listPrice, lotSize, salePrice, saleTitle, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
 import { readAmmoEffect, readSenseGuard, type Resisted } from '../../../shared/combat/ammoEffects.js';
 import { readRof } from '../../../shared/combat/attackAction.js';
@@ -89,6 +89,7 @@ import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../..
 import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { hurtHands } from '../../../shared/combat/injuryEffects.js';
+import { FAMILY_KEY, ON_VEHICLE_KEY, UPGRADE_ERRORS, familyProblem, upgradeProblem, isFamily, isUpgradeRow, motorpool, onVehicle, upgradeKey, upgradeOf, upgradesByVehicle, upgradesOn, vehicleClass } from '../../../shared/data/vehicleUpgrades.js';
 import { VEHICLE_TARGET_ERRORS } from '../../../shared/combat/vehicleTarget.js';
 import { DRIVING_ERRORS, vehicleLabel, vehicleMove } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
@@ -116,7 +117,7 @@ import {
   type LooseArm,
 } from '../../../shared/data/quickChange.js';
 import { foreignLocks, readHardware } from '../../../shared/netrunning/hardware.js';
-import { dedupNameKey, type NetrunnerProgram, type Skill, type Weapon } from '../../../shared/types/gamedata.js';
+import { dedupNameKey, type NetrunnerProgram, type Skill, type Vehicle, type Weapon } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
@@ -648,8 +649,10 @@ export class InventoryService {
   private worth(item: InventoryItem): Worth {
     // #553: an option goes with the shield in it, so a destroyed one breaks the sale
     const inside = item.item_category === 'cyberware' && cameWith(item.item_data) ? this.shieldThatGoes(item.character_id, item.id) : undefined;
+    const priceOf = (row: InventoryItem): number | null => listPrice(row, pricedAs(parseJsonObject(row.item_data), this.gameDataService.getItemByKey(row.item_key)?.item ?? null, this.economy()));
+    const rows = this.getInventory(item.character_id);
     return {
-      name: saleName(item), quantity: item.quantity, lot: lotSize(item), price: listPrice(item, pricedAs(parseJsonObject(item.item_data), this.gameDataService.getItemByKey(item.item_key)?.item ?? null, this.economy())),
+      name: saleTitle(item, rows), price: salePrice(item, rows, priceOf), quantity: item.quantity, lot: lotSize(item),
       broken: isBroken(item) || (inside !== undefined && isBroken(inside)),
     };
   }
@@ -696,6 +699,8 @@ export class InventoryService {
       if (item.item_category === 'cyberware' && item.equipped === 1) {
         throw new ValidationError('Uninstall cyberware before selling');
       }
+      if (isFamily(item.item_data) || upgradesOn(item.id, this.getInventory(characterId)).some((on) => isFamily(on.item_data))) throw new ValidationError(UPGRADE_ERRORS.FAMILY); // #592
+      if (onVehicle(item, this.getInventory(characterId))) throw new ValidationError(UPGRADE_ERRORS.FIXED);
       const kept = keptByWearing(item, this.getInventory(characterId)); // #609
       if (kept) throw new ValidationError(kept);
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
@@ -716,6 +721,7 @@ export class InventoryService {
         const fitted = attachmentsByWeapon(this.getInventory(characterId)).get(item.id) ?? [];
         if (fitted.some((on) => fittingHours(this.attachmentItem(on)) > 0)) throw new ValidationError(FIT_ERRORS.HOUR_FIRST); // #605
         for (const on of fitted) this.takeOff(characterId, on);
+        if (item.item_category === 'vehicles') for (const on of upgradesOn(item.id, this.getInventory(characterId))) this.deleteRow(characterId, on.id); // #592: they go with it
       }
       // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
       const inside = this.heldBy(characterId, item.id);
@@ -841,6 +847,7 @@ export class InventoryService {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
     if (equipped && item.item_category === 'vehicles') throw new ValidationError(VEHICLE_ERRORS.EQUIP);
+    if (equipped && upgradeOf(item, this.economy())) throw new ValidationError(UPGRADE_ERRORS.EQUIP); // #592
     const host = this.wornHostOf(item);
     if (host || gloveSide(item) !== null) return this.wear(characterId, item, host?.kind ?? 'arm', equipped, forcedSlot, run?.deck);
     if (isSide(forcedSlot)) throw new ValidationError(WORN_ERRORS.NO_ARM);
@@ -2737,10 +2744,86 @@ export class InventoryService {
   }
 
   getVehicles(characterId: string): VehicleView[] {
-    return this.getInventory(characterId).flatMap((row) => {
+    const rows = this.getInventory(characterId);
+    const fitted = upgradesByVehicle(rows);
+    return rows.flatMap((row) => {
       const state = this.vehicleStateOf(row);
-      return state ? [{ inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state, move: vehicleMove(row.item_data, this.vehicleRow(row)) }] : [];
+      return state ? [{ inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state, move: vehicleMove(row.item_data, this.vehicleRow(row)),
+        upgrades: (fitted.get(row.id) ?? []).map((on) => ({ id: on.id, name: on.item_name })), ...(isFamily(row.item_data) ? { family: true as const } : {}) }] : [];
     }).slice(0, MAX_REPAIR_ROWS);
+  }
+
+  /** #592: what the character row says; the Family looks at Role and rank only. */
+  private characterData(characterId: string): object | null {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    if (!row) throw new NotFoundError('Character');
+    return parseJsonObject(row.data);
+  }
+
+  /**
+   * #592 (Core PDF p.162-166): an upgrade goes onto a vehicle for good: one the character has (`item_id`, whoever they are), or one from the
+   * Nomad's Family (`family`: its name), for a Family vehicle only, free, and one of the picks of their Moto rank. Every refusal comes before
+   * the first write; time and place are the caller's.
+   */
+  upgradeVehicle(characterId: string, vehicleId: string, from: { item_id: string } | { family: string }): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const vehicle = this.ownRow(characterId, vehicleId);
+      if (vehicle.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
+      const [rows, economy] = [this.getInventory(characterId), this.economy()];
+      const item = 'item_id' in from ? this.ownRow(characterId, from.item_id) : undefined;
+      if (item && onVehicle(item, rows)) throw new ConflictError(UPGRADE_ERRORS.ON_IT);
+      const upgrade = item ? upgradeOf(item, economy) : economy.filter(isUpgradeRow).find((r) => 'family' in from && r.name === from.family);
+      if (!upgrade) throw new ConflictError(UPGRADE_ERRORS.NO_UPGRADE);
+      if (!item) {
+        const problem = familyProblem(this.characterData(characterId), upgrade.rank, rows) ?? (isFamily(vehicle.item_data) ? null : UPGRADE_ERRORS.NOT_FAMILY);
+        if (problem) throw new ConflictError(problem);
+      }
+      if (item && isFamily(item.item_data) && !isFamily(vehicle.item_data)) throw new ConflictError(UPGRADE_ERRORS.NOT_FAMILY);
+      const live = this.vehicleRow(vehicle);
+      const problem = upgradeProblem(upgrade, { name: String(live?.name ?? vehicle.item_name), kind: vehicleClass(vehicle.item_name, vehicle.item_data, live) }, upgradesOn(vehicleId, rows).map((r) => upgradeOf(r, economy)?.name ?? r.item_name));
+      if (problem) throw new ConflictError(problem);
+      const placed = (json: string): string => {
+        const itemJson = JSON.stringify({ ...parseJsonObject(json), [ON_VEHICLE_KEY]: vehicleId });
+        assertItemDataCap(itemJson);
+        return itemJson;
+      };
+      this.splitStack(characterId, vehicle); // a row from before #587 can hold several
+      if (item) {
+        const itemJson = placed(item.item_data);
+        this.splitStack(characterId, item);
+        this.setItemData(characterId, item.id, itemJson);
+      } else {
+        const line = this.familyLine(upgradeKey(upgrade.name));
+        this.receive(characterId, [{ ...line, itemJson: placed(line.itemJson) }], `${upgrade.name} from the Nomad Family`);
+      }
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** #592 (Core PDF p.162-163): a stock vehicle, with the fewest rooms, of the motorpool a Nomad's rank reaches. It stays the Family's. */
+  drawFamilyVehicle(characterId: string, printed: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const entry = motorpool(this.economy(), this.gameDataService.getAll().vehicles as Vehicle[]).find((e) => e.printed === printed);
+      const problem = familyProblem(this.characterData(characterId), entry?.from ?? 1, this.getInventory(characterId));
+      if (problem) throw new ConflictError(problem);
+      if (!entry) throw new ConflictError(UPGRADE_ERRORS.NO_TABLE);
+      if (!entry.vehicle) throw new ConflictError(UPGRADE_ERRORS.NO_VEHICLE);
+      const line = this.familyLine(`vehicles:${entry.vehicle.name.toLowerCase()}`);
+      this.receive(characterId, [line], `${line.name} from the Family Motorpool`);
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** One item the Family lends: no price was paid, and it is marked as theirs. */
+  private familyLine(key: string): ItemLine {
+    const hit = this.gameDataService.getItemByKey(key);
+    if (!hit) throw new ConflictError(UPGRADE_ERRORS.NO_VEHICLE);
+    const sold = isPerRoomVehicle(hit) ? withRooms(hit, minRooms(hit.item) ?? undefined) : hit;
+    if (typeof sold === 'string') throw new ConflictError(sold);
+    const line = catalogLine(key, sold, 1);
+    const itemJson = JSON.stringify({ ...parseJsonObject(line.itemJson), [FAMILY_KEY]: true });
+    assertItemDataCap(itemJson);
+    return { ...line, itemJson, price: null };
   }
 
   /**
@@ -4020,6 +4103,12 @@ export class InventoryService {
           const free = withoutKey(place.item_data!, IN_OPTION_KEY);
           const copy = typeof option === 'string' ? idOf.get(option) : undefined;
           place.item_data = copy === undefined ? free : JSON.stringify({ ...parseJsonObject(free), [IN_OPTION_KEY]: copy });
+        }
+        const vehicle = ownValue(parseJsonObject(place.item_data), ON_VEHICLE_KEY); // #592
+        if (vehicle !== undefined) {
+          const free = withoutKey(place.item_data!, ON_VEHICLE_KEY);
+          const copy = typeof vehicle === 'string' ? idOf.get(vehicle) : undefined;
+          place.item_data = copy === undefined ? free : JSON.stringify({ ...parseJsonObject(free), [ON_VEHICLE_KEY]: copy });
         }
         const gun = place.item_data === null ? null : fittedOn({ ...item, item_data: place.item_data }, guns); // #604
         if (gun) place.item_data = JSON.stringify({ ...parseJsonObject(place.item_data!), [ATTACHED_KEY]: idOf.get(gun.id) });

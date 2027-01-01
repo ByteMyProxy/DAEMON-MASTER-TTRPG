@@ -16,6 +16,7 @@ import { CLASSIFY_PROMPT_MAX_BYTES, classificationGate, reserveClassifyCalls } f
 import { LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES } from '../recovery/caps.js';
 import { classifyItem, planClassifyBatches, type ClassifyPlan } from './classifyBatches.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
+import { upgradeRuleText } from '../../../shared/data/vehicleUpgrades.js';
 import { CHARACTER_STATS } from '../../../shared/data/catalogGuards.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 
@@ -1178,11 +1179,13 @@ export class VectorizationService {
           : r.kind === 'market-type' ? `d6 ${r.roll}: ${r.name}. ${r.description}`
           : r.kind === 'service' ? `${r.name}: ${r.cost}eb${r.treatment_dv !== undefined ? ' for the whole hospital visit, by its hardest treatment' : ''}`
           : r.kind === 'weapon-quality' ? `A weapon of ${r.cost}eb: Poor Quality ${r.poor}eb, Excellent Quality ${r.excellent}eb`
+          : r.kind === 'motorpool' ? `Moto Rank ${r.from}-${r.to}: ${r.vehicles.join(', ')}`
+          : r.kind === 'vehicle-upgrade' ? `${r.name}, from Moto Rank ${r.rank}, ${r.cost}eb on the open market, for ${upgradeRuleText(r)}`
           : r.kind === 'job-pay' ? `${r.name}: ${r.pay}eb per person. ${r.description}`
           : r.kind === 'hustle' ? `${r.role}, by d6: ${r.results.map((e, i) => `${i + 1} ${e.text} ${r.bands.map((b, k) => `Rank ${b.from}-${b.to} ${e.pay[k]}eb`).join(', ')}`).join('; ')}`
           : r.kind === 'market-stock' ? `${r.goods}: ${r.entries.map((e) => `${e.from}-${e.to} ${e.text}`).join('; ')}`
           : `${r.who === 'exec' ? 'An Exec' : 'Everyone else'} starts in: ${r.housing}, Lifestyle ${r.lifestyle}`);
-        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle', 'corporate-home': 'Homes a Corporation gives an Exec, by Teamwork rank', operator: 'What a Fixer can source, by Operator rank', 'market-type': 'Night Market generator: goods, by d6', 'market-stock': 'Night Market generator: what the shelves have, by d100', 'job-pay': 'What a job pays per person, by danger', hustle: 'The weekly hustle: what a free week of work pays, by Role and Role Ability rank', service: 'Services and entertainment: what they cost', 'weapon-quality': 'Weapons of Poor and Excellent Quality: cost by the standard price' };
+        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle', 'corporate-home': 'Homes a Corporation gives an Exec, by Teamwork rank', operator: 'What a Fixer can source, by Operator rank', 'market-type': 'Night Market generator: goods, by d6', 'market-stock': 'Night Market generator: what the shelves have, by d100', 'job-pay': 'What a job pays per person, by danger', hustle: 'The weekly hustle: what a free week of work pays, by Role and Role Ability rank', service: 'Services and entertainment: what they cost', 'weapon-quality': 'Weapons of Poor and Excellent Quality: cost by the standard price', motorpool: 'Family Motorpool: vehicles a Nomad can have, by Moto rank', 'vehicle-upgrade': 'Nomad vehicle upgrades: the Moto rank, the price, the vehicles they fit and how often' };
         cats.push({ name: 'economy', items: ECONOMY_KINDS.flatMap((kind) => {
           const lines = rows.filter((r) => r.kind === kind).map(line);
           return lines.length === 0 ? [] : [{ id: `gamedata:economy:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];

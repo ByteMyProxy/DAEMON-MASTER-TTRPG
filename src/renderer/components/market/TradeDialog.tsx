@@ -14,7 +14,7 @@ import { stockKey } from '@shared/rules/nightMarket';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { pricedAs } from '@shared/data/weaponQuality';
 import { parseJsonObject } from '@shared/utils/rawObject';
-import { canLeave, isBroken, listPrice, lotSize, saleName } from '@shared/rules/selling';
+import { canLeave, isBroken, listPrice, lotSize, salePrice, saleTitle } from '@shared/rules/selling';
 import type { CatalogCategory } from '@shared/types/gamedata';
 import { snapshotCategories } from './marketCatalog';
 
@@ -39,8 +39,8 @@ export function TradeDialog({ want, host, campaignId, characterId, onClose }: Pr
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot invalidates the catalog read
   const catalog = useMemo(() => new Map(Object.entries(snapshotCategories()).flatMap(([category, items]) => items.map((i) => [stockKey(category as CatalogCategory, String(i.name)), i as Record<string, unknown>] as const))), [version]);
   const own = useMemo(() => (rows ?? []).filter((r) => canLeave(r, rows ?? []) && !isBroken(r)).map((r) => {
-    const item = catalog.get(r.item_key.toLowerCase()) ?? null;
-    return { id: r.id, name: saleName(r), quantity: r.quantity, lot: lotSize(r), worn: r.equipped === 1, each: listPrice({ ...r, quantity: 1 }, pricedAs(parseJsonObject(r.item_data), item, getEconomy())) };
+    const price = salePrice(r, rows ?? [], (row) => listPrice({ ...row, quantity: 1 }, pricedAs(parseJsonObject(row.item_data), catalog.get(row.item_key.toLowerCase()) ?? null, getEconomy())));
+    return { id: r.id, name: saleTitle(r, rows ?? []), quantity: r.quantity, lot: lotSize(r), worn: r.equipped === 1, each: price };
   }).sort((a, b) => a.name.localeCompare(b.name)), [rows, catalog]);
 
   const give = own.filter((o) => Object.hasOwn(picked, o.id)).map((o) => ({ ...o, count: /^\d{1,5}$/.test(picked[o.id].trim()) ? Number(picked[o.id]) : 0 }));

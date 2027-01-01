@@ -26,13 +26,14 @@ export function exceedsItemDataCap(json: string): boolean {
  * and what was shot out of its battery pack (`battery_used`, #603).
  * and which weapon an attachment is on (`attached_to`, #604).
  * and what is worn that a piece of cyberware is in (`worn_in`, #609).
- * how many rooms a craft was bought with (`rooms`, #587; the caller sets it), and what is left of a vehicle (`current_sdp`, #588).
+ * how many rooms a craft was bought with (`rooms`, #587; the caller sets it), and what is left of a vehicle (`current_sdp`, #588),
+ * and which vehicle an upgrade is on and that an item belongs to the Nomad Family (`on_vehicle`, `family`, #592).
  * An exotic weapon's rules (`exotic_rules`, #598) and the Clip Chart of a magazine (`clip_sizes`, #604) are left out too: they are read from the live row only.
  * Strips from a copy: the catalog object is never mutated.
  */
 export function catalogItemJson(item: Record<string, unknown>): string {
   const {
-    current_hp: _hp, current_sdp: _sdp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
+    current_hp: _hp, current_sdp: _sdp, on_vehicle: _vehicle, family: _family, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
     current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp,
     installed_on: _deck, deck_job: _job, in_cyberarm: _arm, in_option: _option, saved_on: _saved, locked_to: _owner,
     repair_job: _repair, gm_granted: _granted, hl_paid: _paid, active: _active, loose_arm: _loose, chip_skill: _chip,

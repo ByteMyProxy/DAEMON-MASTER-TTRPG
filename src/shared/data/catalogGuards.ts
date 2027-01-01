@@ -9,7 +9,7 @@ import { isExoticRules } from '../combat/exoticRules.js';
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { ENCOUNTER_TABLES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { ENCOUNTER_TABLES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -604,7 +604,7 @@ function isRangeTableRow(i: unknown): i is CatalogItemMap['range-table'] {
 }
 
 /** #616: caps of an economy row (invented; the book's values stay well inside them). */
-export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000, homesMax: 3, percentMax: 90, entriesMax: 100, entryMax: 200 } as const;
+export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000, homesMax: 3, percentMax: 90, entriesMax: 100, entryMax: 200, vehiclesMax: 12, nameMax: 100, /** An owned upgrade keeps its text within the item-data cap. */ upgradeTextMax: 1100 } as const;
 const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   lifestyle: new Set(['name', 'kind', 'source', 'description', 'cost']),
   housing: new Set(['name', 'kind', 'source', 'rent', 'price', 'corporate']),
@@ -617,6 +617,8 @@ const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   hustle: new Set(['name', 'kind', 'source', 'role', 'bands', 'results']),
   service: new Set(['name', 'kind', 'source', 'cost', 'per', 'treatment_dv', 'bed']),
   'weapon-quality': new Set(['name', 'kind', 'source', 'cost', 'poor', 'excellent']),
+  motorpool: new Set(['name', 'kind', 'source', 'from', 'to', 'vehicles']),
+  'vehicle-upgrade': new Set(['name', 'kind', 'source', 'rank', 'fits', 'except', 'requires', 'repeat', 'cost', 'availability', 'description']),
 };
 
 /** #620: every d100 result has its one entry. */
@@ -642,6 +644,16 @@ function isHustle(bands: unknown, results: unknown): boolean {
     && Array.isArray(r.pay) && r.pay.length === bands.length && r.pay.every((p) => intIn(p, 0, ECONOMY_LIMITS.costMax)));
 }
 
+/** #592: a non-empty list of names, or of classes of vehicles. */
+const isNames = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= ECONOMY_LIMITS.vehiclesMax && v.every((n) => keyStr(n, ECONOMY_LIMITS.nameMax));
+const isClasses = (v: unknown): boolean => isNames(v) && (v as string[]).every((c) => (UPGRADE_CLASSES as readonly string[]).includes(c));
+const keysIn = (v: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(v).every((k) => keys.includes(k));
+const isRequirement = (v: unknown): boolean => isRec(v) && keysIn(v, ['upgrade', 'on']) && keyStr(v.upgrade, ECONOMY_LIMITS.nameMax) && (v.on === undefined || isNames(v.on));
+const isRepeat = (v: unknown): boolean => isRec(v) && keysIn(v, ['max', 'except', 'only']) && Object.keys(v).length <= 1
+  && (v.max === undefined || intIn(v.max, 2, 10)) && (v.except === undefined || isClasses(v.except))
+  && (v.only === undefined || (Array.isArray(v.only) && v.only.length >= 1 && v.only.length <= ECONOMY_LIMITS.vehiclesMax
+    && v.only.every((o) => isRec(o) && keysIn(o, ['class', 'with']) && isClasses([o.class]) && (o.with === undefined || keyStr(o.with, ECONOMY_LIMITS.nameMax)))));
+
 /** One kind's fields only. A home a Corporation gives has no rent. */
 function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
   if (!isRec(i) || !keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
@@ -658,6 +670,11 @@ function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
       && (i.bed === undefined || (i.bed === true && i.treatment_dv === undefined));
   }
   if (kind === 'weapon-quality') return eb(i.cost) && eb(i.poor) && eb(i.excellent) && (i.poor as number) < (i.cost as number) && (i.cost as number) < (i.excellent as number);
+  if (kind === 'motorpool') return intIn(i.from, 1, 10) && intIn(i.to, i.from as number, 10) && isNames(i.vehicles);
+  if (kind === 'vehicle-upgrade') {
+    return intIn(i.rank, 1, 10) && isClasses(i.fits) && (i.except === undefined || isClasses(i.except)) && (i.requires === undefined || isRequirement(i.requires))
+      && (i.repeat === undefined || isRepeat(i.repeat)) && eb(i.cost) && PRICE_CATEGORIES.some((c) => c === i.availability) && keyStr(i.description, ECONOMY_LIMITS.upgradeTextMax);
+  }
   if (kind === 'hustle') return CYBERPUNK_ROLES.some((r) => r === i.role) && isHustle(i.bands, i.results);
   if (kind === 'corporate-home') {
     return intIn(i.rank, 1, 10) && Array.isArray(i.homes) && i.homes.length >= 1 && i.homes.length <= ECONOMY_LIMITS.homesMax && i.homes.every((h) => keyStr(h, 200));

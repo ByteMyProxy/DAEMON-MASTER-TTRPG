@@ -443,6 +443,12 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
   // #607: the standard prices of the practice weapons above
   { name: '[EXAMPLE] quality at 40', kind: 'weapon-quality', cost: 40, poor: 15, excellent: 90 },
   { name: '[EXAMPLE] quality at 80', kind: 'weapon-quality', cost: 80, poor: 25, excellent: 620 },
+  // #592: bands and upgrades over the practice vehicles below
+  { name: '[EXAMPLE] motorpool 1-3', kind: 'motorpool', from: 1, to: 3, vehicles: ['Delivery Scooter', 'Pedal Groundcar'] },
+  { name: '[EXAMPLE] motorpool 4-10', kind: 'motorpool', from: 4, to: 10, vehicles: ['Barge'] },
+  { name: 'Brass Horn', kind: 'vehicle-upgrade', rank: 1, fits: ['all'], cost: 1000, availability: 'very_expensive', description: '[EXAMPLE] A loud horn.', repeat: {} },
+  { name: 'Strong Frame', kind: 'vehicle-upgrade', rank: 1, fits: ['all'], except: ['bike'], cost: 1000, availability: 'very_expensive', description: '[EXAMPLE] A heavy frame.' },
+  { name: 'Roof Crane', kind: 'vehicle-upgrade', rank: 6, fits: ['land', 'sea'], except: ['bike'], requires: { upgrade: 'Strong Frame' }, cost: 5000, availability: 'luxury', description: '[EXAMPLE] A crane.' },
   { name: '[EXAMPLE] Rickshaw', kind: 'service', cost: 25 },
   { name: '[EXAMPLE] Guide, Per Hour', kind: 'service', cost: 130, per: 'hour' },
   { name: 'Therapy ([EXAMPLE])', kind: 'service', cost: 410 },

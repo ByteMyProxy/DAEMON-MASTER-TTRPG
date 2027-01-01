@@ -561,7 +561,7 @@ export interface SpecialMoveRow {
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 /** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
-export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle', 'service', 'weapon-quality'] as const;
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle', 'service', 'weapon-quality', 'motorpool', 'vehicle-upgrade'] as const;
 export type EconomyKind = typeof ECONOMY_KINDS[number];
 /** `cost` per month. */
 export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
@@ -596,7 +596,21 @@ export const SERVICE_UNITS = ['hour', 'night', 'month', 'job'] as const;
 export interface ServiceRow { name: string; kind: 'service'; cost: number; per?: typeof SERVICE_UNITS[number]; treatment_dv?: number; bed?: true; source?: string }
 /** #607: what a weapon of this standard price costs in Poor and in Excellent quality (PDF p.343). */
 export interface WeaponQualityRow { name: string; kind: 'weapon-quality'; cost: number; poor: number; excellent: number; source?: string }
-export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow | WeaponQualityRow;
+/** #592: the vehicles a Nomad's Family lends from Moto rank `from` on (PDF p.163), by their printed names. */
+export interface MotorpoolRow { name: string; kind: 'motorpool'; from: number; to: number; vehicles: string[]; source?: string }
+/** #592: what an upgrade can say a vehicle is: where it moves, or one of the named craft. */
+export const UPGRADE_CLASSES = ['all', 'land', 'sea', 'air', 'bike', 'jetski', 'gyrocopter', 'groundcar', 'av4', 'aerozep', 'cabin_cruiser', 'yacht'] as const;
+export type UpgradeClass = typeof UPGRADE_CLASSES[number];
+/** `on`: only on the vehicles with these names. */
+export interface UpgradeRequirement { upgrade: string; on?: string[] }
+/** Absent on a row: once per vehicle. `max`: that often; `except`: once on these; `only`: several on these alone, `with` another upgrade on it. */
+export interface UpgradeRepeat { max?: number; except?: UpgradeClass[]; only?: { class: UpgradeClass; with?: string }[] }
+/** #592: a vehicle upgrade (PDF p.164-166). `rank`: the Moto rank a Nomad needs; `cost`: on the open market. */
+export interface VehicleUpgradeRow {
+  name: string; kind: 'vehicle-upgrade'; rank: number; fits: UpgradeClass[]; except?: UpgradeClass[]; requires?: UpgradeRequirement; repeat?: UpgradeRepeat;
+  cost: number; availability: PriceCategory; description: string; source?: string;
+}
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow | WeaponQualityRow | MotorpoolRow | VehicleUpgradeRow;
 
 /** #537: other ways to get hurt (Core Rulebook PDF p.181-182), by `kind`; `dice` is `<n>d<sides>`, distances in m/yds. */
 export const HAZARD_KINDS = ['fire', 'vacuum', 'electrocution', 'radiation', 'exposure', 'fall', 'poison', 'drug', 'ram'] as const;
@@ -821,6 +835,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'item-repair') return typeof item.damage === 'string' ? `vehicle|${item.damage}` : typeof item.category === 'string' ? item.category : undefined;
+  if (category === 'economy' && item.kind === 'vehicle-upgrade') return typeof item.name === 'string' ? `vehicle-upgrade|${meaningNameKey(item.name)}` : undefined; // #592: many of one rank
   if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
   if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
   if (category === 'encounters') return typeof item.table === 'string' && isKeyPart(item.from) ? `${item.table}|${item.from}` : undefined;

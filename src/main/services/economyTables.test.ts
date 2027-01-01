@@ -4,6 +4,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { ECONOMY_GUARD_ERROR, GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { CORE_ECONOMY_ROW_COUNT, parseEconomyTables } from './economyTables.js';
+import { NOMAD } from './__fixtures__/nomadTables.js';
 import { applyFieldPatch } from './GameDataService.js';
 import { chunkHasEvidence } from './extractorRules.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -86,7 +87,7 @@ describe('parseEconomyTables', () => {
   });
 
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES, QUALITY));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES, QUALITY, NOMAD));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -303,7 +304,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES, QUALITY));
+    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES, QUALITY, NOMAD));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));

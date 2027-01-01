@@ -69,7 +69,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `range-table` (Core Rulebook only) when the metadata has no own entry for it (#519, UPGRADE_VERSION 20). No LLM call.
  * - `special-moves` (Core Rulebook only) when the metadata has no own entry for it (#527, UPGRADE_VERSION 21). No LLM call.
  * - `economy` (Core Rulebook only) when the metadata has no own entry for it (#616, UPGRADE_VERSION 23), or when it has rows but
- *   none of kind `corporate-home` (#617, 24) `operator` (#619, 25), `market-stock` (#620, 26), `job-pay` or `hustle` (#622, 27), `service` (#623, 28), `weapon-quality` (#607, 36). No LLM call.
+ *   none of kind `corporate-home` (#617, 24) `operator` (#619, 25), `market-stock` (#620, 26), `job-pay` or `hustle` (#622, 27), `service` (#623, 28), `weapon-quality` (#607, 36), `motorpool` or `vehicle-upgrade` (#592, 41). No LLM call.
  * - `hazards` (Core Rulebook only) when the metadata has no own entry for it (#537, UPGRADE_VERSION 29), or when it has rows but none of
  *   kind `ram` (#591, 40). No LLM call.
  * - `npc-stat-blocks` (Core Rulebook only) when the metadata has no own entry for it (#634, UPGRADE_VERSION 31), or when its pages
@@ -143,7 +143,7 @@ export function upgradeCategories(
     || (isRecord(blocks) && own(blocks, 'suspicious_reason') === SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD))) needs.add('npc-stat-blocks');
   const economy = rows('economy');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'economy')
-    || (economy.length > 0 && !['corporate-home', 'operator', 'market-stock', 'job-pay', 'hustle', 'service', 'weapon-quality'].every(kind => economy.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
+    || (economy.length > 0 && !['corporate-home', 'operator', 'market-stock', 'job-pay', 'hustle', 'service', 'weapon-quality', 'motorpool', 'vehicle-upgrade'].every(kind => economy.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
     needs.add('economy');
   }
   const skills = rows('skills').filter(isRecord);

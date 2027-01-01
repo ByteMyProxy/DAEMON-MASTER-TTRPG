@@ -187,6 +187,21 @@ export const validateHeldItem = ajv.compile({
   additionalProperties: false,
   properties: { item_id: { type: 'string', maxLength: 60 } },
 });
+/** #592: a bought upgrade for a vehicle, or one from the Family by name. */
+export const validateVehicleUpgrade = ajv.compile({
+  type: 'object',
+  minProperties: 1,
+  maxProperties: 1,
+  additionalProperties: false,
+  properties: { item_id: { type: 'string', maxLength: 60 }, family: { type: 'string', minLength: 1, maxLength: 100 } },
+});
+/** #592: a vehicle of the Family Motorpool, by its printed name. */
+export const validateMotorpool = ajv.compile({
+  type: 'object',
+  required: ['vehicle'],
+  additionalProperties: false,
+  properties: { vehicle: { type: 'string', minLength: 1, maxLength: 100 } },
+});
 /** #609: the piece of cyberware that goes into something worn (`on`) or comes out of it. */
 export const validateHostOption = ajv.compile({
   type: 'object',

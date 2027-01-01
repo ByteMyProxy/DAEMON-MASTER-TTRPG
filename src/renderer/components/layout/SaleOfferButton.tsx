@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { SellDialog } from '@/components/character/SellDialog';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
 import { useInventoryRows, useInventoryVersion, type InventoryRow } from '@/lib/useInventoryRows';
-import { canLeave, isBroken, saleName, type SaleOffer } from '@shared/rules/selling';
+import { canLeave, isBroken, saleName, saleTitle, type SaleOffer } from '@shared/rules/selling';
 import { dedupNameKey } from '@shared/types/gamedata';
 
 /**
@@ -12,8 +12,8 @@ import { dedupNameKey } from '@shared/types/gamedata';
 function offered(rows: InventoryRow[], { item, quantity = 1 }: SaleOffer): { id: string; name: string }[] {
   const named = rows.filter((r) => dedupNameKey(r.item_name) === dedupNameKey(item));
   const loose = named.filter((r) => canLeave(r, rows));
-  const nameOf = (r: InventoryRow): string => saleName({ ...r, quantity: Math.min(quantity, r.quantity) });
-  const last = (r: InventoryRow): number => (isBroken(r) ? 2 : 0) + (r.equipped ? 1 : 0);
+  const nameOf = (r: InventoryRow): string => saleTitle({ ...r, quantity: Math.min(quantity, r.quantity) }, rows);
+  const last = (r: InventoryRow): number => (isBroken(r) ? 2 : 0) + (r.equipped || saleTitle(r, rows) !== saleName(r) ? 1 : 0); // #592: the plain vehicle first
   const byName = new Map<string, string>();
   for (const r of [...loose].sort((a, b) => last(a) - last(b) || b.quantity - a.quantity)) if (!byName.has(nameOf(r))) byName.set(nameOf(r), r.id);
   const found = [...byName].map(([name, id]) => ({ id, name }));

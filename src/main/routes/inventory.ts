@@ -13,6 +13,7 @@ import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
+import { UPGRADE_ERRORS } from '../../shared/data/vehicleUpgrades.js';
 import { FIT_ERRORS } from '../../shared/data/attachments.js';
 import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
@@ -35,7 +36,7 @@ import {
   validateChipSkill,
   validateCoat,
   validateShorted,
-  validateHeldItem, validateHostOption, validateReload,
+  validateHeldItem, validateMotorpool, validateVehicleUpgrade, validateHostOption, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
   validateLifestyle, validateHome, validateBill, validatePayFirst, validateCorporation, validateCoverage,
@@ -365,6 +366,31 @@ for (const change of ['attach', 'detach'] as const) {
     } catch (error) { next(error); }
   });
 }
+
+// POST /api/inventory/:characterId/vehicles/:inventoryId/upgrade - an upgrade goes onto a vehicle for good (#592, Core PDF p.164-166)
+router.post('/:characterId/vehicles/:inventoryId/upgrade', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateVehicleUpgrade(req.body)) throw new ValidationError(UPGRADE_ERRORS.INVALID);
+    const from = req.body as { item_id: string } | { family: string };
+    if ('item_id' in from && !isValidUUID(from.item_id)) throw new ValidationError(UPGRADE_ERRORS.INVALID);
+    const { combatService, inventoryService } = (req as ServiceRequest).services;
+    res.json(await combatService.workOnVehicles(characterId, () => inventoryService.upgradeVehicle(characterId, inventoryId, from)));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/motorpool - a Nomad's vehicle from the Family Motorpool (#592, Core PDF p.162-163)
+router.post('/:characterId/motorpool', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateMotorpool(req.body)) throw new ValidationError(UPGRADE_ERRORS.INVALID);
+    const { combatService, inventoryService } = (req as ServiceRequest).services;
+    res.json(await combatService.workOnVehicles(characterId, () => inventoryService.drawFamilyVehicle(characterId, (req.body as { vehicle: string }).vehicle)));
+  } catch (error) { next(error); }
+});
 
 // POST /api/inventory/:characterId/worn/:hostId/option — cyberware into a glove or glasses, or out of them (#609, Core PDF p.348, p.355)
 router.post('/:characterId/worn/:hostId/option', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
