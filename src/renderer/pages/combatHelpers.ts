@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import { drugStatNotes, NO_DRUG_EFFECTS } from '@shared/rules/drugEffects';
 import { dosedText } from '@shared/rules/streetDrugs';
 import { exposedText } from '@shared/combat/exposure';
 import type { ShotLimits } from '@shared/combat/exoticRules';
@@ -501,23 +502,26 @@ export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], s
  * to Actions`. A STAT equal to its base prints alone; a missing effective STAT is left out.
  */
 export function effectiveStatLine(
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'wound_ignored' | 'critical_injuries' | 'legs_out'>>,
-  base: Readonly<Partial<Record<'REF' | 'DEX' | 'MOVE', number>>>,
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'drug_effects' | 'wound_ignored' | 'critical_injuries' | 'legs_out'>>,
+  base: Readonly<Partial<Record<'INT' | 'REF' | 'DEX' | 'MOVE', number>>>,
 ): string {
   const parts: string[] = [];
-  for (const name of ['REF', 'DEX', 'MOVE'] as const) {
+  const drugs = status.drug_effects ?? NO_DRUG_EFFECTS;
+  for (const name of ['INT', 'REF', 'DEX', 'MOVE'] as const) {
     const eff = status.effective_stats?.[name];
-    if (eff === null || eff === undefined) continue;
+    const byDrugs = drugStatNotes(drugs, name); // #612
+    if (eff === null || eff === undefined || (name === 'INT' && byDrugs.length === 0)) continue;
     const b = base[name];
     // #570: each STAT names only what lowered it
     const why = (status.timed_penalties ?? []).filter((p) => p.stat === name).map((p) => `${p.label} -${p.value}`);
-    if (status.armor_penalty !== 0) why.push(`armor ${status.armor_penalty}`);
+    why.push(...byDrugs);
+    if (status.armor_penalty !== 0 && name !== 'INT') why.push(`armor ${status.armor_penalty}`);
     if (name === 'MOVE' && status.wound_state === 'mortal') why.push('Mortally Wounded');
     if (name === 'MOVE') why.push(...moveInjuries(withLegsOut(status.critical_injuries, status.legs_out))); // #532, #601
     parts.push(b !== undefined && b !== eff ? `${name} ${eff} (${b}, ${why.join(', ')})` : `${name} ${eff}`);
   }
   const label = status.wound_state === 'serious' ? 'Seriously Wounded' : status.wound_state === 'mortal' ? 'Mortally Wounded' : null;
-  if (status.wound_ignored) parts.push('Seriously Wounded, no penalty (Pain Editor)');
+  if (status.wound_ignored) parts.push('Seriously Wounded, no penalty');
   if (label !== null && status.wound_penalty !== 0) parts.push(`${label} ${status.wound_penalty} to Actions`);
   return parts.join(' · ');
 }

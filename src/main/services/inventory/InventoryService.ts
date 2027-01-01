@@ -2081,6 +2081,24 @@ export class InventoryService {
     })();
   }
 
+  /** 400 for a sheet that cannot lose Humanity, before anything else happens (#612). */
+  assertHumanity(characterId: string): void {
+    this.readCharacterHumanity(characterId);
+  }
+
+  /** What was lost for a time comes back (#612, Core PDF p.228), up to the maximum of now. False: the sheet has no Humanity the app can read. Inside the caller's transaction. */
+  giveHumanityBack(characterId: string, lost: number): boolean {
+    let character: CharacterHumanity;
+    try { character = this.readCharacterHumanity(characterId); } catch (error) {
+      if (error instanceof ValidationError) return false; // must not keep the hours from passing
+      throw error;
+    }
+    const max = this.characterMaxHumanity(characterId, character.baseEmp, makeHumanityLossLookup(this.gameDataService.getCyberware()));
+    const after = Math.max(character.humanity, Math.min(max, character.humanity + lost));
+    this.writeCharacterRecord(characterId, withHumanity(character.data, after));
+    return true;
+  }
+
   /** An event or a surgery takes Humanity (#557, Core PDF p.227, p.232). Inside the caller's transaction. */
   loseHumanity(characterId: string, dice: HlDice): HumanityLoss {
     const character = this.readCharacterHumanity(characterId);

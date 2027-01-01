@@ -34,6 +34,7 @@ import type { HospitalView } from '@shared/rules/services';
 import type { RestResult } from '@shared/types/combat';
 import { restState } from '@/pages/combatHelpers';
 import { druggedText } from '@shared/combat/doses';
+import { drugEffectLines, NO_DRUG_EFFECTS } from '@shared/rules/drugEffects';
 import { streetDrugText } from '@shared/rules/streetDrugs';
 
 /** Which extra section the focused window asks for (#55); other windows show none. */
@@ -256,6 +257,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
       {data.combat?.stasis && <p className="px-3 pb-2 text-xs text-warning">{stasisLine(data.combat.stasis)}</p>}
       {drugged && <p className="px-3 pb-2 text-xs text-warning">{drugged}</p>}
       {data.combat?.street_drugs?.map((d) => <p key={d.name} className="px-3 pb-2 text-xs text-warning">{streetDrugText(d)}</p>)}
+      {drugEffectLines(data.combat?.drug_effects ?? NO_DRUG_EFFECTS).map((line) => <p key={line} className="px-3 pb-1 text-xs text-text-secondary">{line}</p>)}
 
       {section === 'combat' && <CombatSection data={data} />}
       {section === 'netrun' && (

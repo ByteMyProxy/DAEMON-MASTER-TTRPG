@@ -19,6 +19,8 @@ import { complianceCyberwareLookup } from '../create/compliance';
 import { LifepathPanel } from './LifepathPanel';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
 import { streetDrugText } from '@shared/rules/streetDrugs';
+import { drugEffectLines } from '@shared/rules/drugEffects';
+import { useDrugEffects } from '@/lib/drugEffects';
 import { GameDatePanel } from './GameDatePanel';
 import { LivingPanel } from './LivingPanel';
 import { TraumaTeamPanel } from './TraumaTeamPanel';
@@ -57,6 +59,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
     () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const drugs = useDrugEffects(played?.character); // #612
   const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   // The Death Save as Combat rolls it: BODY with its working implants. Until the inventory is read: the stored one.
   const rowsKnown = rowsStatus === 'ready' || rowsStatus === 'idle';
@@ -74,11 +77,12 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
       <ScanPanel>
         <SectionLabel label="Wound State" />
         <div className="px-3 py-2">
-          {character.hp ? <WoundTracker hp={character.hp} showHp painless={painless} /> : <p className={ID_TEXT}>No HP data</p>}
+          {character.hp ? <WoundTracker hp={character.hp} showHp painless={painless || drugs.painless !== undefined} /> : <p className={ID_TEXT}>No HP data</p>}
           {death && <p className="pt-1 text-sm font-semibold text-danger" role="status">Dead. {DEATH_TEXT[death]}</p>}
           {!death && stasis && <p className="pt-1 text-sm text-[#ffb627]" role="status">{stasisLine(stasis)}</p>}
           {!death && !stasis && played?.character?.unconscious && <p className="pt-1 text-sm text-[#ffb627]" role="status">Unconscious for a minute</p>}
           {!death && played?.streetDrugs.map((d) => <p key={d.name} className="pt-1 text-sm text-[#ffb627]" role="status">On {streetDrugText(d)}</p>)}
+          {!death && drugEffectLines(drugs).map((line) => <p key={line} className="text-xs text-[#a8c4d4]">{line}</p>)}
         </div>
       </ScanPanel>
 

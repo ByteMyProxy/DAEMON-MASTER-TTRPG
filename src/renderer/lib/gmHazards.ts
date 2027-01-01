@@ -11,14 +11,15 @@ import { ApiError } from '@/lib/api';
 import { GM_COMBAT_ERRORS, type GmCombatOutcome, type GmPost } from '@/lib/gmCombat';
 import { hazardResultText } from '@/lib/hazards';
 import { isSide } from '@shared/data/cyberwareMounts';
+import { FLASH_ERRORS, flashText } from '@shared/rules/drugEffects';
 import { SHORTED_ERRORS } from '@shared/data/cyberwareCondition';
 import { restoredSince } from '@/state/restoreRevisionStore';
 
 /** Invented cap for one message. */
 export const MAX_GM_HAZARDS = 3;
-const REFUSALS: ReadonlySet<string> = new Set<string>([...HAZARD_REFUSALS, ...Object.values(FALL_ERRORS), ...Object.values(EXPOSURE_ERRORS), ...Object.values(DOSE_ERRORS), ...Object.values(SHORTED_ERRORS), GRAPPLE_ERRORS.NO_BODY, DYING_ERRORS.DEAD]);
+const REFUSALS: ReadonlySet<string> = new Set<string>([...HAZARD_REFUSALS, ...Object.values(FALL_ERRORS), ...Object.values(EXPOSURE_ERRORS), ...Object.values(DOSE_ERRORS), ...Object.values(SHORTED_ERRORS), ...Object.values(FLASH_ERRORS), GRAPPLE_ERRORS.NO_BODY, DYING_ERRORS.DEAD]);
 
-export const isGmHazard = (m: StateMutation): boolean => /^(?:hazard|fall|dose|emp)\./i.test(m.field);
+export const isGmHazard = (m: StateMutation): boolean => /^(?:hazard|fall|dose|emp|drug)\./i.test(m.field);
 export const hasGmHazard = (block: MechanicsBlock): boolean => (block.state_mutations ?? []).some(isGmHazard);
 /** What the card shows for the mutation itself; stored model text can have any shape. */
 export const hazardLabel = (m: StateMutation): string => (typeof m.value === 'string' ? m.value : '?');
@@ -29,7 +30,7 @@ const empText = ({ name, left }: EmpPick): string => `Shorted out: ${name}${left
 const FALL_WORDS = ['edge', 'grapple', 'cyberlegs'];
 
 /** `fall.<m/yds>` or `fall.fatal`, each with what helps; `hazard.<name>[.<level>|.now]`; `hazard.end.<name>`; `dose.<kind>.<intensity>`,
- * `dose.end[.<intensity>]` (#539); `emp.out[.<side>]` (#601), whose value is the piece. The server checks the values. */
+ * `dose.end[.<intensity>]` (#539); `emp.out[.<side>]` (#601), whose value is the piece; `drug.flash` (#612). The server checks the values. */
 function stepOf({ field, value }: StateMutation): Step | null {
   if (typeof value !== 'string' || value.trim() === '') return null;
   const [kind, first, second, ...more] = field.toLowerCase().split('.');
@@ -42,6 +43,7 @@ function stepOf({ field, value }: StateMutation): Step | null {
     if (first !== 'out' || more.length > 0 || (second !== undefined && !isSide(second))) return null;
     return { path: 'emp', body: { name: value, ...(second === undefined ? {} : { side: second }) }, text: (r) => empText(r as EmpPick) };
   }
+  if (kind === 'drug') return first === 'flash' && second === undefined ? { path: 'flash-out', body: { name: value }, text: (r) => flashText((r as { flashed: { name: string; now: boolean } }).flashed) } : null; // #612
   const end = first === 'end';
   if (kind === 'dose') {
     if (more.length > 0) return null;

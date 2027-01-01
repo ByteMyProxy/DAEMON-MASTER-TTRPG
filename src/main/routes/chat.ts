@@ -39,6 +39,7 @@ import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
 import { drugEffects, readDrugged } from '../../shared/combat/doses.js';
+import { drugEffectLines, drugEffectsForGM, drugLookup, flashForGM, NPC_DRUG_NOTE, streetDrugEffects } from '../../shared/rules/drugEffects.js';
 import { readActiveDrugs } from '../../shared/rules/streetDrugs.js';
 import { readExposure } from '../../shared/combat/exposure.js';
 import { diceText } from '../../shared/combat/hazards.js';
@@ -76,6 +77,8 @@ function stripHtml(s: string): string {
 
 /** #469: GM `[WORLD STATE].combat` limits (invented caps). */
 const COMBAT_QUEUE_MAX = 30;
+/** #612: for what street drugs do to NPCs. */
+const NPC_DRUG_BYTES = 4096;
 /** Black ICE rows come on top of those (#562). */
 const ICE_QUEUE_MAX = 10;
 const COMBAT_NAME_MAX = 100;
@@ -129,6 +132,17 @@ function turnSummary(
     const drugged = view.combatants.filter((c) => !c.defeated && drugEffects({ drugged: c.drugged }).length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), effects: drugEffects({ drugged: c.drugged }) }));
     // #611: on their own, since the GM's `dose.end` does not end them
     const streetDrugs = view.combatants.filter((c) => !c.defeated && c.street_drugs.length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), on: c.street_drugs.map((d) => d.name) }));
+    // #612: what that does to an NPC; only as much of it as fits
+    const gear = svc.gameDataService.getAll();
+    let room = NPC_DRUG_BYTES;
+    const affected = streetDrugs.map((entry) => {
+      if (room <= 0) return entry;
+      const what = streetDrugEffects({ street_drugs: entry.on.map((name) => ({ name, hours_left: 1 })) }, drugLookup(gear.gear as { name: string; description?: unknown }[]), () => (gear.skills as { name: string }[]).map((s) => s.name));
+      const flashing_out = flashForGM(what, entry.name);
+      const more = { effects: drugEffectLines(what).slice(0, 6), ...(flashing_out ? { flashing_out } : {}) };
+      room -= Buffer.byteLength(JSON.stringify(more));
+      return more.effects.length > 0 && room >= 0 ? { ...entry, ...more } : entry;
+    });
     // #540: the character's stands with the character
     const stasis = view.combatants.filter((c) => c.kind === 'npc' && !c.defeated && c.stasis).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), device: c.stasis!.name, device_hp: c.stasis!.hp }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
@@ -158,7 +172,7 @@ function turnSummary(
       ...(burning.length > 0 ? { on_fire: burning } : {}),
       ...(hazards.length > 0 ? { hazards } : {}),
       ...(drugged.length > 0 ? { drugged } : {}),
-      ...(streetDrugs.length > 0 ? { on_street_drugs: streetDrugs } : {}),
+      ...(streetDrugs.length > 0 ? { on_street_drugs: affected, on_street_drugs_note: NPC_DRUG_NOTE } : {}),
       ...(stasis.length > 0 ? { in_stasis: stasis } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
@@ -195,7 +209,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury', 'drug']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
@@ -644,7 +658,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         // #538: rebuilt the same way (undefined: no key)
         exposed: exposed ? { hp_each_day: diceText(exposed) } : undefined,
         drugged: drugs.length > 0 ? drugs : undefined, // #539
-        street_drugs: street_drugs.length > 0 ? street_drugs : undefined,
+        street_drugs: street_drugs.length > 0 ? street_drugs.map(({ name, hours_left }) => ({ name, hours_left })) : undefined,
+        drug_effects: death === null ? drugEffectsForGM(svc.combatService.drugsNow({ character }), character.name ?? 'The character') : undefined, // #612
         stasis: stasis ? { device: stasis.name, device_hp: stasis.hp, ...(stasis.hours === undefined ? {} : { hours_left: stasis.hours }) } : undefined, // #540
         // #556: the drugs the character got clean of within a year (undefined: no key)
         addiction_recovery: recoveryView(character.addiction_recovery),

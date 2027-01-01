@@ -2246,7 +2246,7 @@ ${table}`;
     const useless = first.programs.filter((p) => p.type === 'attacker' && !attackerReadable(this.program(p.name))).map((p) => p.name);
     if (useless.length > 0) next = note(next, `cannot run ${useless.join(', ')}: the data is missing from the catalog`);
     const lost = this.fighterOf(campaignId, first)?.no_action === true; // #533
-    if (lost) next = note(next, 'loses the Action of this Turn to a Critical Injury');
+    if (lost) next = note(next, 'has lost the Action of this Turn');
     if (!lost && lasting.some(isFire) && this.fighterOf(campaignId, first)?.hot_zone == null && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
       return note(this.withRunner(next, id, { status_effects: lasting.filter((e) => !isFire(e)) }), 'puts out their burning cyberdeck (Meat Action)');
     }

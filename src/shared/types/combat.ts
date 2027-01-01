@@ -4,6 +4,7 @@ import type { HazardIntensity } from './gamedata.js';
 import type { DoseKind, Drugged } from '../combat/doses.js';
 import type { Exposure, ExposureDone } from '../combat/exposure.js';
 import type { Stasis, StasisKind } from '../combat/stasis.js';
+import type { DrugEffects } from '../rules/drugEffects.js';
 import type { ActiveDrug, AirhypoView, Dosed, DrugDose, StreetDrugView } from '../rules/streetDrugs.js';
 import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
@@ -759,6 +760,8 @@ export interface CombatStatus {
   drugged: Drugged[];
   /** #611: the street drugs in the character, the doses they own and the Airhypo that gives them; null: they own none. */
   street_drugs: StreetDrugView[];
+  /** #612: what these drugs and the character's addictions do to them now. */
+  drug_effects: DrugEffects;
   drug_doses: DrugDose[];
   airhypo: AirhypoView | null;
   /** #540: what the character is in, and the devices they own. */

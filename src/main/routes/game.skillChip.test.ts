@@ -37,7 +37,7 @@ beforeAll(() => {
 const post = (url: string, body: object) => request(app).post(url).send(body);
 const term = (value: number) => ({ source: 'cyberware', label: 'Skill Chip', value });
 const SERIOUS = { source: 'wound', label: 'Seriously Wounded', value: -2 };
-const IGNORED = { source: 'wound', label: 'Seriously Wounded (Pain Editor)', value: 0 };
+const IGNORED = { source: 'wound', label: 'Seriously Wounded (ignored)', value: 0 };
 const ok = <T extends { status: number; body: unknown }>(res: T, status = 200): T => { expect(res.status, JSON.stringify(res.body)).toBe(status); return res; };
 const buy = (c: string, name: string) => inventoryService.checkout(c, [{ itemKey: `cyberware:${name}`, quantity: 1 }], 'street').items[0].id;
 const install = (c: string, id: string) => post(`/api/inventory/${c}/cyberware/${id}/install`, {});

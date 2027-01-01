@@ -18,7 +18,8 @@ const skill = (name: string, stat: string, more: object = {}) => ({ name, stat, 
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
     gear: [...SYNTHETIC_CORE.gear, { name: 'Puffer', category: 'Tools', cost: 50, availability: 'premium', description: '[EXAMPLE] Gives a single dose of a desired drug to a willing target, or as a Melee Weapon Attack to an unwilling target.' },
-      { name: 'Fizz', category: 'Street Drugs', cost: 20, availability: 'everyday', description: 'Primary Effect: Lasts 4 Hours. [EXAMPLE]. Secondary Effect (DV13): [EXAMPLE]' }],
+      { name: 'Fizz', category: 'Street Drugs', cost: 20, availability: 'everyday', description: 'Primary Effect: Lasts 4 Hours. [EXAMPLE]. Secondary Effect (DV13): [EXAMPLE]' },
+      { name: 'Zip', category: 'Street Drugs', cost: 20, availability: 'everyday', description: "Primary Effect: Lasts 4 Hours. For the duration of the Primary Effect, the user's REF increases by 2 points. In game terms, this gives the user +3 to the following Skills: Brawling. For the duration of the Primary Effect, the user ignores the effects of the Seriously Wounded Wound State. Secondary Effect (DV13): [EXAMPLE]" }],
     armor: [...SYNTHETIC_CORE.armor, { ...SYN_BODY_ARMOR, name: '[EXAMPLE] Heavy Coat', penalty: -2 }],
     weapons: [...SYNTHETIC_CORE.weapons, { ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Fine Pistol', quality: 'excellent', magazine: undefined }],
     cyberware: [
@@ -149,6 +150,21 @@ describe('the chance and the roll have the same numbers', () => {
     const modifiers: RollModifier[] = [{ source: 'manual', label: '[EXAMPLE] Smoke', value: -3 }];
     const r = await s.compare('you', { attackKind: 'melee', skill: 'Melee Weapon', modifiers }, { ...dose, modifiers });
     expect(r.attack.applied_modifiers!.map((m) => m.source)).toEqual(['wound', 'manual']);
+  });
+
+  it('street drugs (#612): REF and the wound in a shot, the Skill in a Grab only', async () => {
+    const s = await scene();
+    ok(await post('/api/game/damage', { campaign_id: s.id, amount: 24 }));
+    ok(await post('/api/game/street-drug', { campaign_id: s.id, name: 'Zip' }));
+    const r = await s.compare('you', { attackKind: 'ranged', skill: 'Handgun', quality: 'excellent', distance: atDv(13), dv: 13 }, {});
+    expect([r.attack.stat, r.attack.applied_modifiers!.find((t) => t.source === 'wound')!.value]).toEqual([8, 0]); // 8 + 2, and the coat
+    expect((await s.compare('npc', { attackKind: 'ranged', skill: 'Handgun', quality: 'excellent', distance: atDv(13), dv: 13, dodge: true }, NPC_GUN)).defense.mode).toBe('dodge');
+    expect((await s.compare('you', { attackKind: 'brawling' }, {})).attack.applied_modifiers!.map((t) => t.source)).not.toContain('drug');
+    const { facts, you, npc } = await s.read();
+    const shown = grabOdds(you, npc, { unseen: false, afraid: false, modifiers: [] }, facts);
+    const grab = ok(await post('/api/game/grab', { campaign_id: s.id, attacker_id: you.id, target_id: npc.id, in_reach: true, goal: 'hold' })).body as { roll: Side; opponent: Side };
+    expect(grab.roll.applied_modifiers).toContainEqual({ source: 'drug', label: 'Zip', value: 3 });
+    expect(shown).toMatchObject({ bonus: bonusOf(grab.roll), against: { bonus: bonusOf(grab.opponent) } });
   });
 
   it('who cannot dodge (#533): a shot has its DV to beat, a Melee Attack is sure', async () => {

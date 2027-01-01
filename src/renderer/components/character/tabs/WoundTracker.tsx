@@ -12,7 +12,7 @@ const STATE_COLOR: Record<WoundState, string> = {
  */
 export function WoundTracker({ hp, showHp = false, painless = false }: {
   hp: { current?: number; max?: number }; showHp?: boolean;
-  /** A working Pain Editor (#550, p.361): Seriously Wounded costs nothing. */
+  /** A working Pain Editor (#550, p.361) or a street drug (#612): Seriously Wounded costs nothing. */
   painless?: boolean;
 }) {
   const { current, max } = hp;
@@ -26,7 +26,7 @@ export function WoundTracker({ hp, showHp = false, painless = false }: {
       <span className={`font-bold ${STATE_COLOR[state]}`}>{woundLabel(current, max)}</span>
       <span className="text-[#5a8a9a]">Seriously Wounded below {seriouslyWoundedAt(max)} HP</span>
       <span className={penalty < 0 ? 'text-[#ffb627]' : 'text-[#5a8a9a]'}>
-        {penalty < 0 ? `${penalty} to all Actions` : ignored ? 'No wound penalty (Pain Editor)' : 'No wound penalty'}
+        {penalty < 0 ? `${penalty} to all Actions` : ignored ? 'No wound penalty (ignored)' : 'No wound penalty'}
       </span>
     </div>
   );

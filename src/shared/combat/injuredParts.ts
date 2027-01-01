@@ -86,7 +86,7 @@ export const INJURY_ERRORS = {
   DISTANCE: 'distance must be a whole number of m/yds between 0 and 1000',
   /** 409s */
   SIDE_TAKEN: 'That arm is broken or gone already',
-  NO_ACTION: 'A Critical Injury costs this combatant their Action this Turn',
+  NO_ACTION: 'This combatant has lost their Action this Turn',
   NO_MOVE: 'A Critical Injury costs this combatant their Move Action this Turn',
   NOT_THEIR_TURN: 'Only in their own Turn, after Initiative',
 } as const;

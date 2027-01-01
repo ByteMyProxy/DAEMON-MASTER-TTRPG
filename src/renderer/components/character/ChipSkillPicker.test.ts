@@ -98,7 +98,7 @@ it('the Skills tab names the level a chip gives', async () => {
 });
 
 it.each([
-  [10, true, 'No wound penalty (Pain Editor)'], [10, false, '-2 to all Actions'], [0, true, '-4 to all Actions'], [40, true, 'No wound penalty'],
+  [10, true, 'No wound penalty (ignored)'], [10, false, '-2 to all Actions'], [0, true, '-4 to all Actions'], [40, true, 'No wound penalty'],
 ] as const)('wounds at %i HP with a Pain Editor %s', async (current, painless, text) => {
   await render(WoundTracker as never, { hp: { current, max: 40 }, painless });
   expect(container.textContent).toContain(text);

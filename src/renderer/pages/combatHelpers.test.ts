@@ -1,3 +1,4 @@
+import { NO_DRUG_EFFECTS } from '@shared/rules/drugEffects';
 import { fireModes } from '@/lib/fireModes';
 import { describe, it, expect } from 'vitest';
 import {
@@ -312,9 +313,12 @@ describe('inventory weapons and derived STATs (#470)', () => {
     expect(card({ rof: 2 }, 3, { round: 2, attacks: 2, more: false }).left).toBe(2);
   });
 
-  it('effectiveStatLine says when a Pain Editor ignores the wound (#550)', () => {
+  it('effectiveStatLine says when the wound costs nothing (#550, #612), and names a drug, INT too', () => {
     expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 8, DEX: 6, MOVE: 4, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'serious', wound_penalty: 0, wound_ignored: true },
-      { REF: 8, DEX: 6, MOVE: 4 } as never)).toContain('Seriously Wounded, no penalty (Pain Editor)');
+      { REF: 8, DEX: 6, MOVE: 4 } as never)).toBe('REF 8 · DEX 6 · MOVE 4 · Seriously Wounded, no penalty');
+    const drug_effects = { ...NO_DRUG_EFFECTS, stats: [{ stat: 'INT' as const, value: 2, drug: '[EXAMPLE] Spark' }, { stat: 'REF' as const, value: -3, drug: '[EXAMPLE] Veil', addicted: true as const }] };
+    expect(effectiveStatLine({ effective_stats: { INT: 7, REF: 5, DEX: 6, MOVE: 4, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0, drug_effects }, { INT: 5, REF: 8, DEX: 6, MOVE: 4 }))
+      .toBe('INT 7 (5, [EXAMPLE] Spark +2) · REF 5 (8, addicted to [EXAMPLE] Veil -3) · DEX 6 · MOVE 4');
   });
 
   it('effectiveStatLine names the base, the armor penalty and the wound', () => {

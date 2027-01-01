@@ -39,7 +39,9 @@ export interface ModifierContext {
   chip?: RollModifier | null;
   /** What the character's cyberoptics add to this attack (#551), its conditions already checked by the caller. */
   attackGear?: readonly RollModifier[];
-  /** A working Pain Editor (#550): Seriously Wounded costs nothing. */
+  /** What street drugs and addictions do to this check (#612), read by the caller. */
+  drug?: readonly RollModifier[];
+  /** A working Pain Editor (#550) or a street drug (#612): Seriously Wounded costs nothing. */
   painless?: boolean;
   /** #526: the roller's side of a Grapple, where `combatant` is not their own row. */
   grappled?: GrappleView['role'];
@@ -60,15 +62,15 @@ export type ModifierRegistry = Readonly<Record<RollKind, readonly ModifierProvid
 export const aimedShotProvider: ModifierProvider = (ctx) =>
   ctx.aimed ? [{ source: 'aimed', label: 'Aimed Shot', value: AIMED_SHOT_MODIFIER }] : [];
 
-const PAIN_EDITOR_LABEL = 'Seriously Wounded (Pain Editor)';
+const IGNORED_LABEL = 'Seriously Wounded (ignored)';
 
 /**
  * Wound state (#470, Core Rulebook PDF p.187, p.221): Seriously Wounded -2, Mortally Wounded -4 to every Action. Per the
- * FAQ (p.2) never on Initiative or Death Saves, so it is not registered for `initiative`. A Pain Editor (#550, p.361) takes
+ * FAQ (p.2) never on Initiative or Death Saves, so it is not registered for `initiative`. A Pain Editor (#550, p.361) or a street drug (#612, p.228) takes
  * the first away; the term stays with value 0, so the roll says why nothing was lost.
  */
 export const woundProvider: ModifierProvider = (ctx) => {
-  if (ctx.wound === 'serious' && ctx.painless) return [{ source: 'wound', label: PAIN_EDITOR_LABEL, value: 0 }];
+  if (ctx.wound === 'serious' && ctx.painless) return [{ source: 'wound', label: IGNORED_LABEL, value: 0 }];
   if (ctx.wound === 'serious') return [{ source: 'wound', label: 'Seriously Wounded', value: WOUND_ACTION_PENALTY.serious }];
   if (ctx.wound === 'mortal') return [{ source: 'wound', label: 'Mortally Wounded', value: WOUND_ACTION_PENALTY.mortal }];
   return [];
@@ -83,6 +85,9 @@ export const speedwareProvider: ModifierProvider = (ctx) => (ctx.speedware ? [ct
 
 /** Skill bonuses of cyberware (#549, Core Rulebook PDF p.359-368): the player's own Skill Checks only. */
 export const cyberwareSkillProvider: ModifierProvider = (ctx) => [...(ctx.cyberware ?? [])];
+
+/** Street drugs (#612, Core Rulebook PDF p.228-230): like cyberware on the character's own Skill Checks only. */
+export const drugProvider: ModifierProvider = (ctx) => [...(ctx.drug ?? [])];
 
 /** Skill Chip (#550, Core Rulebook PDF p.361): the character's own checks with that Skill, attacks and Evasion included. */
 export const chipProvider: ModifierProvider = (ctx) => (ctx.chip ? [ctx.chip] : []);
@@ -111,7 +116,7 @@ const injuryProvider = (kind: InjuredRoll['kind']): ModifierProvider => (ctx) =>
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
   attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider, injuryProvider('attack')]),
   defense: Object.freeze([woundProvider, chipProvider, grappleProvider, injuryProvider('defense')]),
-  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider, fearProvider, injuryProvider('skill_check')]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, drugProvider, chipProvider, grappleProvider, fearProvider, injuryProvider('skill_check')]),
   initiative: Object.freeze([speedwareProvider]),
 });
 

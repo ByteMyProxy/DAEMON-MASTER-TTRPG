@@ -10,6 +10,7 @@ import { buildSkillCatalogMap, roleIpCostOrNull } from '@shared/rules/improvemen
 import { skillUpgradeOptions } from './skillRows';
 import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
+import { useDrugEffects } from '@/lib/drugEffects';
 import { useCharacterStore } from '@/state/characterStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
@@ -85,6 +86,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [frame] = useFrames(characterId, rows); // #610
+  const drugs = useDrugEffects(campaignId ? character : null); // #612
   const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleUpgradeRoleAbility() {
@@ -132,7 +134,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: [...bodyEffects.working, ...frameEffect(frame)], timed, injuries: withLegsOut(character.critical_injuries, legsOut) });
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: [...bodyEffects.working, ...frameEffect(frame)], timed, drugs: drugs.stats, injuries: withLegsOut(character.critical_injuries, legsOut) });
               // #488: LUCK and EMP as current / maximum
               const tracker = stat === 'LUCK' ? trackers.luck : stat === 'EMP' ? trackers.emp : null;
               const value = tracker?.current ?? shown.value ?? undefined;
@@ -187,7 +189,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
                 style={{ width: `${Math.min(100, hpPct)}%`, backgroundColor: hpBarColor, boxShadow: `0 0 6px ${hpBarColor}50` }}
               />
             </div>
-            <WoundTracker hp={hp} painless={painless} />
+            <WoundTracker hp={hp} painless={painless || drugs.painless !== undefined} />
           </div>
         ) : (
           <p

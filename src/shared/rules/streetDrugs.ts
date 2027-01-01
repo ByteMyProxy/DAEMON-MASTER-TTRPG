@@ -3,7 +3,7 @@
  * dose makes it last longer. When it is over, whoever took it resists the Secondary Effect, an addiction until therapy (#556). Hours and DV are
  * read from the live catalog text of the drug; a text that leaves one out is no dose the app can give (#252). Pure, server and UI.
  *
- * Not the poisons and drugs of p.182 (`combat/doses.ts`), which are resisted at once. What a drug does to STATs and Skills: #612.
+ * Not the poisons and drugs of p.182 (`combat/doses.ts`), which are resisted at once. What a drug does: `drugEffects.ts` (#612).
  */
 import { dedupNameKey } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
@@ -11,8 +11,9 @@ import { asObject, ownValue } from '../utils/rawObject.js';
 import { dateText } from './calendar.js';
 
 export interface StreetDrug { /** How long the Primary Effect lasts. */ hours: number; /** Of the Secondary Effect. */ dv: number }
-/** A drug in somebody: what is left of its Primary Effect. */
-export interface ActiveDrug { name: string; hours_left: number }
+/** A drug in somebody: what is left of its Primary Effect. `humanity` (#612): what its doses took from the character, until its Secondary Effect is settled. */
+export interface ActiveDrug { name: string; hours_left: number; humanity?: number }
+const HELD_MAX = 1000;
 
 /** Invented caps. */
 export const DRUG_LIMITS = Object.freeze({ active: 10, hours: 365 * 24, name: 100 });
@@ -66,7 +67,9 @@ export function readActiveDrugs(raw: unknown): ActiveDrug[] {
     const name = drugName(ownValue(o, 'name'));
     const hours = ownValue(o, 'hours_left');
     if (name === '' || typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > DRUG_LIMITS.hours) continue;
-    if (!out.has(dedupNameKey(name))) out.set(dedupNameKey(name), { name, hours_left: hours });
+    const held = ownValue(o, 'humanity');
+    const humanity = typeof held === 'number' && Number.isInteger(held) && held >= 1 && held <= HELD_MAX ? { humanity: held } : {};
+    if (!out.has(dedupNameKey(name))) out.set(dedupNameKey(name), { name, hours_left: hours, ...humanity });
   }
   return [...out.values()];
 }
@@ -123,7 +126,11 @@ export function readDrugOver(body: unknown, isId: (v: string) => boolean): { nam
 // ── What is said about it ────────────────────────────────────────────────────
 
 /** A dose that landed. `hours_left`: with what was in them before; absent for an NPC, whose drugs last for the fight. */
-export interface Dosed { name: string; drug: string; hours_left?: number }
+export interface Dosed {
+  name: string; drug: string; hours_left?: number;
+  /** #612: what the dose took; as dice when the app keeps no Humanity for this character. */
+  humanity?: number | string;
+}
 /** A Primary Effect that is over. `check` null: nobody knows the WILL. `clean`: in the year after therapy, so it failed without a roll. */
 export interface DrugOver {
   drug: string;
@@ -132,6 +139,9 @@ export interface DrugOver {
   clean?: true;
   /** `new`: addicted from now on; `already`: they were; `full`: the list on the sheet has no room. */
   addicted?: 'new' | 'already' | 'full';
+  /** #612: what its doses took, and whether it came back. */
+  humanity?: number;
+  returned?: boolean;
 }
 
 /** What is in the character, with the game time at which each Primary Effect ends. */
@@ -148,18 +158,20 @@ export function withAddiction(list: readonly string[], drug: string, max: number
 }
 
 const hoursText = (n: number): string => `${n} ${n === 1 ? 'hour' : 'hours'}`;
-export const dosedText = ({ name, drug, hours_left }: Dosed): string => `${name} is on ${drug} now${hours_left === undefined ? '' : `: the Primary Effect lasts ${hoursText(hours_left)}`}.`;
+const costText = (humanity: Dosed['humanity']): string => (humanity === undefined ? '' : typeof humanity === 'number' ? ` It costs ${humanity} Humanity for now.` : ` It costs ${humanity} Humanity: settle it at the table.`);
+export const dosedText = ({ name, drug, hours_left, humanity }: Dosed): string => `${name} is on ${drug} now${hours_left === undefined ? '' : `: the Primary Effect lasts ${hoursText(hours_left)}`}.${costText(humanity)}`;
 
 /** What is in the character, for the sheet. */
-export const streetDrugText = ({ name, hours_left, ends }: StreetDrugView): string => `${name}: ${hoursText(hours_left)} left, until ${dateText(ends.slice(0, 10))}`;
+export const streetDrugText = ({ name, hours_left, ends, humanity }: StreetDrugView): string => `${name}: ${hoursText(hours_left)} left, until ${dateText(ends.slice(0, 10))}${humanity === undefined ? '' : `, ${humanity} Humanity at stake`}`;
 
 /** A longer name is cut here, so that the sentence fits into an event of the sheet (`EVENT_NAME_MAX`). */
 const NAME_IN_TEXT = 70;
-export function drugOverText({ drug: name, dv, check, clean, addicted }: DrugOver): string {
+export function drugOverText({ drug: name, dv, check, clean, addicted, humanity, returned }: DrugOver): string {
+  const back = humanity === undefined ? '' : returned ? ` ${humanity} Humanity comes back.` : ` ${humanity} Humanity stays lost.`;
   const drug = capCodePoints(name, NAME_IN_TEXT);
   const start = `${drug} wears off. Secondary Effect`;
-  if (check === null && !clean) return `${start}: nobody knows the WILL or the DV. Settle it at the table.`;
+  if (check === null && !clean) return `${start}: nobody knows the WILL or the DV. Settle it at the table.${back}`;
   const roll = clean ? `${start}: failed, less than a year after therapy` : `${start}: WILL + Resist Torture/Drugs ${check!.total} vs DV ${dv}, ${check!.passed ? 'resisted' : 'failed'}`;
-  if (addicted === undefined) return `${roll}.`;
-  return `${roll}. ${addicted === 'new' ? `Addicted to ${drug} until therapy.` : addicted === 'already' ? `Still addicted to ${drug}.` : `Addicted to ${drug}, but the list on the sheet is full: note it yourself.`}`;
+  if (addicted === undefined) return `${roll}.${back}`;
+  return `${roll}. ${addicted === 'new' ? `Addicted to ${drug} until therapy.` : addicted === 'already' ? `Still addicted to ${drug}.` : `Addicted to ${drug}, but the list on the sheet is full: note it yourself.`}${back}`;
 }
