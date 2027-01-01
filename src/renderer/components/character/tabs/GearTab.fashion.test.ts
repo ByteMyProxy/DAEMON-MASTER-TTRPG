@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { GearTab } from './GearTab';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCombatStore } from '@/state/combatStore';
+import { useCampaignStore } from '@/state/campaignStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { FIT_ERRORS } from '@shared/data/attachments';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
@@ -174,20 +175,22 @@ it('an attachment is fitted in the details of a weapon, which says what it chang
   setCatalogSnapshot({
     weapons: [{ name: 'Popper', type: 'ranged', damage: '2d6', rof: 2, magazine: 6, cost: 10, skill: 'Handgun', concealable: true, availability: 'cheap', ammo_type: 'bullet', description: '[EXAMPLE]' }],
     'weapon-attachments': [
-      part('Long Clip', { prevents_concealment: true, effect: '[EXAMPLE] equal to its Extended entry on the Clip Chart', clip_sizes: [{ weapon: 'Popper', size: 11 }] }), part('Glass'),
+      part('Long Clip', { prevents_concealment: true, effect: '[EXAMPLE] equal to its Extended entry on the Clip Chart', clip_sizes: [{ weapon: 'Popper', size: 11 }] }), part('Glass', { effect: 'Installing or uninstalling it takes an hour.' }),
       part('Blade', { eligible_weapons: [`${all[0]} fired with the Shoulder Arms Skill`] }),
     ],
   } as never);
-  const changeAttachment = vi.fn(async () => undefined);
+  const changeAttachment = vi.fn(async () => 1);
+  const refreshFight = vi.fn(async () => undefined);
+  useCampaignStore.setState({ activeCampaign: { id: 'camp' } } as never);
   const row = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 1, quantity: 1 };
   const of = (id: string, category: string, name: string, data: object = {}) => ({ ...row, id, item_key: `${category}:${name.toLowerCase()}`, item_name: name, item_category: category, item_data: JSON.stringify(data) });
   useInventoryStore.setState({
     items: [of('g', 'weapons', 'Popper'), of('1', 'weapon-attachments', 'Long Clip', { attached_to: 'g' }), of('2', 'weapon-attachments', 'Glass'), of('3', 'weapon-attachments', 'Blade')],
     fetchInventory: async () => {}, changeAttachment,
   } as never);
-  useCombatStore.setState({ status: null, statusFor: null } as never);
+  useCombatStore.setState({ status: null, statusFor: null, refreshFight } as never);
   const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
-  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c', campaignId: 'camp' })); });
   const button = (label: string) => [...container.querySelectorAll('button')].filter((b) => b.textContent === label);
   expect(container.textContent).toContain('On Popper');
   expect(button('Sell')).toHaveLength(3); // not the one that is on the gun
@@ -205,8 +208,9 @@ it('an attachment is fitted in the details of a weapon, which says what it chang
   expect(container.textContent).toContain(FIT_ERRORS.NOT_MADE_FOR);
   expect(button('Fit')[0].disabled).toBe(true);
   await pick('2');
-  await act(async () => { button('Fit')[0].click(); });
+  await act(async () => { button('Fit (1 hour)')[0].click(); }); // #605
   expect(changeAttachment).toHaveBeenLastCalledWith('c', 'g', 'attach', '2');
+  expect(refreshFight).toHaveBeenCalledWith('camp'); // the hour has passed: also without a combat status on screen
   changeAttachment.mockRejectedValueOnce(new Error('Not now') as never);
   await act(async () => { button('Take off')[0].click(); });
   expect(changeAttachment).toHaveBeenLastCalledWith('c', 'g', 'detach', '1');

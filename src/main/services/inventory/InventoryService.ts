@@ -9,7 +9,9 @@ import { MOUNT_ERRORS, isNaturalSide, sideText } from '../../../shared/data/cybe
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Fight, type Speedware } from '../../../shared/data/speedware.js';
-import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js';
+import { fittingHours, needsConnection, readAttachmentBonus } from '../../../shared/data/attackBonus.js';
+import { meaningNameKey } from '../../../shared/types/gamedata.js';
+import { attackGear, isConnected, type AttackGear, type Connecting } from '../../../shared/data/attackGear.js';
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
 import {
@@ -23,7 +25,7 @@ import { ValidationError, NotFoundError, ConflictError } from '../../../shared/e
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { BATTERY_ERRORS, BATTERY_KEY, batteryOf, batteryStatus, packBattery, shotsLeft, sparePacks, usedAfterHours, usedAfterShots, type Battery } from '../../../shared/data/battery.js';
 import { ATTACHED_KEY, FIT_ERRORS, attachedMelee, attachmentsByWeapon, feedWith, fitProblem, fittedOn, isClip, type FitWeapon } from '../../../shared/data/attachments.js';
-import { BIOMETRIC_KEY, EXOTIC_LIMITS, EXOTIC_ERRORS, exoticRuleLines } from '../../../shared/combat/exoticRules.js';
+import { BIOMETRIC_KEY, EXOTIC_LIMITS, EXOTIC_ERRORS, exoticRuleLines, exoticRulesOf } from '../../../shared/combat/exoticRules.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
@@ -668,7 +670,9 @@ export class InventoryService {
       const worth = this.worth({ ...item, quantity: item.quantity - rest });
       if (rest === 0) { // the rounds stay the seller's (#522), and so do the attachments (#604)
         this.emptyMagazine(characterId, item.id);
-        for (const on of attachmentsByWeapon(this.getInventory(characterId)).get(item.id) ?? []) this.takeOff(characterId, on);
+        const fitted = attachmentsByWeapon(this.getInventory(characterId)).get(item.id) ?? [];
+        if (fitted.some((on) => fittingHours(this.attachmentItem(on)) > 0)) throw new ValidationError(FIT_ERRORS.HOUR_FIRST); // #605
+        for (const on of fitted) this.takeOff(characterId, on);
       }
       // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
       const inside = this.heldBy(characterId, item.id);
@@ -1179,11 +1183,28 @@ export class InventoryService {
   }
 
   /**
-   * Working Interface Plugs or a Subdermal Grip (#551, Core PDF p.116, p.367), for the Smartgun Link of the Gear epic. Plugs
-   * that are plugged into something else at the moment (a Cyberdeck) are not looked at here.
+   * #605 (Core PDF p.345, p.349): what is on this gun and adds to attacks with it, from the live catalog rows of what is fitted or built in.
+   * A Smartgun Link that is not connected adds nothing, and a weapon that needs it does not fire.
    */
-  hasSmartgunConnection(characterId: string): boolean {
-    return this.attackGear(characterId).smartgun;
+  private gunGear(row: InventoryItem, fitted: readonly InventoryItem[], gear: AttackGear, connecting: Connecting): Pick<InventoryWeaponStatus, 'attack_bonuses' | 'smartgun' | 'connection_problem'> {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    const rules = hit?.catalogCategory === 'weapons' ? exoticRulesOf(hit.item) : undefined;
+    const key = rules?.built_in === undefined ? '' : meaningNameKey(rules.built_in);
+    const builtIn = key === '' ? undefined : (this.gameDataService.getAll()['weapon-attachments'] as { name: string }[]).find((a) => meaningNameKey(a.name) === key);
+    const items = [...fitted.map(this.attachmentItem), ...(builtIn ? [builtIn] : [])];
+    const smart = rules?.needs_connection === true || items.some(needsConnection);
+    const connected = smart && isConnected(gear, connecting);
+    const bonuses = items.flatMap((item) => { const bonus = connected || !needsConnection(item) ? readAttachmentBonus(item) : undefined; return bonus ? [bonus] : []; });
+    return {
+      ...(bonuses.length > 0 ? { attack_bonuses: bonuses } : {}),
+      ...(smart ? { smartgun: connected ? 'connected' as const : 'unconnected' as const } : {}),
+      ...(rules?.needs_connection && !connected ? { connection_problem: EXOTIC_ERRORS.NOT_CONNECTED } : {}),
+    };
+  }
+
+  /** The hours it takes to fit this attachment of the character, or to take it off. */
+  fittingHours(characterId: string, itemId: string): number {
+    return fittingHours(this.attachmentItem(this.ownRow(characterId, itemId)));
   }
 
   /**
@@ -2600,7 +2621,7 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean; /** #532 */ hurtHand: boolean; /** #603: shots left in its battery pack. */ charges?: number } {
+  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean; /** #532 */ hurtHand: boolean; /** #603: shots left in its battery pack. */ charges?: number; /** #605 */ gear?: ReturnType<InventoryService['gunGear']> } {
     const grip = this.grip(characterId, hold);
     const held = (facts: WeaponRowFacts, by?: CyberwareState) => {
       const problem = InventoryService.gripProblem(grip, facts, by);
@@ -2639,7 +2660,8 @@ export class InventoryService {
     if (isShorted(row)) throw new ConflictError(WEAPON_ERRORS.SHORTED); // #601
     const facts = held(this.weaponFacts(row), by);
     const battery = facts.kind === 'ranged' ? this.batteryOfRow(row) : undefined;
-    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries), ...(battery ? { charges: shotsLeft(row.item_data, battery) } : {}) };
+    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries), ...(battery ? { charges: shotsLeft(row.item_data, battery) } : {}),
+      ...(facts.kind === 'ranged' ? { gear: this.gunGear(row, attachmentsByWeapon(this.getInventory(characterId)).get(row.id) ?? [], this.attackGear(characterId), { ...grip, plugsInUse: hold.plugsInUse ?? 0, implant: implant !== undefined }) } : {}) };
   }
 
   /**
@@ -2654,7 +2676,7 @@ export class InventoryService {
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
   private grip(characterId: string, hold: WeaponHold): {
-    free: number; /** #533: the sides whose arm is out of use because of an injury. */ dead: ReadonlySet<Side>; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
+    free: number; /** #533: the sides whose arm is out of use because of an injury. */ dead: ReadonlySet<Side>; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; /** #605: arms out of use because of an injury that does not say which. */ lost: number; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
   } {
     const fighter = this.fighterOf(characterId);
     const busy = fighter ? handsBusy(fighter) : 0;
@@ -2667,7 +2689,7 @@ export class InventoryService {
       return link?.arm === r.id && !states.some((s) => s.installed && s.side === link.side && limbKindOf(s.name) === 'arm') ? [link.side] : [];
     });
     const arms = handsFree(states, false, hold.injuries, off);
-    const dead = deadArms(hold.injuries).sides;
+    const { sides: dead, unsided: lost } = deadArms(hold.injuries);
     const holder = option && states.find((s) => s.id === option);
     const inTheWay = shield !== undefined && !(holder && InventoryService.inDeadArm({ dead }, holder)); // #533: that arm counts once
     return {
@@ -2676,6 +2698,7 @@ export class InventoryService {
       arms,
       shieldless: Math.max(0, arms - busy),
       armless: arms === 0,
+      lost,
       grappling: fighter?.grapple != null,
       shieldArm: (holder && holder.parentKey) || null,
       body: hold.body,
@@ -3261,6 +3284,7 @@ export class InventoryService {
       return { rounds, ...reload, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : this.secondOf(inside[0])) };
     };
     const handHurt = hurtHands(hold.injuries) > 0;
+    const gear = this.attackGear(characterId);
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable, mounted }) => {
       const own = row.item_category === 'cyberware';
       const grenade = row.item_category === 'ammunition';
@@ -3283,7 +3307,7 @@ export class InventoryService {
         ...(coat !== null ? { coated_with: coat } : (!mounted || usable) && this.isLightBlade(characterId, row, implant, rows) ? { coatable: true as const } : {}),
         ...(round ? { loaded: InventoryService.weaponName(round.item_name), ...this.secondOf(round) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
-      if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row));
+      if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row), this.gunGear(row, fitted.get(row.id) ?? [], gear, { ...grip, plugsInUse: hold.plugsInUse ?? 0, implant: implant !== undefined }));
       const problem = usable ? InventoryService.gripProblem(grip, mounted?.gun ?? facts, implant) : null;
       if (problem !== null) out.hands_problem = problem;
       if (handHurt && !implant && needsHurtHand(mounted?.gun ?? facts, grip.arms, grip.body, hold.injuries)) out.hurt_hand = true;

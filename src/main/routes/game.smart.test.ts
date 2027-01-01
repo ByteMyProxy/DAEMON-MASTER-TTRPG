@@ -241,7 +241,7 @@ describe('with the rest of the app', () => {
     const { encounter, status } = { encounter: await s.view(), status: ok(await request(app).get(`/api/game/combat-status/${s.id}`)).body as CombatStatus };
     const { second } = status.weapons.find((w) => w.inventory_id === item)!;
     const [you, npc] = [s.player, s.npc].map((x) => encounter.combatants.find((c) => c.id === x)!);
-    const shot = { attackKind: 'ranged' as const, location: 'body' as const, dodge: false, skill: 'Handgun', level: 4, distance: atDv(13), dv: 13, second: { by: second!.by, bonus: second!.adds + 2 } };
+    const shot = { mode: 'single' as const, attackKind: 'ranged' as const, location: 'body' as const, dodge: false, skill: 'Handgun', level: 4, distance: atDv(13), dv: 13, second: { by: second!.by, bonus: second!.adds + 2 } };
     const shown = attackOdds(you, npc, shot, encounter.combatants, [], { status, own: null });
     const { attack: { stat, skill, modifier } } = await s.attack(item, [2, 9, 1, 1, 1], { secondLuck: 2 });
     expect(shown).toMatchObject({ bonus: 10, second: true, chance: chanceAgainst(10, 13, { by: BY, bonus: stat! + skill! + modifier! }) });

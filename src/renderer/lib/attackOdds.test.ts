@@ -11,8 +11,8 @@ const row = (id: string, extra: Partial<CombatantView> = {}): CombatantView => (
 const YOU = row('you', { kind: 'player' });
 const NPC = row('npc');
 const FACTS: OwnFacts = { status: { effective_stats: { REF: 7, DEX: 6, MOVE: 5, EMP: 5 }, armor_penalty: 0, wound_state: 'none' } as never, own: null };
-const SHOT: OddsAttack = { attackKind: 'ranged', location: 'body', dodge: false, skill: 'Handgun', level: 3, dv: 13 };
-const BLOW: OddsAttack = { attackKind: 'melee', location: 'body', dodge: false, skill: 'Melee Weapon', level: 3 };
+const SHOT: OddsAttack = { mode: 'single', attackKind: 'ranged', location: 'body', dodge: false, skill: 'Handgun', level: 3, dv: 13 };
+const BLOW: OddsAttack = { mode: 'single', attackKind: 'melee', location: 'body', dodge: false, skill: 'Melee Weapon', level: 3 };
 const drone = (more: Partial<DefenseView>): DefenseView => ({ combatant_id: 'npc', kind: 'active', controller: 'demon', ...more }) as DefenseView;
 const odds = (a: OddsAttack, target = NPC, defenses: DefenseView[] = [], facts = FACTS) => attackOdds(YOU, target, a, [YOU, NPC], defenses, facts);
 

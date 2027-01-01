@@ -12,7 +12,7 @@ import {
 import { rollTerms } from '@shared/combat/rollTerms';
 import { chanceAgainst, chanceOpposed, dieNeeded, type SecondCheck } from '@shared/dice/odds';
 import { grabHurtHand, handsFree } from '@shared/combat/closeCombat';
-import { attackBonusTerms } from '@shared/data/attackBonus';
+import { attackBonusTerms, type AttackBonusView, type BonusMode } from '@shared/data/attackBonus';
 import { skillBonusTerms } from '@shared/data/skillBonus';
 import { attackChipTerm, chipTerm } from '@shared/data/skillChip';
 import { sumModifiers, type RollModifier } from '@shared/dice/modifiers';
@@ -38,8 +38,9 @@ export interface OddsAttack extends AttackRoll {
   level: number;
   quality?: WeaponQuality;
   distance?: number;
-  /** A burst or a shell: cyberoptics do not help (#271). */
-  noOptics?: boolean;
+  /** How it is fired, and what on the weapon adds to it (#605). */
+  mode: BonusMode;
+  weaponBonuses?: readonly AttackBonusView[];
   /** #532: the weapon needs the hand a Critical Injury has hurt. */
   hurtHand?: boolean;
   /** #599: what a single shot that barely misses is rolled again with, Luck put aside for it included. */
@@ -60,7 +61,7 @@ function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFa
   return {
     view, stat, skill: a.level, quality: a.quality, wound: status!.wound_state, painless: status!.wound_ignored, injuries: status!.critical_injuries, hurtHand: a.hurtHand,
     chip: attackChipTerm(own?.skillChips ?? [], a.attackKind, a.skill, a.level),
-    attackGear: a.noOptics ? [] : attackBonusTerms(own?.attackBonuses ?? [], { kind: a.attackKind, aimed: isAimed(a.location), distance: a.distance }),
+    attackGear: attackBonusTerms([...(own?.attackBonuses ?? []), ...(a.weaponBonuses ?? [])], { kind: a.attackKind, aimed: isAimed(a.location), distance: a.distance, mode: a.mode }),
   };
 }
 

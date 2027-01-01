@@ -81,7 +81,7 @@ export function reactionOdds(view: EncounterView, turn: EnemyTurnView, reaction:
   return attackOdds(me, target, {
     attackKind: intent.kind, location: intent.area ?? 'body', dodge: reaction === 'dodge', interpose: reaction === 'shield', afraid: isAfraid(view.fears, me.id, [target.id]), modifiers: [], skill,
     level: attackSkillLevel(intent.kind, skill, skillLookupFromMap(me.skills)), quality: npcWeaponFor(me, intent.kind)?.quality,
-    distance: intent.distance, noOptics: intent.burst, dv,
+    distance: intent.distance, mode: intent.burst ? 'autofire' : 'single', dv,
     hurtHand: weapon && needsHurtHand(weapon.facts, handsFree([], false, me.critical_injuries), me.stats.BODY ?? null, me.critical_injuries),
   }, view.combatants, defenses, facts);
 }

@@ -352,9 +352,7 @@ for (const change of ['attach', 'detach'] as const) {
       if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
       const { item_id } = (req.body ?? {}) as { item_id: string };
       if (!validateHeldItem(req.body) || !isValidUUID(item_id)) throw new ValidationError(FIT_ERRORS.INVALID);
-      const { combatService, inventoryService } = (req as ServiceRequest).services;
-      await combatService.assertNoFightOrRun(characterId); // the last await before the write
-      res.json(inventoryService[change](characterId, inventoryId, item_id));
+      res.json(await (req as ServiceRequest).services.combatService.changeAttachment(characterId, change, inventoryId, item_id));
     } catch (error) { next(error); }
   });
 }

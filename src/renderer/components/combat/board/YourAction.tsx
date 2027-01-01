@@ -30,10 +30,11 @@ import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib
 import { moreCards, traumaTier, type MoreKey } from '@/lib/moreActions';
 import { knownMoves } from '@/lib/specialMoves';
 import {
-  AREA_LABELS, ATTACK_KIND_LABELS, aimEffect, aimText, attackBody, attackBonusLine, attackStatName, blastBody,
+  AREA_LABELS, ATTACK_KIND_LABELS, aimEffect, aimText, attackBody, attackBonusLine, smartgunText, attackStatName, blastBody,
   bodyDamageDice, currentPair, effectiveStatLine, heldItems, legacyWeaponFacts, npcAttackLine, npcWeaponFor,
   targetDodges, weaponAttackSkill, weaponChoices, weaponSkillNotice, weaponWays,
 } from '@/pages/combatHelpers';
+import { bonusesFor, type BonusMode } from '@shared/data/attackBonus';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
@@ -253,7 +254,9 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
   const level = attackSkillLevel(activeKind, rolledSkill || undefined, attackerSkills);
   const chip = chipFor(activeKind, rolledSkill || undefined, level);
-  const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
+  const gearMode: BonusMode = burst ? 'autofire' : shells ? 'shell' : suppress ? 'suppressive' : 'single';
+  const weaponBonuses = isPlayerAttacker && !usesBody ? invWeapon?.attack_bonuses ?? [] : []; // #605
+  const attackBonuses = isPlayerAttacker ? [...(own?.attackBonuses ?? []), ...weaponBonuses] : [];
   // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
   const ranged = usesRange(activeKind) && !noDamage && !fixedRange;
   // #497: a throw has its own entry of the table, as far as somebody can throw
@@ -265,7 +268,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const weaponName = isPlayerAttacker ? legacyWeapon?.catalogName : npcWeapon?.name;
   const rangeNames = thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [];
   const chosenType = rangeType.get(weaponOf) ?? '';
-  const viewOf = (choice: RangeChoice) => rangeView(rows, rangeNames, choice, burst ? [] : attackBonuses, rangeMode);
+  const viewOf = (choice: RangeChoice) => rangeView(rows, rangeNames, choice, bonusesFor(attackBonuses, gearMode), rangeMode);
   // The distance said before counts for this weapon too when its table has the same band, and it reaches that far
   const said = range.of === pair && range.band !== '';
   const reaches = said && viewOf({ ...NO_RANGE, type: chosenType }).row?.bands.some((b) => String(b.from) === range.band && b.to === range.to && b.dv !== null) === true;
@@ -281,7 +284,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const location: AttackArea = wide || aimOff(aimedAt) !== undefined ? 'body' : aimedAt;
   const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
-  const bonusLine = burst || fixedRange ? '' : attackBonusLine(attackBonuses, {
+  const bonusLine = attackBonusLine(attackBonuses, {
+    mode: gearMode,
     kind: activeKind, aimed: isAimed(location),
     distance: shot.asksExact && rangeChoice.exact.trim() === '' ? undefined : distance?.ok ? distance.distance : 0,
   });
@@ -354,6 +358,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     jammed && 'The weapon is jammed.',
     npcDropped && 'The weapon is not in their hand.',
     handsProblem && `${handsProblem}.`,
+    isPlayerAttacker && activeKind === 'ranged' && invWeapon?.connection_problem && `${invWeapon.connection_problem}.`, // #605
     empty && (invWeapon?.battery ? 'The battery pack is empty: change it or let it recharge.' : 'It is empty: load it first.'),
     arrows?.length === 0 && 'You have no arrow to shoot.',
     limited && `${limited}.`,
@@ -619,7 +624,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   // The chance, by the same plan as the server's (#785)
   const roll = {
     attackKind: activeKind, location, dodge, interpose, unseen: surprised, modifiers: extras.resolved,
-    afraid: isAfraid(encounter.fears, attacker?.id, wide ? [...areaPick.hit] : target ? [target.id] : []), skill: rolledSkill || undefined, level, noOptics: burst || shells,
+    afraid: isAfraid(encounter.fears, attacker?.id, wide ? [...areaPick.hit] : target ? [target.id] : []), skill: rolledSkill || undefined, level, mode: gearMode, weaponBonuses,
     second: second && { by: second.by, bonus: second.adds + secondLuck },
     quality: usesBody ? undefined : isPlayerAttacker ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
     distance: distance?.ok ? distance.distance : undefined, dv: shot.band?.dv ?? undefined,
@@ -846,6 +851,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {!action.blocked && action.text && <p role="status">{action.text}</p>}
           {derivedLine && <p role="status">{derivedLine}</p>}
           {bonusLine && <p role="status">{bonusLine}</p>}
+          {isPlayerAttacker && activeKind === 'ranged' && !suppress && invWeapon?.smartgun && !invWeapon.connection_problem && <p role="status">{smartgunText(invWeapon.smartgun)}</p>}
           {isPlayerAttacker && attacker?.grapple && <p role="status">In a Grapple: {GRAPPLE_PENALTY} to the attack.</p>}
           {!isPlayerAttacker && attacker?.grapple && !usesBody && !npcWeapon && <p role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
           {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge, no shield{closeUp ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!isPlayerAttacker && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
