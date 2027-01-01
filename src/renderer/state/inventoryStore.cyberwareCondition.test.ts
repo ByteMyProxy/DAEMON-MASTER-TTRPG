@@ -61,3 +61,17 @@ describe('inventoryStore cyberware condition actions (#293)', () => {
     expect(get).not.toHaveBeenCalled();
   });
 });
+
+it('#614: another character never shows the items or the money of the one before, also when the read fails', async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const old = { characterId: CHAR, balance: 7, items: [{ id: INV }] as unknown as InventoryItem[], wishlist: [{ id: 'w' }] as never, transactions: [{ id: 't' }] as never };
+  const shown = () => { const { characterId, balance, items, wishlist, transactions } = useInventoryStore.getState(); return { characterId, balance, items, wishlist, transactions }; };
+  get.mockReset();
+  get.mockRejectedValue(new Error('[EXAMPLE] down'));
+  useInventoryStore.setState(old);
+  await useInventoryStore.getState().fetchInventory(CHAR); // the same one keeps what is on screen
+  expect(shown()).toEqual(old);
+  await useInventoryStore.getState().fetchInventory(OTHER);
+  expect(shown()).toEqual({ characterId: OTHER, balance: null, items: [], wishlist: [], transactions: [] });
+});

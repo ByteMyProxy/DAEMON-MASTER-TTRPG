@@ -150,7 +150,10 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
   error: null,
 
   fetchInventory: async (characterId: string) => {
-    set({ characterId, loading: true, error: null });
+    const before = get().characterId;
+    // What belongs to another character is never shown under this one's name, also when the read fails
+    const other = before !== null && before !== characterId;
+    set({ characterId, loading: true, error: null, ...(other ? { balance: null, items: [], wishlist: [], transactions: [] } : {}) });
     try {
       const [balanceRes, itemsRes, wishlistRes] = await Promise.all([
         apiClient.get<{ balance: number }>(`/api/inventory/${encodeURIComponent(characterId)}/balance`),

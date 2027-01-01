@@ -32,7 +32,7 @@ describe('readFrame', () => {
 
 const lookup = makeCyberwareLookup([
   { name: 'Neural Link', type: 'neuralware', foundational: true, slots_provided: 5 },
-  { name: 'Interface Plugs', type: 'neuralware', requires: 'Neural Link', description: 'Multiple installations allow user to be plugged into multiple things at the same time.' },
+  { name: 'Interface Plugs', type: 'neuralware', requires: 'Neural Link', description: '[EXAMPLE] Multiple installations work side by side.' },
 ]);
 const row = (id: string, item_name: string, more: Partial<CyberwareRowInput> = {}): CyberwareRowInput => ({ id, item_name, item_data: '{}', equipped: 1, slot: null, acquired_at: '2026-01-01T00:00:00.000Z', item_category: 'cyberware', ...more });
 const suit = (id: string, more: Partial<CyberwareRowInput> = {}, name = 'Suit 2') => row(id, name, { item_category: 'gear', ...more });

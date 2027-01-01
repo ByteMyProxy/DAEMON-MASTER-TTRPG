@@ -23,7 +23,8 @@ const drug = (name: string, hours: number, dv: number) => ({
 const AIRHYPO = { name: 'Puffer', category: 'Tools', cost: 50, availability: 'premium', description: '[EXAMPLE] As an Action, gives a single dose of a desired drug to a willing target. A User can also try to use it as a Melee Weapon Attack on an unwilling target, for no damage but the dose.' };
 const FIZZ = '[EXAMPLE] Fizz';
 const ZAP = '[EXAMPLE] Zap';
-const gear = [...SYNTHETIC_CORE.gear, AIRHYPO, drug(FIZZ, 4, 13), drug(ZAP, 24, 15), { ...drug('[EXAMPLE] Smudge', 4, 13), description: '[EXAMPLE] The page is torn. Primary Effect: Lasts 4 Hours' }];
+const ODD = '[EXAMPLE] Hum <New>';
+const gear = [...SYNTHETIC_CORE.gear, AIRHYPO, drug(ODD, 4, 13), drug(FIZZ, 4, 13), drug(ZAP, 24, 15), { ...drug('[EXAMPLE] Smudge', 4, 13), description: '[EXAMPLE] The page is torn. Primary Effect: Lasts 4 Hours' }];
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), { gear, skills: [...SYNTHETIC_CORE.skills.filter((k: { name: string }) => k.name !== RESIST_SKILL), { name: RESIST_SKILL, stat: 'WILL', category: 'body', description: '[EXAMPLE]' }] } as never);
   gameDataService.reloadGameData();
@@ -274,6 +275,14 @@ describe('when it is over', () => {
     ok(await s.take({ item_id: fizz }));
     expect((await s.pass(4)).living[0].name).toContain('Still addicted');
     expect((await s.stored()).addictions).toEqual([FIZZ]);
+  });
+
+  it('#614: the check is found also for a name that is stored without its signs', async () => {
+    const s = await scene();
+    face = 9;
+    ok(await s.take({ name: ODD }));
+    expect((await s.on()).map(([name]) => name)).toEqual(['[EXAMPLE] Hum New']);
+    expect((await s.pass(4)).living[0].name).toContain('14 vs DV 13, resisted');
   });
 
   it('several in one rest: each at its own hour, with the date on which it ended', async () => {

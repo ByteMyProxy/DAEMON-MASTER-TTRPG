@@ -9,6 +9,7 @@ import { tableRules } from '../services/campaign/tableRules.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYN_ECONOMY } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { DECK_ERRORS } from '../../shared/netrunning/deck.js';
 import { BARTER_ERRORS, BARTER_LIMITS } from '../../shared/rules/barter.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
@@ -266,4 +267,15 @@ it('ammunition is offered per type, and what has no price or is a per-room vehic
   } as Record<string, unknown>)[key]) as never);
   expect(inventoryService.goodsOf('ammunition:a').map((g) => [g.ammo_type, g.price]).sort()).toEqual(['arrow', 'heavy_pistol', 'medium_pistol', 'rifle', 'very_heavy_pistol'].map((t) => [t, 10]));
   expect(['gear:free', 'vehicles:room', 'gear:none'].map((k) => inventoryService.goodsOf(k))).toEqual([[], [], []]);
+});
+
+it('#614: loaded rounds are no part of a trade, whatever stands first in it', async () => {
+  const s = await scene();
+  const gun = s.own({ key: 'weapons:pipe gun', name: 'Pipe Gun', category: 'weapons' });
+  const rounds = s.own({ key: 'ammunition:basic', name: 'Basic', category: 'ammunition', quantity: 4, data: { ammo_type: 'rifle', rounds_per_unit: 1, in_weapon: gun } });
+  const lamp = { key: 'gear:lamp', name: 'Lamp' };
+  for (const ids of [[rounds, gun], [gun, rounds]]) {
+    expect(() => inventoryService.barter(s.id, ids.map((inventoryId) => ({ inventoryId, quantity: inventoryId === rounds ? 4 : 1 })), [lamp])).toThrow(MAGAZINE_ERRORS.LOADED);
+  }
+  expect(s.items()).toEqual(['4 Basic', '1 Pipe Gun']);
 });

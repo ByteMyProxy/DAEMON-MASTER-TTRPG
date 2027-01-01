@@ -35,10 +35,10 @@ it('reads the second injury and the second chance, and leaves other wording to t
 });
 
 // #601: invented texts in the book's wording (Core PDF p.346, p.349-350)
-const PULSE = 'They deal no damage. Anyone hit must beat a DV12 Grit Check. If they fail, the GM chooses 2 pieces of their cyberware or carried electronics to become inoperable for 1 minute.';
+const PULSE = 'They deal no damage. Anyone hit must beat a DV12 Grit Check. If they fail, the GM chooses 4 pieces of their cyberware or carried electronics to become inoperable for 1 minute.';
 it('reads how many pieces an EMP puts out, and leaves other wording to the GM', () => {
-  expect(readAmmoEffect(PULSE)).toEqual({ noDamage: true, resist: { dv: 12, skill: 'Grit', disables: 2 } });
-  for (const text of [PULSE.replace('1 minute', '1 hour'), PULSE.replace('chooses 2', 'chooses 11'), PULSE.replace('chooses 2', 'chooses 0'), PULSE.replace(' a DV12 Grit Check', ' it')]) expect(readAmmoEffect(text), text).toEqual({ noDamage: true, other: true });
+  expect(readAmmoEffect(PULSE)).toEqual({ noDamage: true, resist: { dv: 12, skill: 'Grit', disables: 4 } });
+  for (const text of [PULSE.replace('1 minute', '1 hour'), PULSE.replace('chooses 4', 'chooses 11'), PULSE.replace('chooses 4', 'chooses 0'), PULSE.replace(' a DV12 Grit Check', ' it')]) expect(readAmmoEffect(text), text).toEqual({ noDamage: true, other: true });
 });
 it("a weapon's own check goes before that of its round, and only when it deals no damage", () => {
   const rules = (more: object) => weaponDamage({ type: 'exotic', exotic_rules: { no_damage: true, ...more } });

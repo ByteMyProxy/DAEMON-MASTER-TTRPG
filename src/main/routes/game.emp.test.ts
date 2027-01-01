@@ -28,6 +28,7 @@ beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
     weapons: [
       ...SYNTHETIC_CORE.weapons, exotic('Fry Box', { check: { dv: 12, skill: 'Grit', disables: 3 } }), exotic('Loud Horn', { check: { dv: 12, skill: 'Grit', injury: EAR }, shooter: { without: 'ear', injury: EAR } }),
+      { ...exotic('Loud Tube', { loads: { type: 'grenade', only: 'non_basic' }, shooter: { without: 'ear', injury: EAR } }), name: '[EXAMPLE] Loud Grenade Launcher', damage: '6d6', skill: 'Heavy Weapons', ammo_type: 'grenade', magazine: 2 },
       { name: 'Tin Gun', type: 'ranged', damage: '2d6', rof: 2, cost: 20, skill: 'Handgun', hands: 1, ammo_type: 'rifle', magazine: 6, availability: 'cheap', description: '[EXAMPLE]' },
       { name: 'Grenade Launcher', type: 'ranged', damage: '6d6', rof: 1, cost: 50, skill: 'Heavy Weapons', hands: 2, ammo_type: 'grenade', magazine: 2, availability: 'cheap', description: '[EXAMPLE]' },
     ],
@@ -35,7 +36,7 @@ beforeAll(() => {
       ...['Grapple Gun', 'Virtuality Goggles'].map((name) => ({ name, category: 'Electronics', cost: 20, availability: 'cheap', description: '[EXAMPLE]' })),
       { name: 'Ear Muffs', category: 'Electronics', cost: 20, availability: 'cheap', description: '[EXAMPLE] User immune to effects caused by loud noises.' }],
     ammunition: [...SYNTHETIC_CORE.ammunition, { name: 'Basic Ammunition', cost: 20, availability: 'premium', compatible_ammo_types: ['bullet'], cost_unit: 'per_10_units', effect: 'It has no special features.' },
-      { name: 'Pulse Ammunition', cost: 20, availability: 'premium', compatible_ammo_types: ['grenade'], cost_unit: 'per_unit', effect: '[EXAMPLE] They deal no damage. Anyone hit must beat a DV12 Grit Check. If they fail, the GM chooses 2 pieces of their cyberware or carried electronics to become inoperable for 1 minute.' }],
+      { name: 'Pulse Ammunition', cost: 20, availability: 'premium', compatible_ammo_types: ['grenade'], cost_unit: 'per_unit', effect: '[EXAMPLE] They deal no damage. Anyone hit must beat a DV12 Grit Check. If they fail, the GM chooses 3 pieces of their cyberware or carried electronics to become inoperable for 1 minute.' }],
     'range-table': [...SYNTHETIC_CORE['range-table'], { name: '[EXAMPLE] tube', mode: 'single', weapon: 'Grenade Launcher', bands: [{ from: 0, to: 60, dv: 11 }] }],
     programs: [...SYNTHETIC_CORE.programs, { name: 'Hard Box', type: 'hardware', class: 'Hardware', cost: 20, availability: 'cheap', slot_cost: 1, effect: '[EXAMPLE] The deck cannot be disabled by EMP effects.' }],
     cyberware: [...SYNTHETIC_CORE.cyberware.filter((c) => !/^(Cyberarm|Cyberleg)$/.test((c as { name: string }).name)), limb('Cyberarm', 'arm'), limb('Cyberleg', 'leg'), cyber('Odd Pump'), cyber('Odd Lamp'),
@@ -129,11 +130,11 @@ describe('an EMP grenade (Core PDF p.346)', () => {
   it('a passed check keeps everything working, a failed one waits for the pick; an NPC only has the note', async () => {
     const s = await scene();
     const r = await s.pulse([s.player, s.ganger], 9, 8, 2);
-    expect(r.targets.map((t) => t.resist)).toMatchObject([{ passed: true, disables: 2 }, { passed: false, disables: 2 }]);
+    expect(r.targets.map((t) => t.resist)).toMatchObject([{ passed: true, disables: 3 }, { passed: false, disables: 3 }]);
     expect(r.targets.map((t) => [t.hp_before, t.hp_after])).toEqual([[40, 40], [60, 60]]);
     expect(r).not.toHaveProperty('gm_effect');
     expect(await s.due()).toBeUndefined();
-    expect((await s.row(s.ganger)).outage).toEqual([{ pieces: 2 }]);
+    expect((await s.row(s.ganger)).outage).toEqual([{ pieces: 3 }]);
   });
 
   it('two failures add up; each pick takes one off, by click or by name', async () => {
@@ -141,21 +142,21 @@ describe('an EMP grenade (Core PDF p.346)', () => {
     const [pump, lamp, radio] = [...s.worn, s.buy('gear:pocket radio')];
     await s.pulse([s.player], 9, 2);
     await s.pulse([s.player], 9, 2);
-    expect(await s.due()).toEqual([2, 2]);
+    expect(await s.due()).toEqual([3, 3]);
     ok(await s.short(pump));
-    expect(await s.due()).toEqual([1, 2]);
-    expect(ok(await s.pick('odd LAMP')).body).toMatchObject({ name: 'Odd Lamp', left: 2 });
-    expect(ok(await s.pick('Pocket Radio')).body).toMatchObject({ left: 1 });
+    expect(await s.due()).toEqual([2, 3]);
+    expect(ok(await s.pick('odd LAMP')).body).toMatchObject({ name: 'Odd Lamp', left: 4 });
+    expect(ok(await s.pick('Pocket Radio')).body).toMatchObject({ left: 3 });
     expect([s.flag(pump), s.flag(lamp), s.flag(radio)]).toEqual(Array(3).fill({ until: { encounter: s.e.id } }));
     expect((await s.status()).shorted.map((x) => x.name).sort()).toEqual(['Odd Lamp', 'Odd Pump', 'Pocket Radio']);
     // refused without costing a piece: out already, unknown, nonsense
     expect(await said(s.short(pump))).toEqual([409, SHORTED_ERRORS.ALREADY]);
     expect(await said(s.pick('Odd Pump'))).toEqual([409, SHORTED_ERRORS.UNKNOWN]);
     for (const body of [{ name: '' }, { name: 7 }, { name: 'x'.repeat(201) }, { name: 'Odd Pump', side: 'up' }]) expect(await said(post('/api/game/emp', { campaign_id: s.id, ...body }))).toEqual([400, SHORTED_ERRORS.INVALID]);
-    expect(await s.due()).toEqual([1]);
+    expect(await s.due()).toEqual([3]);
     // works again: no piece comes back to pick
     ok(await s.short(pump, false));
-    expect([s.flag(pump), await s.due()]).toEqual([undefined, [1]]);
+    expect([s.flag(pump), await s.due()]).toEqual([undefined, [3]]);
     // also when a corrected catalog no longer calls the row electronic
     db.getDatabase().prepare("UPDATE character_inventory SET item_category = 'armor' WHERE id = ?").run(radio);
     ok(await s.short(radio, false));
@@ -168,12 +169,12 @@ describe('an EMP grenade (Core PDF p.346)', () => {
     await s.roll();
     ok(await s.short(lamp)); // on the table's word
     await s.pulse([s.player], 9, 2);
-    expect((await s.row(s.player)).outage).toEqual([{ pieces: 2, last_round: ROUNDS_PER_MINUTE }]);
+    expect((await s.row(s.player)).outage).toEqual([{ pieces: 3, last_round: ROUNDS_PER_MINUTE }]);
     for (let i = 0; i < 4; i++) await s.next(); // Round 3: the minute is that of the check
     ok(await s.short(pump));
     expect(s.flag(pump)).toEqual(s.flag(lamp));
     db.getDatabase().prepare('UPDATE encounters SET round = ? WHERE id = ?').run(ROUNDS_PER_MINUTE, s.e.id);
-    expect(await s.due()).toEqual([1]);
+    expect(await s.due()).toEqual([2]);
     await s.next(); await s.next();
     expect([await s.due(), s.flag(pump), s.flag(lamp)]).toEqual([undefined, undefined, undefined]);
     expect(await said(s.pick('Odd Pump'))).toEqual([409, SHORTED_ERRORS.NONE_DUE]);
@@ -183,7 +184,7 @@ describe('an EMP grenade (Core PDF p.346)', () => {
     const s = await scene();
     await s.pulse([s.player, s.ganger], 9, 2, 2);
     await s.roll();
-    for (const who of [s.player, s.ganger]) expect((await s.row(who)).outage).toEqual([{ pieces: 2, last_round: ROUNDS_PER_MINUTE }]);
+    for (const who of [s.player, s.ganger]) expect((await s.row(who)).outage).toEqual([{ pieces: 3, last_round: ROUNDS_PER_MINUTE }]);
   });
 
   it('the table ends it, and never begins it', async () => {
@@ -199,7 +200,7 @@ describe('an EMP grenade (Core PDF p.346)', () => {
   it('nobody rolls for whoever has no known STAT, nor for a Defense', async () => {
     const s = await scene({ npc: { stats: { REF: 6 } } });
     const open = (await s.pulse([s.ganger], 9)).targets[0];
-    expect(open.resist).toMatchObject({ dv: 12, disables: 2 });
+    expect(open.resist).toMatchObject({ dv: 12, disables: 3 });
     expect(open.resist).not.toHaveProperty('passed');
     db.getDatabase().prepare("UPDATE encounter_combatants SET defense_spot = '' WHERE id = ?").run(s.ganger);
     const none = (await s.pulse([s.ganger], 9)).targets[0];
@@ -220,11 +221,11 @@ describe('an EMP grenade (Core PDF p.346)', () => {
     expect([s.flag(left), s.flag(right)]).toEqual([undefined, expect.any(Object)]);
     expect(await said(s.short(deck))).toEqual([400, SHORTED_ERRORS.HARDENED]);
     expect(await said(s.pick('Practice Deck'))).toEqual([409, SHORTED_ERRORS.UNKNOWN]);
-    expect(await s.due()).toEqual([1]);
+    expect(await s.due()).toEqual([2]);
     db.getDatabase().prepare("UPDATE character_inventory SET equipped = 0, item_data = json_remove(item_data, '$.installed_on') WHERE id = ?").run(box);
     ok(await s.pick('Practice Deck'));
     expect(s.flag(deck)).toEqual({ until: { encounter: s.e.id } });
-    expect(await s.due()).toBeUndefined();
+    expect(await s.due()).toEqual([1]);
   });
 
   it('both arms: which one has to be said', async () => {
@@ -233,7 +234,7 @@ describe('an EMP grenade (Core PDF p.346)', () => {
     await s.pulse([s.player], 9, 2);
     expect(await said(s.pick('Cyberarm'))).toEqual([409, SHORTED_ERRORS.WHICH]);
     ok(await s.pick('Cyberarm', { side: 'right' }));
-    expect([s.flag(right) !== undefined, await s.due()]).toEqual([true, [1]]);
+    expect([s.flag(right) !== undefined, await s.due()]).toEqual([true, [2]]);
   });
 
   it('one unit of a stack; a weapon that is out does not shoot and says so to the player and the GM', async () => {
@@ -261,7 +262,7 @@ describe('an EMP grenade (Core PDF p.346)', () => {
     await s.pulse([s.player], 9, 2);
     expect(await said(s.short(deck))).toEqual([400, SHORTED_ERRORS.SHIELDED]);
     expect(await said(s.pick('Practice Deck'))).toEqual([409, SHORTED_ERRORS.UNKNOWN]);
-    expect(await s.due()).toEqual([2]);
+    expect(await s.due()).toEqual([3]);
   });
 
   it('carried gear that is out does nothing, and works again after the fight or an hour; a copy never is', async () => {
@@ -338,6 +339,18 @@ describe('a weapon that hurts ears (Core PDF p.350, FAQ p.5)', () => {
     const third = await s.attack({ weaponInventoryId: item }, 9, 9);
     expect(third.shooter).toEqual({ injury: EAR, hp_after: 30 });
     expect((await s.status()).hp).toMatchObject({ current: 30 });
+  });
+
+  it('#614: a blast hurts whoever stands in it first, and the shooter\'s ears after that', async () => {
+    const s = await scene();
+    const tube = s.buy('weapons:[example] loud grenade launcher');
+    inventoryService.setEquipped(s.c, tube, true);
+    inventoryService.reloadWeapon(s.c, tube, s.buy('ammunition:pulse ammunition', { ammoType: 'grenade' }));
+    const r = await dice((rng) => combatService.areaAttack(s.id, {
+      encounterId: s.e.id, attackerId: s.player, weaponInventoryId: tube, mode: 'blast', attackKind: 'ranged', distance: 5, targets: [{ id: s.player, dodge: false }], modifiers: [],
+    } as never, rng), 9, 8) as AreaAttackResult;
+    expect(r.targets).toMatchObject([{ hp_before: 40, hp_after: 40 }]);
+    expect(r.shooter).toMatchObject({ injury: EAR, hp_after: 35 });
   });
 
   it('protected ears keep both from harm, until an EMP takes the protection out', async () => {

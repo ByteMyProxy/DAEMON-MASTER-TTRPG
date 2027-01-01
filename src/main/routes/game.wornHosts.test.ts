@@ -281,6 +281,15 @@ describe('the glove', () => {
     expect(await said(s.of(body, 'release', { item_id: second }))).toEqual([409, WORN_ERRORS.COVERED]);
   });
 
+  it('#614: a glove option from before gets its shield at the start, also for somebody with no cyberware in the body', async () => {
+    const s = await scene();
+    const lid = await s.fill(s.glove(), 'Lid Arm');
+    db.getDatabase().prepare("DELETE FROM character_inventory WHERE character_id = ? AND item_name = 'Tin Shield'").run(s.c);
+    db.getDatabase().prepare("UPDATE character_inventory SET item_data = json_remove(item_data, '$.came_with') WHERE id = ?").run(lid);
+    inventoryService.supplyAllShields();
+    expect(s.rows().filter((r) => r.item_name === 'Tin Shield')).toHaveLength(1);
+  });
+
   it('built-in guns: fixed in a glove too, and empty until loaded', async () => {
     const s = await scene();
     const g = s.glove();

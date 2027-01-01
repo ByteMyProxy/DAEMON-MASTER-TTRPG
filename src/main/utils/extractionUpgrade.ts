@@ -79,6 +79,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   read its price from (#547, UPGRADE_VERSION 17).
  * - `weapons` (Core Rulebook only) when it has exotic rows and none has the rules of its own text (#598, UPGRADE_VERSION 34;
  *   what its damage does was #773, UPGRADE_VERSION 22).
+ * - `weapon-attachments` (Core Rulebook only) when no row has the sizes of the Clip Chart (#604, UPGRADE_VERSION 35).
  * - `gear` (Core Rulebook only) when a row gives a bonus to Skills its text does not name (#608, UPGRADE_VERSION 37). No LLM call
  *   (`gearNeedsTextsOnly`).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records

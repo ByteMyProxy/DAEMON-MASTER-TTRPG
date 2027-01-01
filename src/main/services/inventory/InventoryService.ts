@@ -77,7 +77,7 @@ import {
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
-import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, RELOAD_KEY, reloadActions, reloadBegun, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
+import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, RELOAD_KEY, reloadActions, reloadBegun, ammoChoices, ammoKey, ammoName, inWeapon, isFired, isLoaded, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
 import { deadArms, whatFalls, type InjurySide } from '../../../shared/combat/injuredParts.js';
@@ -763,9 +763,12 @@ export class InventoryService {
   barter(characterId: string, give: readonly Given[], goods: readonly Good[]): { gave: Worth[]; text: string } {
     return this.db.getDatabase().transaction(() => {
       const gave: Worth[] = [];
+      // Said before anything leaves: a gun that goes first would put its rounds back among the loose ones
+      const own = this.getInventory(characterId);
+      if (own.some((r) => give.some((g) => g.inventoryId === r.id) && isLoaded(r, own))) throw new ValidationError(MAGAZINE_ERRORS.LOADED);
       // #553: an implant goes last, or it would take along a loose shield that is offered by itself
       // #604: an attachment after the weapon it is on, which frees it
-      const last = new Map(this.getInventory(characterId).map((r) => [r.id, r.item_category === 'cyberware' ? 2 : r.item_category === 'weapon-attachments' ? 1 : 0]));
+      const last = new Map(own.map((r) => [r.id, r.item_category === 'cyberware' ? 2 : r.item_category === 'weapon-attachments' ? 1 : 0]));
       const turn = (g: Given) => last.get(g.inventoryId) ?? 0;
       for (const { inventoryId, quantity } of [...give].sort((a, b) => turn(a) - turn(b))) {
         this.letGo(characterId, inventoryId, quantity, (worth) => {
@@ -1507,10 +1510,10 @@ export class InventoryService {
     this.db.getDatabase().transaction(() => this.settleShields(characterId))();
   }
 
-  /** At the start, for every character: options installed before #553 have no shield yet. One that fails is skipped. */
+  /** At the start, for every character: options installed before #553 have no shield yet, in the body or in a glove (#609). One that fails is skipped. */
   supplyAllShields(): void {
     const ids = this.db.getDatabase()
-      .prepare(`SELECT DISTINCT character_id AS id FROM character_inventory WHERE item_category = 'cyberware' AND equipped = 1`).all() as { id: string }[];
+      .prepare(`SELECT DISTINCT character_id AS id FROM character_inventory WHERE item_category = 'cyberware' AND (equipped = 1 OR json_extract(CASE WHEN json_valid(item_data) THEN item_data ELSE '{}' END, '$.worn_in') IS NOT NULL)`).all() as { id: string }[];
     for (const { id } of ids) {
       try { this.supplyShields(id); } catch { console.warn('[inventory] Popup Shield check failed for one character'); }
     }
@@ -1644,8 +1647,7 @@ export class InventoryService {
       assertItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson })); // a Poor blade can still jam
       this.splitStack(characterId, weapon, weapon.equipped);
       this.setItemData(characterId, weaponId, itemJson);
-      const used = this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity > 1').run(vial.id, characterId);
-      if (used.changes !== 1) this.deleteRow(characterId, vial.id);
+      this.useDose(characterId, vial.id);
       return { items: this.getInventory(characterId) };
     })();
   }
@@ -2204,7 +2206,7 @@ export class InventoryService {
   /** A drug of the catalog by its name, for a dose that is not the character's own. */
   catalogDrug(name: string): (StreetDrug & { name: string }) | null {
     for (const item of this.gameDataService.getAll().gear as { name: string; description?: unknown }[]) {
-      if (dedupNameKey(item.name) !== dedupNameKey(name)) continue;
+      if (dedupNameKey(drugName(item.name)) !== dedupNameKey(drugName(name))) continue;
       const [drug, shown] = [readStreetDrug(ownValue(item, 'description')), drugName(item.name)];
       if (drug && shown !== '') return { ...drug, name: shown };
     }

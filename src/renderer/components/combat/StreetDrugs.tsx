@@ -22,7 +22,7 @@ export function StreetDrugs({ campaignId, name, combatantId, drugs = [], own, gi
   // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
   const known = useMemo(() => (given ? [...new Set(getGear().filter((g) => readStreetDrug(g.description) !== null).map((g) => g.name))].sort() : []), [catalogVersion, given]);
   // #612: the character's with their addictions, from the server; an NPC's from what is in them
-  const mineNow = useCombatStore((s) => s.status?.drug_effects);
+  const mineNow = useCombatStore((s) => (s.statusFor === campaignId ? s.status?.drug_effects : undefined));
   const theirs = useMemo(() => ({ street_drugs: given ? [] : drugs }), [given, drugs]);
   const npcEffects = useDrugEffects(theirs);
   const effects = given ? mineNow ?? NO_DRUG_EFFECTS : npcEffects;
