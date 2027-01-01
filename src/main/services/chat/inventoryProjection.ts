@@ -1,6 +1,7 @@
 import { readShorted } from '../../../shared/data/cyberwareCondition.js';
 import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
+import { deckPlace } from '../../../shared/netrunning/deck.js';
 import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import type { FrameView } from '../../../shared/data/linearFrame.js';
@@ -21,13 +22,13 @@ interface GMInventoryItem {
   equipped: boolean;
   /** Present only on shield rows (armor rows whose item data is a shield, issue #286). */
   shield_hp?: { current: number; max: number };
-  /** Present only on cyberware in the body or in something worn that is not working (issue #288, #609). */
+  /** Present only on cyberware in the body or in something worn that is not working (issue #288, #609), and a cyberdeck in such a piece (#865). */
   inactive?: true;
   /** Why it is not working; enum value only, set with `inactive` (issue #293). */
   inactive_reason?: InactiveReason;
   /** #610: a worn Linear Frame: BODY while plugged in, never for HP or the Death Save. */
   linear_frame?: { body: number; plugged_in: boolean; problem?: string };
-  /** #609: the glove or glasses this cyberware is in; it works while that is worn. */
+  /** #609, #865: the glove or glasses this cyberware, or the cyberdeck in it, is in; it works while that is worn. */
   worn_in?: string;
   /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
   condition?: 'destroyed' | 'shorted out' | 'medical_grade';
@@ -117,6 +118,11 @@ export function projectInventoryForGM(
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
     if (item_category !== 'cyberware' && readShorted(parseJsonObject(item_data))) projected.condition = 'shorted out'; // #601
+    const place = deckPlace({ item_category, item_data }, items); // #865
+    if (place) {
+      projected.worn_in = stripInvisible(place.host.item_name).slice(0, 100);
+      if (states.get(place.option.id)?.working !== true) projected.inactive = true;
+    }
     if (item_category === 'cyberware') {
       const state = states.get(id);
       projected.equipped = state?.working === true;

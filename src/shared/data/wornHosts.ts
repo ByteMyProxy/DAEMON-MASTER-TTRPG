@@ -8,7 +8,6 @@
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { EXOTIC_LIMITS, exoticRulesOf, readCount } from '../combat/exoticRules.js';
-import { isArmDeckOption } from '../netrunning/deck.js';
 import { limbKindOf, optionSlotCost, readWornIn, type CyberwareLookup, type CyberwareState } from './cyberwareInstall.js';
 import { isSide, type Side } from './cyberwareMounts.js';
 import { isChip, isQuickChangeMount } from './quickChange.js';
@@ -27,7 +26,6 @@ export const WORN_ERRORS = {
   DESTROYED: 'It is destroyed: repair it first',
   NO_ROOM: 'There are not enough free option slots',
   TWICE: 'There is one of these in it already',
-  DECK: 'The app cannot put a cyberdeck into a glove',
   ARM: 'Choose the arm: left or right',
   NO_ARM: 'This item has no side',
   ARM_TAKEN: 'There is a glove on that arm already',
@@ -35,6 +33,7 @@ export const WORN_ERRORS = {
   MOVE: 'Take the glove off first',
   ONE_PAIR: 'You can wear only one pair of these: take the other one off first',
   DECK_IN_USE: 'The cyberdeck in that arm is in use',
+  GLOVE_IN_USE: 'The cyberdeck in it is in use: jack out before you take it off',
   COVERED: 'It is under the glove: take the glove off first',
   SALE: 'Take it off and its options out first',
   GLOVE_ON: 'There is a glove on that arm: take it off first',
@@ -80,7 +79,6 @@ export function hostProblem(host: WornHost, piece: CyberwareState, hosted: reado
   if (piece.installed) return WORN_ERRORS.IN_BODY;
   if (!fits || rules.foundational || rules.standard_end || rules.mount || rules.extra_slots || rules.chipware_socket || isChip(rules, lookup) || piece.medicalGrade
     || isQuickChangeMount(piece.name)) return WORN_ERRORS.NO_OPTION;
-  if (isArmDeckOption(piece.name)) return WORN_ERRORS.DECK;
   if (piece.destroyed) return WORN_ERRORS.DESTROYED;
   const name = canonicalCyberwareName(piece.name);
   if (!rules.repeatable && hosted.some((s) => canonicalCyberwareName(s.name) === name)) return WORN_ERRORS.TWICE;

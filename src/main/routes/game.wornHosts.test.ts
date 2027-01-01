@@ -7,11 +7,13 @@ import { getDataDir } from '../utils/dataDir.js';
 import { postInstall } from '../services/inventory/__fixtures__/installAverage.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { installKit } from '../services/netrunning/__fixtures__/dive.js';
-import { SYNTHETIC_CORE, SYN_MEDICAL, SYN_PROGRAM_CYBERDECK, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_MEDICAL, SYN_HARDWARE, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_CYBERDECK, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { SHORTED_ERRORS } from '../../shared/data/cyberwareCondition.js';
 import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
+import { DECK_ERRORS } from '../../shared/netrunning/deck.js';
+import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
 import { SURGERY_ERRORS } from '../../shared/rules/surgery.js';
 import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
@@ -39,6 +41,7 @@ beforeAll(() => {
       // The short wording a catalog row has; the number comes from the weapon's own text, read at import
       { name: 'Glove', type: 'exotic', cost: 500, availability: 'premium', description: '[EXAMPLE] A glove with room in it.', exotic_rules: { option_slots: 3 } },
     ],
+    programs: [...SYNTHETIC_CORE.programs, SYN_HARDWARE.drive, SYN_HARDWARE.lock],
     gear: [...SYNTHETIC_CORE.gear, { name: 'Glasses', category: 'Electronics', cost: 300, availability: 'premium', description: '[EXAMPLE] They contain two option slots for Cybereye options.'.replace('They contain', 'Contains') }],
     armor: [...SYNTHETIC_CORE.armor, { name: 'Tin Shield', hp: 6, penalty: 0, covers: ['body'], cost: 80, availability: 'premium', description: '[EXAMPLE]' }],
   } as never);
@@ -141,7 +144,6 @@ describe('putting in and taking out', () => {
     const g = s.glove();
     const refused = async (name: string) => said(s.option(g, s.buy(name)));
     expect(await refused('Dot')).toEqual([409, WORN_ERRORS.NO_OPTION]);
-    expect(await refused('Cyberdeck')).toEqual([409, WORN_ERRORS.DECK]);
     expect(await refused('Link Grip')).toEqual([400, 'Needs a free slot in another foundation']);
     await s.fill(g, 'Kit Finger');
     expect(await refused('Kit Finger')).toEqual([409, WORN_ERRORS.TWICE]);
@@ -372,6 +374,174 @@ describe('a cyberdeck in the arm', () => {
     expect(await said(s.wear(g, 'left'))).toEqual([409, WORN_ERRORS.DECK_IN_USE]);
     expect((await s.option(g, s.buy('Kit Finger'))).status).toBe(409);
     ok(await s.wear(g, 'right'));
+  });
+});
+
+// #865 (Core PDF p.348, p.364-365)
+describe('a cyberdeck in the glove', () => {
+  const DECK = SYN_PROGRAM_CYBERDECK.name;
+  async function gloved() {
+    const s = await scene();
+    const [deck, g, option] = [s.buy(DECK, 'programs'), s.glove(), s.buy('Cyberdeck')];
+    ok(await s.option(g, option));
+    const decks = () => netrunningService['decksOf'](netrunningService['deckRows'](s.c));
+    const view = (id = deck) => { const d = decks().find((x) => x.row.id === id); return d && { slots: d.slots, usable: d.usable, glove: d.glove, side: d.side }; };
+    const load = (id: string, on = deck) => post(`/api/inventory/${s.c}/programs/${id}/install`, { deckId: on });
+    return { ...s, deck, g, optionRow: option, view, load };
+  }
+
+  it('takes in the deck the character brings, which gets one more slot and works while the glove is worn', async () => {
+    const s = await gloved();
+    expect(s.view()).toEqual({ slots: SYN_PROGRAM_CYBERDECK.slots + 1, usable: false, glove: 'Glove', side: null });
+    const lamp = s.buy(SYN_PROGRAM_BOOSTER.name, 'programs');
+    expect(await said(s.load(lamp))).toEqual([400, DECK_ERRORS.GLOVE_UNUSABLE]);
+    ok(await s.wear(s.g, 'left'));
+    expect(s.view()).toMatchObject({ usable: true });
+    ok(await s.load(lamp));
+    ok(await s.of(s.optionRow, 'shorted', { on: true }));
+    expect(s.view()).toMatchObject({ usable: false });
+  });
+
+  it('a refused one changes nothing: no deck, two loose ones, a strange lock, no money', async () => {
+    const s = await scene();
+    const [g, option] = [s.glove(), s.buy('Cyberdeck')];
+    expect(await said(s.option(g, option))).toEqual([400, DECK_ERRORS.ARM_NEEDS_DECK]);
+    const [a, b] = [s.buy(DECK, 'programs'), s.buy(DECK, 'programs')];
+    expect(await said(s.option(g, option))).toEqual([400, DECK_ERRORS.ARM_WHICH_DECK]);
+    ok(await s.wear(b));
+    const lock = s.buy(SYN_HARDWARE.lock.name, 'programs');
+    const set = (id: string, equipped: number, data: object) => db.getDatabase().prepare('UPDATE character_inventory SET equipped = ?, item_data = json_patch(item_data, ?) WHERE id = ?').run(equipped, JSON.stringify(data), id);
+    set(lock, 1, { installed_on: b, locked_to: 'somebody' });
+    expect(await said(s.option(g, option))).toEqual([409, DECK_ERRORS.DECK_LOCKED]);
+    set(lock, 0, { installed_on: null, locked_to: null });
+    set(option, 0, { hl_paid: true });
+    inventoryService.adjustBalance(s.c, 1 - s.money(), 'poor');
+    expect(await said(s.option(g, option))).toEqual([400, SURGERY_ERRORS.FUNDS]);
+    expect([s.money(), s.data(option).worn_in, s.data(a).in_option, s.data(b).in_option]).toEqual([1, undefined, undefined, undefined]);
+    inventoryService.adjustBalance(s.c, 900, 'rich');
+    ok(await s.option(g, option));
+    expect([s.data(a).in_option, s.data(b).in_option]).toEqual([undefined, option]);
+  });
+
+  it('a second glove has room for a second deck, and one of a stack goes in', async () => {
+    const s = await gloved();
+    const pair = s.buy(DECK, 'programs');
+    db.getDatabase().prepare('UPDATE character_inventory SET quantity = 2 WHERE id = ?').run(pair);
+    ok(await s.option(s.glove(), s.buy('Cyberdeck')));
+    expect(s.row(pair).quantity).toBe(1);
+    expect(s.rows().filter((r) => r.item_name === DECK && !r.item_data.includes('in_option')).map((r) => r.quantity)).toEqual([1]);
+    expect(await said(s.option(s.g, s.buy('Cyberdeck')))).toEqual([409, WORN_ERRORS.TWICE]);
+  });
+
+  it('a run with it needs the glove, which then stays on', async () => {
+    const s = await gloved();
+    installKit(db, s.c);
+    const other = s.buy(DECK, 'programs');
+    await netrunningService.saveArchitecture(s.id, 'forty', [{ level: '1', floor_type: 'empty', description: '[EXAMPLE]', ice: [] }] as never);
+    await expect(netrunningService.jackIn(s.id, 'forty', s.deck)).rejects.toThrow(NETRUN_ERRORS.NO_DECK);
+    ok(await s.wear(s.g, 'left'));
+    await freshRun(s.id, s.deck);
+    expect(await said(s.takeOff(s.g))).toEqual([409, WORN_ERRORS.GLOVE_IN_USE]);
+    expect((await s.option(s.g, s.optionRow, false)).status).toBe(409);
+    // The link counts, not the catalog: a book that is turned off does not take the glove off
+    db.getDatabase().prepare("UPDATE character_inventory SET item_key = 'programs:gone' WHERE id = ?").run(s.deck);
+    expect(await said(s.takeOff(s.g))).toEqual([409, WORN_ERRORS.GLOVE_IN_USE]);
+    const g2 = s.glove();
+    ok(await s.wear(g2, 'right'));
+    ok(await post(`/api/netrunning/turn/end/${s.id}`));
+    ok(await s.takeOff(g2)); // another glove has nothing to do with it
+    await netrunningService.jackOutUnsafe(s.id);
+    ok(await s.takeOff(s.g));
+    await freshRun(s.id, other);
+    ok(await s.wear(s.g, 'left'));
+    ok(await post(`/api/netrunning/turn/end/${s.id}`));
+    ok(await s.takeOff(s.g));
+  });
+
+  it('taking the option out breaks the deck and gives back what was on it, whatever the catalog knows', async () => {
+    for (const gone of [false, true]) {
+      const s = await gloved();
+      const lamp = s.buy(SYN_PROGRAM_BOOSTER.name, 'programs');
+      ok(await s.wear(s.g, 'left'));
+      ok(await s.load(lamp));
+      if (gone) db.getDatabase().prepare("UPDATE character_inventory SET item_key = 'programs:gone' WHERE id = ?").run(s.deck);
+      ok(await s.option(s.g, s.optionRow, false));
+      expect(s.row(s.deck)).toBeUndefined();
+      expect(s.row(lamp).equipped).toBe(0);
+      expect(s.data(lamp)).not.toHaveProperty('installed_on');
+    }
+  });
+
+  it('is not sold out of it; a link to something that is not there keeps nothing', async () => {
+    const s = await gloved();
+    expect(await said(s.drop(s.deck))).toEqual([400, DECK_ERRORS.ARM_SALE]);
+    const loose = s.buy(DECK, 'programs');
+    const link = (id: string, to: string) => db.getDatabase().prepare("UPDATE character_inventory SET item_data = json_set(item_data, '$.in_option', ?) WHERE id = ?").run(to, id);
+    link(loose, 'nowhere');
+    expect(s.view(loose)).toMatchObject({ slots: SYN_PROGRAM_CYBERDECK.slots, usable: true, glove: undefined });
+    await s.put('Cyberarm', 'right');
+    await s.put('Cyberdeck', 'right');
+    expect(s.data(loose)).toMatchObject({ in_cyberarm: 'right' });
+    expect(s.data(loose)).not.toHaveProperty('in_option');
+    const last = s.buy(DECK, 'programs');
+    link(last, 'nowhere');
+    ok(await s.drop(last));
+  });
+
+  it('a library character too', async () => {
+    const s = await scene();
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = NULL WHERE id = ?').run(s.c);
+    const [deck, g, option] = [s.buy(DECK, 'programs'), s.glove(), s.buy('Cyberdeck')];
+    ok(await s.option(g, option));
+    expect(s.data(deck)).toMatchObject({ in_option: option });
+    ok(await s.option(g, option, false));
+    expect(s.row(deck)).toBeUndefined();
+  });
+
+  it('an EMP reaches the deck in it', async () => {
+    const s = await gloved();
+    ok(await s.wear(s.g, 'left'));
+    ok(await s.of(s.deck, 'shorted', { on: true }));
+    expect(s.view()).toMatchObject({ usable: false, glove: 'Glove' });
+  });
+
+  it('a shielding in the glove covers the deck', async () => {
+    const s = await gloved();
+    await s.fill(s.g, 'Plate');
+    expect(await said(s.of(s.deck, 'shorted', { on: true }))).toEqual([400, SHORTED_ERRORS.SHIELDED]);
+    expect(() => inventoryService.findShortable(s.c, DECK)).toThrow(SHORTED_ERRORS.UNKNOWN);
+  });
+
+  it('a Backup Drive gives nothing back to a deck nobody can reach', async () => {
+    const s = await gloved();
+    const [drive, lamp] = [s.buy(SYN_HARDWARE.drive.name, 'programs'), s.buy(SYN_PROGRAM_BOOSTER.name, 'programs')];
+    const set = (id: string, equipped: number, data: object) => db.getDatabase().prepare('UPDATE character_inventory SET equipped = ?, item_data = json_patch(item_data, ?) WHERE id = ?').run(equipped, JSON.stringify(data), id);
+    set(drive, 1, { installed_on: s.deck });
+    set(lamp, 0, { saved_on: drive });
+    await expect(netrunningService.restorePrograms(s.id)).rejects.toThrow(NETRUN_ERRORS.NOTHING_SAVED);
+    ok(await s.wear(s.g, 'left'));
+    expect((await netrunningService.restorePrograms(s.id)).restored).toEqual([SYN_PROGRAM_BOOSTER.name]);
+  });
+
+  it('the GM reads where it is and that it does nothing while the glove is off', async () => {
+    const s = await gloved();
+    expect(s.gm(DECK)).toMatchObject({ worn_in: 'Glove', inactive: true });
+    ok(await s.wear(s.g, 'left'));
+    expect(s.gm(DECK)).toMatchObject({ worn_in: 'Glove' });
+    expect(s.gm(DECK)).not.toHaveProperty('inactive');
+  });
+
+  it('a copy has its own glove with its own deck in it', async () => {
+    const s = await gloved();
+    ok(await s.wear(s.g, 'left'));
+    ok(await s.wear(s.deck));
+    const copy = (await scene()).c;
+    inventoryService.cloneInventory(s.c, copy);
+    const rows = inventoryService.getInventory(copy);
+    const deck = rows.find((r) => r.item_name === DECK)!;
+    expect(deck.equipped).toBe(1);
+    expect(JSON.parse(deck.item_data).in_option).toBe(rows.find((r) => r.item_name === 'Cyberdeck')!.id);
+    expect(netrunningService['decksOf'](netrunningService['deckRows'](copy)).map((d) => [d.usable, d.glove])).toEqual([[true, 'Glove']]);
   });
 });
 

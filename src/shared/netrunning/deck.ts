@@ -2,8 +2,8 @@
  * #567: what is installed on which cyberdeck (Core PDF p.197, p.202, p.205, p.209, p.354, p.365). Pure, shared by the server
  * and the renderer. The inventory row is the only record: a program, Black ICE or hardware row that is on a deck has
  * `equipped = 1` and `item_data.installed_on` (the deck's row id), and `item_data.deck_job` while its hour has not passed.
- * One such row is one copy. A deck built into a cyberarm has `item_data.in_cyberarm` (the side). A program a Backup Drive
- * holds (#571) is on no deck and has `item_data.saved_on` (the drive's row id); a DNA Lock has `item_data.locked_to` (its owner).
+ * One such row is one copy. A deck built into a cyberarm has `item_data.in_cyberarm` (the side), one in
+ * the Cyberdeck option of a glove (#865) `item_data.in_option` (the option's row id). A program a Backup Drive holds (#571) is on no deck and has `item_data.saved_on` (the drive's row id); a DNA Lock has `item_data.locked_to` (its owner).
  */
 import { readShorted } from '../data/cyberwareCondition.js';
 import { readLooseArm } from '../data/quickChange.js';
@@ -11,7 +11,7 @@ import type { NetrunnerProgram } from '../types/gamedata.js';
 import { isUnpricedKey } from '../data/unpricedKey.js';
 import { isBodyweightSuit } from '../data/bodyweightSuit.js';
 import { isSide, sideText } from '../data/cyberwareMounts.js';
-import { readCyberware, type CyberwareLookup, type CyberwareRowInput, type Side } from '../data/cyberwareInstall.js';
+import { readCyberware, readWornIn, type CyberwareLookup, type CyberwareRowInput, type Side } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { ownValue, parseJsonObject } from '../utils/rawObject.js';
 
@@ -23,14 +23,15 @@ export const DECK_ERRORS = {
   ON_A_DECK: 'Uninstall it from its cyberdeck first',
   NOT_INSTALLED: 'It is not installed on a cyberdeck',
   DECK_UNUSABLE: 'This cyberdeck cannot be used: its Cyberarm option is not working',
+  GLOVE_UNUSABLE: 'This cyberdeck can only be used while the item it is in is worn and its option works',
   USE_THE_TAB: 'Install programs from the CyberDeck tab',
   ARM_NEEDS_DECK: 'A cyberdeck is needed to install this',
-  ARM_WHICH_DECK: 'Equip the cyberdeck that goes into the Cyberarm first',
+  ARM_WHICH_DECK: 'Equip the cyberdeck that goes into it first',
   IN_BACKUP: 'It is in the Backup Drive: put it back on the cyberdeck first',
   DECK_LOCKED: 'The DNA Lock on this cyberdeck does not know you',
   NOT_LOCKED: 'No DNA Lock keeps you out of this cyberdeck',
   UNLOCK_IN_RUN: 'Jack out before you work on a lock',
-  ARM_SALE: 'A cyberdeck built into a Cyberarm cannot be sold',
+  ARM_SALE: 'A cyberdeck that is built in cannot be sold',
   SUIT_IN_RUN: 'The suit holds hardware of the cyberdeck in use: jack out before you take it off',
   SALE_IN_RUN: 'It is in use: jack out before you sell it',
   SURGERY_IN_RUN: 'Jack out before anyone works on your cyberware',
@@ -39,14 +40,16 @@ export const DECK_ERRORS = {
   TIME_ON_FIRE: 'Put out the fire before time can pass',
 } as const;
 
-/** A Cyberarm gives the deck in it one more slot, for a program or for hardware (p.365). */
+/** The Cyberdeck option of a Cyberarm gives the deck in it one more slot, for a program or for hardware (p.365), also in a glove (#865). */
 const CYBERARM_EXTRA_SLOTS = 1;
 const ARM_OPTION = canonicalCyberwareName('Cyberdeck');
 const MAX_ORDER = 1e9;
 /** A run stores at most this many programs (`world-state.ts`). */
 const MAX_LOADED = 20;
+/** #865: the row id of the Cyberdeck option, in something worn, a deck is built into. */
+export const IN_OPTION_KEY = 'in_option';
 /** The item_data keys only the server writes. */
-export const DECK_KEYS = ['installed_on', 'deck_job', 'in_cyberarm', 'saved_on', 'locked_to'] as const;
+export const DECK_KEYS = ['installed_on', 'deck_job', 'in_cyberarm', IN_OPTION_KEY, 'saved_on', 'locked_to'] as const;
 
 export interface DeckRow extends CyberwareRowInput {
   item_key: string;
@@ -61,7 +64,9 @@ export interface OwnedDeck<R extends DeckRow = DeckRow> {
   /** Null: the catalog row has no slot count, so nothing can be installed or loaded (#252). */
   slots: number | null;
   side: Side | null;
-  /** Not while an EMP keeps it out (#601). A loose deck always; one in a cyberarm while its option is installed and works (never while the arm is off, #546). */
+  /** #865: the name of the worn thing it is built into (`deckPlace`). */
+  glove?: string;
+  /** Not while an EMP keeps it out (#601). A loose deck always; a built-in one while its option is in an arm or a worn glove and works (never while the arm is off, #546). */
   usable: boolean;
 }
 
@@ -79,7 +84,26 @@ export function deckSide(row: Pick<DeckRow, 'item_data'>): Side | null {
   return isSide(side) ? side : null;
 }
 
-/** Slots of a deck by its catalog row, one more in a cyberarm; null without a readable count. */
+type PlaceRow = Pick<DeckRow, 'id' | 'item_name' | 'item_category' | 'item_data' | 'equipped'>;
+/**
+ * #865: the Cyberdeck option a deck is built into and the worn thing that holds it; null for any other deck. Stored data only: a book that is
+ * turned off changes nothing about it. A link to something that is not there, or is no such option, counts as none.
+ */
+export function deckPlace<R extends PlaceRow>(row: Pick<DeckRow, 'item_category' | 'item_data'>, rows: readonly R[]): { option: R; host: R } | null {
+  const id = row.item_category === 'programs' && deckSide(row) === null ? ownValue(parseJsonObject(row.item_data), IN_OPTION_KEY) : undefined;
+  const option = typeof id === 'string' ? rows.find((r) => r.id === id && r.item_category === 'cyberware' && r.equipped !== 1 && isArmDeckOption(r.item_name)) : undefined;
+  const worn = option && readWornIn(parseJsonObject(option.item_data));
+  const host = typeof worn === 'string' ? rows.find((r) => r.id === worn) : undefined;
+  return option && host ? { option, host } : null;
+}
+
+/** item_data of a deck that is built in: in one place only. */
+export function builtInDeck(itemData: string, place: { in_cyberarm: Side } | { in_option: string }): string {
+  const { in_cyberarm: _side, [IN_OPTION_KEY]: _option, ...rest } = parseJsonObject(itemData) ?? {};
+  return JSON.stringify({ ...rest, ...place });
+}
+
+/** Slots of a deck by its catalog row, one more when it is built in; null without a readable count. */
 export function deckSlots(program: NetrunnerProgram | undefined, inArm: boolean): number | null {
   const slots = slotCount(program?.slots);
   return slots === null || slots === 0 ? null : slots + (inArm ? CYBERARM_EXTRA_SLOTS : 0);
@@ -91,13 +115,18 @@ const byAge = (a: DeckRow, b: DeckRow): number =>
 /** The decks among a character's rows, oldest first: `programs` rows the catalog knows as a cyberdeck. `rows` includes the cyberware. */
 export function ownedDecks<R extends DeckRow>(rows: readonly R[], programOf: ProgramOf, lookup: CyberwareLookup): OwnedDeck<R>[] {
   const decks = rows.filter((r) => r.item_category === 'programs' && !isUnpricedKey(r.item_key) && programOf(r)?.type === 'cyberdeck').sort(byAge);
-  const arms = decks.some((d) => deckSide(d) !== null)
-    ? new Set(readCyberware(rows, lookup)
-      .filter((s) => s.installed && s.working && isArmDeckOption(s.name)).map((s) => s.side))
-    : new Set<Side | null>();
-  return decks.map((row) => {
+  const places = decks.map((d) => deckPlace(d, rows));
+  const options = decks.some((d, i) => deckSide(d) !== null || places[i])
+    ? readCyberware(rows, lookup).filter((s) => s.working && isArmDeckOption(s.name)) : [];
+  return decks.map((row, i) => {
     const side = deckSide(row);
-    return { row, side, slots: deckSlots(programOf(row), side !== null || readLooseArm(row.item_data) !== null), usable: readShorted(parseJsonObject(row.item_data)) === null && (side === null ? readLooseArm(row.item_data) === null : arms.has(side)) };
+    const place = places[i];
+    const loose = side === null && !place;
+    const works = loose ? readLooseArm(row.item_data) === null : options.some((s) => (place ? s.id === place.option.id : s.installed && s.side === side));
+    return {
+      row, side, slots: deckSlots(programOf(row), !loose || readLooseArm(row.item_data) !== null),
+      ...(place ? { glove: place.host.item_name } : {}), usable: readShorted(parseJsonObject(row.item_data)) === null && works,
+    };
   });
 }
 
@@ -110,15 +139,15 @@ export function pickDeck<R extends DeckRow>(decks: readonly OwnedDeck<R>[], want
     ?? equipped.find((d) => d.row.item_name === wanted) ?? usable.find((d) => d.row.item_name === wanted);
 }
 
-/** The loose deck that goes into a Cyberarm: the only one, else the equipped one. */
+/** The loose deck that goes into a Cyberdeck option: the only one, else the equipped one. */
 export function pickDeckForArm<R extends DeckRow>(decks: readonly OwnedDeck<R>[]): { row: R } | { error: string } {
-  const loose = decks.filter((d) => d.side === null && d.usable);
+  const loose = decks.filter((d) => d.side === null && d.glove === undefined && d.usable);
   const deck = pickDeck(loose);
   return deck ? { row: deck.row } : { error: loose.length === 0 ? DECK_ERRORS.ARM_NEEDS_DECK : DECK_ERRORS.ARM_WHICH_DECK };
 }
 
-export const deckLabel = (deck: Pick<OwnedDeck, 'row' | 'side'>): string =>
-  deck.side === null ? deck.row.item_name : `${deck.row.item_name} (${sideText(deck.side)} Cyberarm)`;
+export const deckLabel = (deck: Pick<OwnedDeck, 'row' | 'side' | 'glove'>): string =>
+  deck.glove !== undefined ? `${deck.row.item_name} (${deck.glove})` : deck.side === null ? deck.row.item_name : `${deck.row.item_name} (${sideText(deck.side)} Cyberarm)`;
 
 /** Where a row is installed and its open job; null when it is on no deck. */
 export function installOf(row: Pick<DeckRow, 'item_data' | 'equipped'>): { deck: string; job: DeckJob | null } | null {
@@ -172,12 +201,14 @@ export function slotsUsed(rows: readonly DeckRow[], deckId: string, programOf: P
   return pieces.reduce((sum, piece) => sum + slotCostOf(piece), 0) - (wearsSuit(rows) && pieces.some(fitsSuit) ? 1 : 0);
 }
 
+export const deckUnusable = (deck: Pick<OwnedDeck, 'glove'>): string => (deck.glove === undefined ? DECK_ERRORS.DECK_UNUSABLE : DECK_ERRORS.GLOVE_UNUSABLE);
+
 /** Why a row cannot be installed on a deck now, or null. */
 export function installProblem(row: DeckRow, deck: OwnedDeck, rows: readonly DeckRow[], programOf: ProgramOf): string | null {
   const program = programOf(row);
   if (!program || program.type === 'cyberdeck') return DECK_ERRORS.NOT_IN_CATALOG;
   if (program.type === 'demon') return DECK_ERRORS.DEMON;
-  if (!deck.usable) return DECK_ERRORS.DECK_UNUSABLE;
+  if (!deck.usable) return deckUnusable(deck);
   if (installOf(row)) return DECK_ERRORS.ON_A_DECK;
   if (isSaved(row)) return DECK_ERRORS.IN_BACKUP;
   if (deck.slots === null) return DECK_ERRORS.NO_SLOT_DATA;

@@ -103,7 +103,7 @@ import { inventoryBodyEffects, raisedStats, unshorted } from '../../../shared/da
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import {
-  DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, isSaved, ownedDecks, pickDeckForArm, savedIn,
+  DECK_ERRORS, IN_OPTION_KEY, builtInDeck, clonedProgram, deckData, deckJobs, deckPlace, deckSide, installOf, installProblem, isArmDeckOption, isSaved, ownedDecks, pickDeckForArm, savedIn,
   type DeckJob, type DeckRow, type ProgramOf,
   installedOn,
   suitInUse, wearsSuit, type EquipRun,
@@ -722,7 +722,7 @@ export class InventoryService {
         for (const p of pieces) this.setItemData(characterId, p.id, withLooseArm(p.item_data, null));
       }
       if (item.item_category === 'programs') {
-        if (deckSide(item) !== null) throw new ValidationError(DECK_ERRORS.ARM_SALE);
+        if (deckSide(item) !== null || deckPlace(item, this.getInventory(characterId))) throw new ValidationError(DECK_ERRORS.ARM_SALE);
         if (isSaved(item)) throw new ValidationError(DECK_ERRORS.IN_BACKUP);
         // Selling is no way past a DNA Lock: neither the deck nor what is on it
         this.assertUnlocked(characterId, this.getInventory(characterId), installOf(item)?.deck ?? item.id);
@@ -976,13 +976,14 @@ export class InventoryService {
     this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const others = before.filter((r) => r.id !== item.id && r.equipped === 1);
       let place: Side | null = null;
+      const deck = runDeck === undefined ? undefined : before.find((r) => r.id === runDeck);
+      if (!equipped && deck && deckPlace(deck, before)?.host.id === item.id) throw new ConflictError(WORN_ERRORS.GLOVE_IN_USE); // #865
       if (equipped && kind === 'arm') {
         if (slot !== 'left' && slot !== 'right') throw new ValidationError(WORN_ERRORS.ARM);
         if (side !== null && side !== slot) throw new ConflictError(WORN_ERRORS.MOVE);
         if (others.some((r) => gloveSide(r) === slot)) throw new ConflictError(WORN_ERRORS.ARM_TAKEN);
         const states = this.cyberwareStates(characterId);
         if (this.armsOff(characterId, before, states).includes(slot)) throw new ConflictError(WORN_ERRORS.ARM_OFF);
-        const deck = runDeck === undefined ? undefined : before.find((r) => r.id === runDeck);
         if (side === null && deck && deckSide(deck) === slot) throw new ConflictError(WORN_ERRORS.DECK_IN_USE);
         place = slot;
       } else {
@@ -1013,6 +1014,8 @@ export class InventoryService {
         const { [WORN_IN_KEY]: inside, ...data } = parseCyberwareData(item.item_data);
         if (!on) {
           if (inside !== hostId || item.equipped === 1) throw new ConflictError(WORN_ERRORS.NOT_IN_IT);
+          const deck = this.getInventory(characterId).find((r, _i, rows) => deckPlace(r, rows)?.option.id === itemId);
+          if (deck) this.breakDeck(characterId, deck.id); // #865
           this.setItemData(characterId, itemId, data);
           return 0;
         }
@@ -1026,6 +1029,7 @@ export class InventoryService {
         if (problem) throw new ConflictError(problem);
         const asked = wornInstallError(states, piece, this.installStats(characterId, readCharacterStats(this.readCharacterRecord(characterId).data)));
         if (asked) throw new ValidationError(INSTALL_ERROR_MESSAGES[asked]);
+        const deck = this.deckForArm(characterId, itemId); // #865
         const fee = paidBefore(item.item_data) ? this.installVenue(item).row.cost : 0;
         if (fee > this.getBalanceForUpdate(characterId)) throw new ValidationError(SURGERY_ERRORS.FUNDS);
         delete data[LOOSE_ARM_KEY];
@@ -1035,6 +1039,7 @@ export class InventoryService {
         this.splitStack(characterId, host);
         this.splitStack(characterId, item);
         this.setItemData(characterId, itemId, itemJson);
+        if (deck) this.buildInDeck(characterId, deck, { [IN_OPTION_KEY]: itemId });
         if (fee > 0) this.adjustBalance(characterId, -fee, `Installation (${InventoryService.weaponName(item.item_name)})`);
         return fee;
       });
@@ -1202,7 +1207,7 @@ export class InventoryService {
     else this.takeOffDeck(characterId, row);
   }
 
-  /** The loose deck a Cyberarm's Cyberdeck option takes in (Core PDF p.365: the user provides it); undefined for other cyberware. */
+  /** The loose deck a Cyberdeck option takes in (Core PDF p.365: the user provides it); undefined for other cyberware. */
   private deckForArm(characterId: string, inventoryId: string): InventoryItem | undefined {
     const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
     if (!state || !isArmDeckOption(state.name)) return undefined;
@@ -1217,10 +1222,21 @@ export class InventoryService {
   private breakArmDecks(characterId: string, sides: readonly (Side | null)[]): void {
     for (const side of sides) {
       const deck = this.getInventory(characterId).find((r) => r.item_category === 'programs' && side !== null && deckSide(r) === side);
-      if (!deck) continue;
-      this.freePrograms(characterId, deck.id);
-      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(deck.id, characterId);
+      if (deck) this.breakDeck(characterId, deck.id);
     }
+  }
+
+  private breakDeck(characterId: string, deckId: string): void {
+    this.freePrograms(characterId, deckId);
+    this.deleteRow(characterId, deckId);
+  }
+
+  /** One of the deck's stack goes into its option. Inside the caller's transaction. */
+  private buildInDeck(characterId: string, deck: InventoryItem, place: Parameters<typeof builtInDeck>[1]): void {
+    const itemJson = builtInDeck(deck.item_data, place);
+    assertItemDataCap(itemJson);
+    this.splitStack(characterId, deck);
+    this.setItemData(characterId, deck.id, itemJson);
   }
 
   // ── A Cyberarm that is off (#546) ──────────────────────────────────────────
@@ -1249,8 +1265,7 @@ export class InventoryService {
   private takeApart(characterId: string, armId: string): void {
     for (const row of this.looseRows(characterId, armId)) {
       if (row.item_category === 'programs') {
-        this.freePrograms(characterId, row.id);
-        this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(row.id, characterId);
+        this.breakDeck(characterId, row.id);
       } else {
         this.setItemData(characterId, row.id, withLooseArm(row.item_data, null));
       }
@@ -2019,12 +2034,7 @@ export class InventoryService {
         const before = new Set(misplaced(states));
         if (misplaced(this.cyberwareStates(characterId)).some((id) => !before.has(id))) throw new ValidationError(LOOSE_ARM_ERRORS.IN_THE_WAY);
       }
-      if (armDeck && check.side !== null) {
-        this.splitStack(characterId, armDeck);
-        const inArm = JSON.stringify({ ...parseJsonObject(armDeck.item_data), in_cyberarm: check.side });
-        assertItemDataCap(inArm);
-        this.setItemData(characterId, armDeck.id, inArm);
-      }
+      if (armDeck && check.side !== null) this.buildInDeck(characterId, armDeck, { in_cyberarm: check.side });
       const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       const before = character.humanity;
       // #294: an install that costs Humanity never leaves it above the new maximum (min(humanity - HL, max)), nor does
@@ -2355,9 +2365,11 @@ export class InventoryService {
     return installedOn(this.getInventory(characterId), deckId).some(({ row, job }) => job?.kind !== 'install' && readHardware(programOf(row)).hardened === true);
   }
 
-  /** #559, #601: an implant's shield covers the whole Cyberarm, the deck in it too (Core PDF p.367). */
+  /** #559, #601: an implant's shield covers the whole Cyberarm, the deck in it too (Core PDF p.367), and a glove likewise. */
   private inShieldedArm(characterId: string, deck: InventoryItem): boolean {
     const side = deckSide(deck);
+    const place = deckPlace(deck, this.getInventory(characterId));
+    if (place) return this.shieldedHost(characterId, place.host.id); // #865
     return side !== null && this.cyberwareStates(characterId).some((s) => s.installed && s.side === side && s.shielded && limbKindOf(s.name) === 'arm');
   }
 
@@ -3892,6 +3904,12 @@ export class InventoryService {
         if (host !== null) {
           const free = withoutKey(place.item_data!, WORN_IN_KEY);
           place.item_data = idOf.has(host) ? JSON.stringify({ ...parseJsonObject(free), [WORN_IN_KEY]: idOf.get(host) }) : free;
+        }
+        const option = ownValue(parseJsonObject(place.item_data), IN_OPTION_KEY); // #865
+        if (option !== undefined) {
+          const free = withoutKey(place.item_data!, IN_OPTION_KEY);
+          const copy = typeof option === 'string' ? idOf.get(option) : undefined;
+          place.item_data = copy === undefined ? free : JSON.stringify({ ...parseJsonObject(free), [IN_OPTION_KEY]: copy });
         }
         const gun = place.item_data === null ? null : fittedOn({ ...item, item_data: place.item_data }, guns); // #604
         if (gun) place.item_data = JSON.stringify({ ...parseJsonObject(place.item_data!), [ATTACHED_KEY]: idOf.get(gun.id) });

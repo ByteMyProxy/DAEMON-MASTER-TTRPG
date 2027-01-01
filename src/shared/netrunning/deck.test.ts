@@ -1,6 +1,6 @@
 // #567: slots, install state and the links of older rows. Invented [EXAMPLE] data.
 import { describe, it, expect } from 'vitest';
-import {
+import { deckLabel, deckPlace,
   DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSlots, installOf, installProblem, legacyDeckLinks, loadedRows, ownedDecks, pickDeck, pickDeckForArm, savedIn, slotCostOf, slotsUsed,
   type DeckRow, type LinkRow,
 } from './deck';
@@ -101,6 +101,22 @@ describe('picking a deck', () => {
   it('a deck in an arm without its option cannot be used', () => {
     const [deck] = decks([row('Mid', { in_cyberarm: 'left' })]);
     expect(deck).toMatchObject({ usable: false, side: 'left', slots: 8 });
+  });
+
+  it('a deck in something worn (#865) is found by the option it is in, and named after what holds it', () => {
+    const glove = row('Mitt', {}, { item_category: 'weapons' });
+    const option = row('Cyberdeck', { worn_in: glove.id }, { item_category: 'cyberware' });
+    const deck = row('Mid', { in_option: option.id });
+    const rows = [glove, option, deck];
+    const [found] = decks(rows);
+    expect(found).toMatchObject({ glove: 'Mitt', side: null, slots: 8, usable: false }); // no arm: the glove is not worn
+    expect(deckLabel(found)).toBe('Mid (Mitt)');
+    expect(installProblem(row('Prog'), found, rows, programOf)).toBe(DECK_ERRORS.GLOVE_UNUSABLE);
+    expect(pickDeckForArm(decks(rows))).toEqual({ error: DECK_ERRORS.ARM_NEEDS_DECK });
+    expect(deckPlace(deck, rows)).toEqual({ option, host: glove });
+    for (const other of [[option, deck], [glove, deck], [glove, { ...option, item_data: '{}' }, deck], [glove, { ...option, item_name: 'Hook' }, deck], [glove, option, { ...deck, item_data: JSON.stringify({ in_option: option.id, in_cyberarm: 'left' }) }]]) {
+      expect(deckPlace(other.at(-1)!, other)).toBeNull();
+    }
   });
 });
 
