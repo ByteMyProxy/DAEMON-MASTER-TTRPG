@@ -2945,6 +2945,7 @@ ${table}`;
       const fresh = state.defenses ?? [];
       const [run, now] = [state.netrun_state, spotNow(view)];
       const moves = view.combatants.flatMap((c) => {
+        if (c.vehicle) return []; // #590: no Defense, and it has no Turn either
         const d = fresh.find((e) => e.combatant?.id === c.id);
         const spot = d === undefined ? null
           : spotFor(d, controllerOf(d, run), run?.active === true && run.architecture_name === d.architecture, c.defense_spot, now === c.id ? TOP_SPOT : now);
@@ -3340,7 +3341,7 @@ ${table}`;
     const { encounter, row } = this.namedRow(campaignId, wanted);
     const taken = state.defenses?.some((d) => d.combatant?.id === row.id && !(d.id === mine.id && d.architecture === mine.architecture))
       || state.netrun_state?.netrunners?.some((r) => r.combatant?.id === row.id);
-    if (row.kind !== 'npc' || row.hp === null || taken) throw new ConflictError(DEFENSE_ERRORS.ROW);
+    if (row.kind !== 'npc' || row.hp === null || row.vehicle || taken) throw new ConflictError(DEFENSE_ERRORS.ROW);
     return { encounter, id: row.id };
   }
 

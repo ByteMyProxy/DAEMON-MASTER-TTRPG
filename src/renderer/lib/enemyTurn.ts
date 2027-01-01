@@ -2,6 +2,7 @@
 import { attackLogText, attackNumbers } from '@/lib/attackText';
 import { attackOdds, oddsText, type Odds, type OwnFacts } from '@/lib/attackOdds';
 import { hitDamageText, resultTag } from '@/lib/combatLog';
+import { unitOf } from '@/lib/damageText';
 import { grabText } from '@/lib/grapple';
 import { aimText, ATTACK_KIND_LABELS, npcWeaponFor } from '@/pages/combatHelpers';
 import { isAfraid } from '@shared/combat/facedown';
@@ -121,7 +122,8 @@ export function shotHeadline({ reaction, result: r }: EnemyShot, target: string)
   if (r.shield) return `${r.shield.name} ${r.shield.destroyed ? 'is destroyed' : 'took it'}`; // a stasis device too (#540)
   if (r.human_shield) return `${r.human_shield.name} took it`;
   const lost = r.hp_before - r.hp_after;
-  if (lost > 0) return `${Name} ${you ? 'lose' : 'loses'} ${lost} HP`;
+  if (r.vehicle?.destroyed) return `${Name} is Destroyed`; // #590
+  if (lost > 0) return `${Name} ${you ? 'lose' : 'loses'} ${lost} ${unitOf(r)}`;
   return resultTag(r) === 'ARMOR HELD' ? 'The armor held' : `${Name} ${you ? 'are' : 'is'} hit`;
 }
 

@@ -20,7 +20,7 @@ export const DYING_ERRORS = {
   DUE: 'A Death Save comes first: it is rolled at the start of the Turn',
   NOT_NOW: 'In a fight a Death Save is rolled once, at the start of the own Turn',
   HP: 'Death save requires 0 HP',
-  DEFENSE: 'A Defense has no Death Save',
+  DEFENSE: 'Neither a Defense nor a vehicle has a Death Save',
   NOT_OUT: 'The character is not Unconscious',
   IN_FIGHT: 'A fight counts the minute itself',
 } as const;

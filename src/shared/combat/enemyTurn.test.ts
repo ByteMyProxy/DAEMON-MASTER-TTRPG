@@ -88,6 +88,21 @@ describe('what an NPC can do', () => {
     expect(held.acts).not.toContain('grab');
   });
 
+  it('a vehicle is a target with a weak point and nothing else to aim at; a wreck is none (#590)', () => {
+    const van = (more: object = {}) => view('B', { defense_spot: '', stats: {}, hp: { current: 40, max: 50 }, vehicle: { moving: true }, ...more });
+    const others = [van(), view('C', { aboard: 'B' })];
+    const mine = options(view('X'), others);
+    expect(mine.targets.map((t) => [t.id, t.vehicle, t.legs])).toEqual([['B', true, false], ['C', undefined, true]]);
+    expect(mine.targets[0].note).toMatch(/a vehicle, 40 of 50 SDP, moving, in it: \[EXAMPLE\] C/);
+    expect(read({ ...SHOT, area: 'weak_point' }, view('X'), others)).toMatchObject({ area: 'weak_point' });
+    for (const area of ['head', 'leg']) expect(read({ ...SHOT, area }, view('X'), others)).toBe(ENEMY_TURN_ERRORS.NOT_POSSIBLE);
+    expect(read({ ...SHOT, area: 'weak_point' })).toBe(ENEMY_TURN_ERRORS.NOT_POSSIBLE); // a person has none
+    expect(options(view('X'), [van({ hp: { current: 0, max: 50 } })]).targets).toEqual([]);
+    const turn = { ...TURN, intent: { ...TURN.intent, area: 'weak_point' as const } };
+    expect(readEnemyTurn(JSON.stringify(turn))).toEqual(turn);
+    expect(turnFacts({ ...TURN, intent: { ...TURN.intent, attacks: 1 }, shots: [{ reaction: 'none', result: result({ hp_after: 0, vehicle: { destroyed: true } }) }] }, 'X', 'B')).toMatch(/30 SDP to 0 SDP.*B is Destroyed/);
+  });
+
   it('offers nobody who is defeated, or the NPC itself', () => {
     expect(options(view('X'), [view('B', { defeated: true })])).toMatchObject({ targets: [], acts: ['other'] });
     expect([letterOf(0), letterOf(25), letterOf(26)]).toEqual(['A', 'Z', 'A2']);

@@ -6,8 +6,8 @@ const leg = (name: string, more: object = {}) => ({ name, treated: false, ...mor
 
 describe('aimed areas', () => {
   it('everything but the body is aimed, and only the head is behind the helmet', () => {
-    expect(ATTACK_AREAS.filter(isAimed)).toEqual(['head', 'leg', 'held_item']);
-    expect(ATTACK_AREAS.map(hitLocation)).toEqual(['body', 'head', 'body', 'body']);
+    expect(ATTACK_AREAS.filter(isAimed)).toEqual(['head', 'leg', 'held_item', 'weak_point']);
+    expect(ATTACK_AREAS.map(hitLocation)).toEqual(['body', 'head', 'body', 'body', 'body']);
   });
 
   it('grenades and rockets hit an area; a throw has the same entry of the table and may be a knife', () => {

@@ -5,7 +5,7 @@ import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { apiClient } from '@/lib/api';
-import { coatable, drivable, fallenItems, jammedWeapons, reloadable, sleepers, type MoreKey } from '@/lib/moreActions';
+import { boardable, coatable, drivable, fallenItems, jammedWeapons, reloadable, sleepers, type MoreKey } from '@/lib/moreActions';
 import type { Odds } from '@/lib/attackOdds';
 import type { OwnSheet } from '@/lib/specialMoves';
 import { stabilizeDvFor, stabilizeText, woundLabel } from '@/pages/combatHelpers';
@@ -14,6 +14,7 @@ import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { skillLookupFromList, skillLookupFromMap } from '@shared/combat/combatants';
 import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
+import { vehicleOf } from '@shared/combat/vehicleTarget';
 import { STABILIZE_SKILLS, type StabilizeSkill } from '@shared/combat/rules';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { ClearJamResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, StabilizeResult } from '@shared/types/combat';
@@ -77,6 +78,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'speedware': return <SpeedwareAction {...props} />;
     case 'get_up': return <GetUpAction {...props} />;
     case 'vehicle': return <VehicleAction key={props.actor.id} {...props} />;
+    case 'board': return <BoardAction key={props.actor.id} {...props} />;
     case 'run': return <RunAction {...props} />;
     case 'wake': return <WakeAction {...props} />;
     case 'coat': return <CoatAction {...props} />;
@@ -284,7 +286,7 @@ const actPath = (campaignId: string, id: string, act: string) => `/api/game/enco
 function VehicleAction({ campaignId, encounter, status, actor, out, gm, used, busy, run }: MoreProps) {
   const [chosen, setChosen] = useState('');
   const [plugs, setPlugs] = useState(false);
-  const all = drivable(encounter, status);
+  const all = drivable(encounter, status, actor);
   const driving = actor.driving;
   if (driving) {
     const stop = () => run(async () => {
@@ -298,21 +300,54 @@ function VehicleAction({ campaignId, encounter, status, actor, out, gm, used, bu
       </>
     );
   }
-  const vehicle = all.find((v) => v.inventory_id === chosen) ?? all.find((v) => !v.problem) ?? all[0];
+  const vehicle = all.find((v) => v.key === chosen) ?? all.find((v) => !v.problem) ?? all[0];
   if (!vehicle) return null;
   const start = () => run(async () => {
-    await apiClient.post(actPath(campaignId, actor.id, 'start-vehicle'), { inventory_id: vehicle.inventory_id, ...(plugs ? { plugs } : {}) });
+    await apiClient.post(actPath(campaignId, actor.id, 'start-vehicle'), { ...vehicle.send, ...(plugs ? { plugs } : {}) });
     return { text: `${cut(actor.name)} starts ${vehicle.name}${vehicle.move === null ? '' : `: MOVE ${vehicle.move}`}` };
   });
   return (
     <>
       <Bar label={`Start ${vehicle.name} (Action)`} why={firstOf(out, gm, sentence(vehicle.problem), used)} busy={busy} onClick={() => void start()} />
-      <Chips id="more-vehicle-label" label="Vehicle" columns="grid-cols-3" value={vehicle.inventory_id} onChange={setChosen} chips={all.map((v) => ({ value: v.inventory_id, label: v.name, sub: v.problem ?? `MOVE ${v.move}` }))} />
+      <Chips id="more-vehicle-label" label="Vehicle" columns="grid-cols-3" value={vehicle.key} onChange={setChosen} chips={all.map((v) => ({ value: v.key, label: v.name, sub: v.problem ?? `MOVE ${v.move}` }))} />
       <label className="flex items-center gap-2 text-sm">
         <Checkbox checked={plugs} onCheckedChange={(v) => setPlugs(v === true)} />
         With Interface Plugs (no hand on the wheel)
       </label>
       <Hint>{`They have to sit in it already, with its key: getting in is an Action of its own. ${encounter.round === null ? '' : 'From the next Round on they are on top of the queue. '}Nobody Runs while they drive.`}</Hint>
+    </>
+  );
+}
+
+/** #590 (Core PDF p.192): getting into a vehicle of the fight is an Action; getting out is part of moving. */
+function BoardAction({ campaignId, encounter, actor, card, out, gm, used, busy, run }: MoreProps) {
+  const setCondition = useCombatStore((s) => s.setCondition);
+  const [chosen, setChosen] = useState('');
+  const inside = vehicleOf(actor, encounter.combatants);
+  if (inside) {
+    const leave = () => run(async () => {
+      await setCondition(campaignId, actor.id, { aboard: null });
+      return { text: `${cut(actor.name)} gets out of ${cut(inside.name)}` };
+    });
+    return (
+      <>
+        <Bar label={`Get out of ${inside.name}`} why={firstOf(out, gm, sentence(card?.problem))} busy={busy} onClick={() => void leave()} />
+        <Hint>No Action: it is part of their movement. Ordinary glass is no cover, so inside they are hit and dodge like on foot.</Hint>
+      </>
+    );
+  }
+  const all = boardable(encounter, actor);
+  const vehicle = all.find((v) => v.id === chosen) ?? all.find((v) => !v.problem) ?? all[0];
+  if (!vehicle) return null;
+  const enter = () => run(async () => {
+    await apiClient.post(actPath(campaignId, actor.id, 'board'), { vehicle_id: vehicle.id });
+    return { text: `${cut(actor.name)} gets into ${cut(vehicle.name)}` };
+  });
+  return (
+    <>
+      <Bar label={`Get into ${vehicle.name} (Action)`} why={firstOf(out, gm, sentence(vehicle.problem), used)} busy={busy} onClick={() => void enter()} />
+      <Chips id="more-board-label" label="Vehicle" columns="grid-cols-3" value={vehicle.id} onChange={setChosen} chips={all.map((v) => ({ value: v.id, label: v.name, sub: v.problem }))} />
+      <Hint>Starting it is an Action of its own. Ordinary glass is no cover: inside they are hit and dodge like on foot.</Hint>
     </>
   );
 }

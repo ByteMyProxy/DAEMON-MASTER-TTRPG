@@ -15,7 +15,7 @@ import { FEAR_PENALTY } from './rules.js';
 export const FACEDOWN_ERRORS = Object.freeze({
   INVALID: 'Invalid Facedown',
   SELF: 'A Facedown needs an opponent',
-  DEFENSE: 'A Defense cannot be faced down',
+  DEFENSE: 'Neither a Defense nor a vehicle can be faced down',
   UNCONSCIOUS: 'Who is Unconscious faces nobody down',
   NO_COOL: 'The opponent has no COOL yet: enter it on their row, or the GM says it',
   DECIDED: 'This Facedown is decided: another one in this fight is the GM\'s to call',

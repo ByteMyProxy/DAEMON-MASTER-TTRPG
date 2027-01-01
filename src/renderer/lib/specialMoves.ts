@@ -35,7 +35,7 @@ function statNow(stat: 'WILL' | 'MOVE', actor: CombatantView, sheet: OwnSheet): 
 export function problemOf(move: SpecialMoveId, row: SpecialMoveRow | undefined, actor: CombatantView, target: CombatantView, sheet: OwnSheet, moved: boolean): string | null {
   return moveProblem(move, {
     row, moved, level: formLevel(move, actor, sheet), stat: row?.requires && statNow(row.requires.stat, actor, sheet), log: actor.turn_log ?? null, canMove: actor.can_move,
-    target: { id: target.id, defense: target.defense_spot !== null }, heldBy: actor.grapple?.role === 'defender' ? actor.grapple.other : null,
+    target: { id: target.id, defense: target.defense_spot !== null, vehicle: target.vehicle !== undefined }, heldBy: actor.grapple?.role === 'defender' ? actor.grapple.other : null,
   });
 }
 

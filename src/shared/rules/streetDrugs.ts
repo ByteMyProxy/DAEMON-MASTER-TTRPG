@@ -31,7 +31,7 @@ export const DRUG_ERRORS = Object.freeze({
   FULL: 'There are too many drugs in them already',
   TOO_LONG: 'This drug lasts longer than the app can count already',
   NOT_ON: 'This drug is not in them',
-  DEFENSE: 'A Defense is a machine: drugs do nothing to it',
+  DEFENSE: 'A Defense or a vehicle is a machine: drugs do nothing to it',
   MACHINE: 'Nothing of them is flesh: drugs do nothing',
   /** The window's own */
   FAILED: 'The dose could not be given',

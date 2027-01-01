@@ -5,7 +5,7 @@ import { BURST_ROUNDS, SUPPRESSION, tooFewText, type AreaMode } from '@shared/co
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import { shieldUp } from '@shared/combat/shield';
 import { ammoText, defenseLogText, fireText, poolBreakdown, resistText, shieldText, shooterText } from '@/pages/combatHelpers';
-import { KNOCKED_OUT, loweredText, spText } from '@/lib/damageText';
+import { KNOCKED_OUT, loweredText, spText, unitOf } from '@/lib/damageText';
 import { humanShieldText } from '@/lib/grapple';
 import type { ShotLimits } from '@shared/combat/exoticRules';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
@@ -66,7 +66,8 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
     ...(defense ? [`did not dodge (${defense})`] : []),
     ...(t.cover ? ['the cover is destroyed'] : []),
     ...(resisted ? [resisted] : t.damage?.armor_lowered ? [loweredText(t.damage)] : t.damage ? [`${t.damage.raw_damage} against ${spText(t.damage)}`] : ['the GM settles what it does']),
-    ...(t.hp_before !== t.hp_after || t.damage ? [`HP ${t.hp_before} → ${t.hp_after}`] : []),
+    ...(t.hp_before !== t.hp_after || t.damage ? [`${unitOf(t)} ${t.hp_before} → ${t.hp_after}`] : []),
+    ...(t.vehicle?.destroyed ? ['Destroyed'] : []), // #590
     ...(t.critical_injuries ? [`Critical Injury: ${injuryNames(t.critical_injuries)}`] : []),
     ...(t.aimed_injury ? [`Critical Injury: ${injuryNames([t.aimed_injury])}`] : []), // #601
     ...(t.dropped_by_injury ? [fellText(t.dropped_by_injury)] : []),

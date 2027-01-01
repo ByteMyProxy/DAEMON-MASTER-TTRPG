@@ -89,6 +89,7 @@ import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../..
 import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { hurtHands } from '../../../shared/combat/injuryEffects.js';
+import { VEHICLE_TARGET_ERRORS } from '../../../shared/combat/vehicleTarget.js';
 import { DRIVING_ERRORS, vehicleLabel, vehicleMove } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { tooFewText } from '../../../shared/combat/fireModes.js';
@@ -700,7 +701,9 @@ export class InventoryService {
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
       this.assertNotTaken(characterId, item.item_data); // #526
       const campaignId = item.item_category === 'vehicles' ? this.campaignOf(characterId) : null;
-      if (campaignId !== null && new EncounterService(this.db).driverOf(campaignId, item.id)) throw new ValidationError(DRIVING_ERRORS.SALE); // #589
+      const fight = campaignId === null ? null : new EncounterService(this.db);
+      if (campaignId !== null && fight?.driverOf(campaignId, item.id)) throw new ValidationError(DRIVING_ERRORS.SALE); // #589
+      if (campaignId !== null && fight?.vehicleRow(campaignId, item.id)) throw new ValidationError(VEHICLE_TARGET_ERRORS.SALE); // #590
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
       if (isFired(item.item_data)) throw new ValidationError(MAGAZINE_ERRORS.FIRED);
       if (fittedOn(item, this.getInventory(characterId))) throw new ValidationError(FIT_ERRORS.FITTED);
@@ -2717,6 +2720,15 @@ export class InventoryService {
     const move = vehicleMove(row.item_data, this.vehicleRow(row));
     if (move === null) throw new ConflictError(DRIVING_ERRORS.NO_MOVE);
     return { name: vehicleLabel(row.item_name), move };
+  }
+
+  /** #590: a vehicle of this character as it joins a fight. */
+  vehicleInFight(characterId: string, inventoryId: string): { name: string } & Pick<VehicleState, 'sdp' | 'sp'> {
+    const row = this.ownRow(characterId, inventoryId);
+    if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
+    const state = this.vehicleStateOf(row);
+    if (!state) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
+    return { name: vehicleLabel(row.item_name), sdp: state.sdp, sp: state.sp };
   }
 
   /** Sets of Interface Plugs in the body that work. */

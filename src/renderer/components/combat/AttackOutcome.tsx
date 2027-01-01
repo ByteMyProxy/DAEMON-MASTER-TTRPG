@@ -66,6 +66,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       {result.shooter && <div className="text-warning">{shooterText(result.shooter)}</div>}
       {result.death_save_failed && <div className="text-danger font-semibold">A silent weapon from an unnoticed ambush: the Death Save fails at once.</div>}
       {result.stabilization_lost && <div className="text-warning">{STABILIZATION_LOST_LINE}</div>}
+      {result.vehicle && result.attack.hit && <div className={result.vehicle.destroyed ? 'text-danger font-semibold' : ''}>SDP {result.hp_before} → {result.hp_after}{result.vehicle.destroyed ? ', Destroyed: no cover, does not move' : ''}</div>}
       {result.death_save_required && (
         <div className="text-danger font-semibold">⚠ Death save required!</div>
       )}

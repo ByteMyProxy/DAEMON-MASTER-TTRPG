@@ -13,5 +13,6 @@ export async function afterRestore(campaignId: string, svc: Services): Promise<v
   if (characterId === null) return;
   svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option
   if (!svc.encounterService.getActive(campaignId)) svc.inventoryService.gatherArrows(characterId); // #522
+  svc.combatService.settleVehicles(campaignId); // #590: an older snapshot leaves the fight on
   await svc.combatService.settleShortedNow(campaignId); // #555: an outage of a fight that is not on now is over
 }

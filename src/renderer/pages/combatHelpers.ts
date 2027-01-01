@@ -10,6 +10,7 @@ import type { ShotLimits } from '@shared/combat/exoticRules';
 import type { DeathSaveResult } from '@shared/types/combat';
 import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
+import { WEAK_POINT } from '@shared/combat/vehicleTarget';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
 import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
@@ -285,7 +286,7 @@ export function defaultTarget(view: EncounterView | null, attackerId: string): C
   const attacker = view.combatants.find((c) => c.id === attackerId);
   if (!attacker) return null;
   const wanted = attacker.kind === 'player' ? 'npc' : 'player';
-  return view.combatants.find((c) => c.kind === wanted && !c.defeated && c.id !== attackerId) ?? null;
+  return view.combatants.find((c) => c.kind === wanted && !c.vehicle && !c.defeated && c.id !== attackerId) ?? null;
 }
 
 /**
@@ -294,13 +295,14 @@ export function defaultTarget(view: EncounterView | null, attackerId: string): C
  */
 export function currentPair(view: EncounterView | null, actorId: string, targetId: string, defenses: readonly Pick<DefenseView, 'combatant_id' | 'controller'>[] = []) {
   const live = (view?.combatants ?? []).filter((c) => !c.defeated);
-  const attacker = live.find((c) => c.id === actorId) ?? live.find((c) => c.kind === 'player') ?? live[0];
+  const actors = live.filter((c) => !c.vehicle); // #590: a vehicle does nothing by itself
+  const attacker = actors.find((c) => c.id === actorId) ?? actors.find((c) => c.kind === 'player') ?? actors[0];
   const targets = live.filter((c) => c.id !== attacker?.id);
   const run = defenses.find((d) => d.combatant_id !== undefined && d.combatant_id === attacker?.id);
   const own = run !== undefined && run.controller !== 'demon' && run.controller !== 'nobody';
   const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => c.id === attacker?.grapple?.other)
-    ?? (own ? targets.find((c) => c.kind === 'npc') : attacker ? defaultTarget(view, attacker.id) : null) ?? targets[0];
-  return { live, attacker, targets, target } as { live: CombatantView[]; attacker?: CombatantView; targets: CombatantView[]; target?: CombatantView };
+    ?? (own ? targets.find((c) => c.kind === 'npc' && !c.vehicle) : attacker ? defaultTarget(view, attacker.id) : null) ?? targets[0];
+  return { actors, live, attacker, targets, target } as { actors: CombatantView[]; live: CombatantView[]; attacker?: CombatantView; targets: CombatantView[]; target?: CombatantView };
 }
 
 export interface AttackRequestInput {
@@ -389,7 +391,7 @@ export function blastBody(i: Omit<AttackRequestInput, 'targetId' | 'location'>, 
   return { ...body, mode: 'blast', targets };
 }
 
-export const AREA_LABELS: Readonly<Record<AttackArea, string>> = { body: 'Body', head: 'Head', leg: 'Leg', held_item: 'Held item' };
+export const AREA_LABELS: Readonly<Record<AttackArea, string>> = { body: 'Body', head: 'Head', leg: 'Leg', held_item: 'Held item', weak_point: 'Weak point' };
 
 /** " (Aimed Shot, leg)" for the log; '' for an attack that is not aimed. */
 export const aimText = (area: AttackArea): string => (isAimed(area) ? ` (Aimed Shot, ${AREA_LABELS[area].toLowerCase()})` : '');
@@ -417,6 +419,7 @@ export function aimEffect(area: AttackArea, target: CombatantView | undefined): 
     return times > 2 ? `Damage through head SP is multiplied by ${times}, because of a Critical Injury.` : 'Damage through head SP is doubled.';
   }
   if (area === 'leg') return hasWholeLeg(injuries) ? 'Any damage through body SP breaks a leg: a Critical Injury with its 5 Bonus Damage.' : 'Both legs are broken or gone already: only the normal damage.';
+  if (area === 'weak_point') return `What gets past the SP counts ${WEAK_POINT.times} times.${target?.vehicle?.moving ? ` A Melee Attack has to beat DV ${WEAK_POINT.dv}, because it moves.` : ''}`; // #590
   if (area === 'held_item') return 'Any damage through body SP makes the target drop the item. Picking it up takes an Action.';
   return '';
 }

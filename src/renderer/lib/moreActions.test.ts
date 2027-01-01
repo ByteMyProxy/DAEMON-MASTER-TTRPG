@@ -66,6 +66,18 @@ describe('moreCards', () => {
     expect(cards({ ...YOU, can_move: false }, [])).toEqual([run('Cannot move')]);
   });
 
+  it('getting in and out, and the vehicles of others (#590)', () => {
+    const cards = (actor: CombatantView, others: CombatantView[], vehicles: object[] = [], round: number | null = 2) =>
+      Object.fromEntries(moreCards(actor, facts({}, { vehicles }, { round, combatants: [actor, ...others] })).filter((c) => ['vehicle', 'board'].includes(c.key)).map((c) => [c.name, [c.info, c.problem]]));
+    const van = (more: object = {}) => row('van', { defense_spot: '', vehicle: { move: 20 }, hp: { current: 9, max: 9 }, ...more });
+    expect(cards(YOU, [van()])).toEqual({ 'Get in': ['1 vehicle', undefined], 'Start vehicle': ['1 vehicle', 'Get in first'] });
+    expect(cards(YOU, [van()], [], null)['Start vehicle']).toEqual(['1 vehicle', undefined]); // before Initiative nobody counts Actions
+    expect(cards({ ...YOU, aboard: 'van' }, [van()])).toEqual({ 'Get out': ['In [EXAMPLE] van', undefined], 'Start vehicle': ['1 vehicle', undefined] });
+    expect(cards({ ...YOU, aboard: 'van', driving: { item: 'van', name: 'Van', move: 20 } }, [van()])).toMatchObject({ 'Get out': [expect.any(String), 'Stop driving first'] });
+    expect(cards(YOU, [van({ hp: { current: 0, max: 9 } })])).toEqual({ 'Get in': ['1 vehicle', 'Destroyed'], 'Start vehicle': ['1 vehicle', 'Destroyed'] });
+    expect(cards(YOU, [van({ vehicle: { item: 'car' } })], [CAR])).toMatchObject({ 'Start vehicle': ['1 vehicle', 'Get in first'] }); // the own one is listed once
+  });
+
   it('an NPC never reloads or has Speedware; a person held in front is no shield to drop', () => {
     const npc = row('npc', { shield: { kind: 'human', in_hand: true, current: 0, max: 0 } });
     expect(Object.keys(problems(npc, facts({}, { speedware: { kind: 'activated' }, shields: [{ equipped: true }] })))).not.toEqual(expect.arrayContaining(['shield']));

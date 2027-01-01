@@ -5,7 +5,10 @@ import { queueRows, useCombatStore, type QueueRow } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { injuryNames, isSuffered } from '@shared/combat/injuries';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
+import { isWreck, ridersOf, vehicleOf } from '@shared/combat/vehicleTarget';
+import { unitOf } from '@/lib/damageText';
 import { AddNpc } from './AddNpc';
+import { AddVehicle } from './AddVehicle';
 import { CONTACTS_ID, DetailsButton } from './CombatantDetails';
 import { HpBar, Panel } from './Panel';
 
@@ -25,6 +28,8 @@ function Silhouette({ row }: { row: QueueRow }) {
       <path d="M-200 69H320M-200 35H320M-140 0V70M-100 0V70M-60 0V70M-20 0V70M20 0V70M60 0V70M100 0V70M140 0V70M180 0V70M220 0V70M260 0V70" className="stroke-secondary" />
       {row.defeated ? (
         <path d="M8 69c4-9 12-13 26-13h38l4-3c3-7 9-10 16-8 8 2 12 8 10 15-1 5-4 8-8 9z" className="fill-input" opacity=".6" />
+      ) : row.vehicle ? (
+        <path d="M12 58V44l14-4 12-14h36l14 14 20 5v13h-8a9 9 0 0 1-18 0H44a9 9 0 0 1-18 0zM42 30l-8 10h22V30zM61 30v10h18l-9-10z" fillRule="evenodd" className="fill-input" />
       ) : row.defense ? (
         <path d="M40 70l6-22h28l6 22zM46 30h26v16H46zM72 34h26v7H72z" className="fill-input" />
       ) : (
@@ -42,14 +47,19 @@ const spText = ({ head, body }: CombatantView['armor']) => (
   head.current === body.current && head.max === body.max ? `SP ${body.current}/${body.max}` : `SP H ${head.current}/${head.max} B ${body.current}/${body.max}`);
 
 /** What stands out about somebody, the most pressing first. */
-function notes(row: QueueRow, c: CombatantView, ambush: boolean, fears: EncounterView['fears']): string[] {
+function notes(row: QueueRow, c: CombatantView, { ambush, fears, combatants }: { ambush: boolean } & Pick<EncounterView, 'fears' | 'combatants'>): string[] {
+  const inside = vehicleOf(c, combatants); // #590
+  if (c.vehicle) {
+    const riders = ridersOf(c.id, combatants).map((r) => `${r.name}${r.driving ? ' (drives)' : ''}`);
+    return [...(isWreck(c) ? [] : [c.vehicle.moving ? 'Moving' : 'Standing still']), ...(riders.length > 0 ? [`Inside: ${riders.join(', ')}`] : []), ...(row.condition ? [row.condition] : [])];
+  }
   const { shield } = c;
   const injuries = c.critical_injuries.filter(isSuffered);
   const weapon = (word: string, has: (w: NonNullable<CombatantView['weapons']>['melee']) => boolean | undefined) => (['ranged', 'melee'] as const)
     .filter((k) => c.weapons && has(c.weapons[k])).map((k) => `${k} weapon ${word}`);
   return [
     ...(fears?.some((f) => f.of === c.id) ? ['You fear them: -2'] : []), ...(fears?.some((f) => f.by === c.id) ? ['Fears you: -2'] : []), // #626
-    ...(ambush ? ['Attack from the ambush'] : []), ...(row.refMissing ? ['REF needed'] : []), ...(row.condition ? [row.condition] : []), ...(row.mustTakeCover ? ['Has to get to cover'] : []),
+    ...(inside && !c.driving ? [`In ${inside.name}`] : []), ...(ambush ? ['Attack from the ambush'] : []), ...(row.refMissing ? ['REF needed'] : []), ...(row.condition ? [row.condition] : []), ...(row.mustTakeCover ? ['Has to get to cover'] : []),
     ...(shield && !shield.kind ? [shield.current === 0 ? `${shield.name} destroyed` : `${shield.name} HP ${shield.current}/${shield.max} ${shield.in_hand ? 'in hand' : 'not in hand'}`] : []),
     ...(injuries.length > 0 ? [`Injured: ${injuryNames(injuries)}`] : []), ...weapon('jammed', (w) => w.jammed), ...weapon('not in hand', (w) => w.dropped),
   ];
@@ -72,6 +82,7 @@ export function ContactCards({ campaignId, encounter }: { campaignId: string; en
         <span className="flex flex-wrap items-center gap-2">
           {rows.length > 0 && <span className="text-xs text-muted-foreground">Click one to target it</span>}
           <AddNpc campaignId={campaignId} />
+          <AddVehicle campaignId={campaignId} encounter={encounter} />
           <Button size="sm" variant="outline" onClick={() => { void startCombat(campaignId); }}>New Combat</Button>
           <Button size="sm" variant="outline" disabled={!encounter} onClick={() => { void endCombat(campaignId); }}>End Combat</Button>
         </span>
@@ -93,12 +104,12 @@ export function ContactCards({ campaignId, encounter }: { campaignId: string; en
                   <span className="flex min-w-0 flex-col gap-1 px-2 pt-1.5 text-xs">
                     <span className={`truncate font-display text-lg font-bold leading-tight text-accent-foreground ${row.defeated ? 'line-through' : ''}`} title={row.name}>{row.name}</span>
                     <span className="flex flex-wrap justify-between gap-x-2">
-                      <span className="font-semibold">{c.hp ? `${row.hp.current}/${row.hp.max} HP` : 'HP unknown'}</span>
+                      <span className="font-semibold">{c.hp ? `${row.hp.current}/${row.hp.max} ${unitOf(c)}` : 'HP unknown'}</span>
                       <span>{spText(c.armor)}</span>
                     </span>
                     <HpBar hp={row.hp} />
-                    <span className="text-text-secondary">{row.defeated ? 'Defeated' : c.hp && woundLabel(row.hp.current, row.hp.max)}</span>
-                    {!row.defeated && notes(row, c, held.includes(row.id), encounter.fears).map((n) => <span key={n} className="text-warning">{n}</span>)}
+                    <span className="text-text-secondary">{row.defeated ? (c.vehicle ? 'Out of the fight' : 'Defeated') : c.vehicle ? (isWreck(c) ? 'Destroyed: no cover, does not move' : 'Vehicle') : c.hp && woundLabel(row.hp.current, row.hp.max)}</span>
+                    {!row.defeated && notes(row, c, { ambush: held.includes(row.id), fears: encounter.fears, combatants: encounter.combatants }).map((n) => <span key={n} className="text-warning">{n}</span>)}
                   </span>
                 </button>
                 <DetailsButton

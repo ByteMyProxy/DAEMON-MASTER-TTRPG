@@ -12,6 +12,7 @@ import { isHumanShield } from './grapple.js';
 import { cannotDodge } from './injuryEffects.js';
 import type { ActiveCriticalInjury } from '../types/character.js';
 import { rollTerms, type ModifierContext, type RollKind } from './rollTerms.js';
+import { WEAK_POINT } from './vehicleTarget.js';
 import { usesRange, woundState, type AttackKind, type WoundState } from './rules.js';
 
 export interface AttackerSide {
@@ -115,7 +116,8 @@ export function planAttack(attacker: AttackerSide, defender: DefenderSide, req: 
   const shot = usesRange(attackKind);
   if (req.dodge && isHumanShield(defender.view)) return { problem: 'held' }; // #526 (p.185)
   // #528: an attack nobody senses is not defended against; #533: nor any with an injury that takes the dodge (a Defense keeps its own)
-  const helpless = defender.helpless || defender.view.unconscious || req.unseen
+  // #590: nor does a vehicle do anything against one
+  const helpless = defender.helpless || defender.view.vehicle !== undefined || defender.view.unconscious || req.unseen
     || (defender.view.defense_spot === null && cannotDodge(defender.injuries ?? defender.view.critical_injuries));
   // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
   // #525: whoever puts a shield in the way does nothing else against the attack
@@ -125,6 +127,8 @@ export function planAttack(attacker: AttackerSide, defender: DefenderSide, req: 
         : defenseMode(attackKind, req.dodge, defender.ref);
   if (mode === 'cannot_dodge' || mode === 'stat_missing') return { problem: mode };
   const aimed = isAimed(req.location);
+  // #590 (p.192): whoever goes for the weak point of a moving vehicle with a Melee Attack has a DV to beat
+  if (mode === 'none' && defender.view.vehicle?.moving && req.location === 'weak_point') return { mode: 'dv', attack: attackPool(attacker, req, terms), dv: WEAK_POINT.dv };
   const defense = mode === 'opposed' || mode === 'dodge' ? defensePlan(defender, { aimed, attackKind }, terms) : undefined;
   if (defense === null) return { problem: 'stat_missing' };
   if (mode === 'dv' && req.dv === undefined) return { problem: 'dv_missing' };

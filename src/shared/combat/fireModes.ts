@@ -37,7 +37,7 @@ export const FIRE_ERRORS = {
   /** 409s */
   NO_AUTOFIRE: 'This weapon has no Autofire',
   NO_SUPPRESSIVE: 'This weapon has no Suppressive Fire',
-  NOT_ON_FOOT: 'A Defense does not take cover from Suppressive Fire',
+  NOT_ON_FOOT: 'Neither a Defense nor a vehicle takes cover from Suppressive Fire',
   UNCONSCIOUS: 'Somebody Unconscious cannot get to cover from Suppressive Fire',
   NO_SHELLS: 'This weapon does not fire shotgun shells',
   SHELL_LOADED: 'A shotgun shell is loaded: it hits everybody in front, not one target',

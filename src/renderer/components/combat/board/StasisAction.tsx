@@ -26,7 +26,7 @@ export function StasisAction({ campaignId, status, sheet, actor, target, out, gm
   const needsWord = target?.kind === 'npc' && !target.unconscious && target.hp?.current !== 0;
   const agreed = needsWord && willing === target?.id;
   const why = firstOf(
-    own && gm, out, !target && CARE_TARGET, target?.defense_spot !== null && 'A Defense is no patient.', target?.stasis && `${STASIS_ERRORS.ALREADY}.`,
+    own && gm, out, !target && CARE_TARGET, target?.defense_spot !== null && 'A Defense or a vehicle is no patient.', target?.stasis && `${STASIS_ERRORS.ALREADY}.`,
     !device && (devices.length > 0 ? `None of the devices can be used: ${devices.map((d) => d.off?.toLowerCase()).join(', ')}.` : 'No Cryopump or Cryotank.'),
     needsWord && !agreed && `${STASIS_ERRORS.AWAKE}.`, ask && stasisProblem(ask, typed, own ? null : record?.role_ability_rank), used,
   );

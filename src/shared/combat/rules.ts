@@ -29,7 +29,7 @@ export const AID_ERRORS = {
   THEIR_TECH: 'Nobody entered the TECH of whoever helps: say it',
   ONE_HELPER: 'Name one helper',
   /** 409s */
-  DEFENSE: 'A Defense gives no first aid',
+  DEFENSE: 'Neither a Defense nor a vehicle gives first aid',
   DEFEATED: 'That combatant is defeated',
 } as const;
 

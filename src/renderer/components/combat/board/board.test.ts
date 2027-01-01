@@ -18,6 +18,7 @@ import { INJURY_ERRORS } from '@shared/combat/injuredParts';
 import { INJURY_UNREAD } from '@shared/combat/injuryEffects';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 import { CROWDED_FROM, contactOrder } from './ContactCards';
+import { vehicleRequest } from './AddVehicle';
 import { actionLeft } from './StatusBar';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -68,6 +69,16 @@ it('contacts: the player is none of them, the defeated come last', () => {
   expect(contactOrder(rows).map((r) => r.id)).toEqual(['b', 'a', 'c']);
 });
 
+it('what is asked before a vehicle joins (#590)', () => {
+  const f = { name: ' Van ', sdp: '40', sp: '', move: '' };
+  expect(vehicleRequest('own:x', f)).toEqual({ inventory_id: 'x' });
+  expect(vehicleRequest('catalog:Cart', { ...f, sp: '7' })).toEqual({ catalog: 'Cart', sp: 7 });
+  expect(vehicleRequest('other', f)).toEqual({ name: 'Van', sdp: 40 });
+  expect(vehicleRequest('other', { ...f, move: '20' })).toEqual({ name: 'Van', sdp: 40, move: 20 });
+  for (const bad of [{ name: ' ' }, { sdp: '' }, { sdp: '0' }, { sdp: '1001' }, { sdp: '4.5' }, { sp: '51' }, { move: '101' }]) expect(typeof vehicleRequest('other', { ...f, ...bad }), JSON.stringify(bad)).toBe('string');
+  expect(typeof vehicleRequest('', f)).toBe('string');
+});
+
 it('the Action that is left', () => {
   const of = (turn_action: object | null, round: number | null = 2) => actionLeft(view([{ ...YOU, turn_action } as CombatantView], { round }));
   expect([of(null, null), of(null), of({ round: 1, attacks: 0, more: false }), of({ round: 2, attacks: 1, more: true }), of({ round: 2, attacks: 0, more: false })])
@@ -112,6 +123,25 @@ describe('the board', () => {
     await board(view([YOU, npc('a', { initiative: 3, driving, on_top: { seq: 1, from: 2 } }), npc('b', { initiative: 9, on_top: { seq: 2, from: 3 } })], { round: 2, active_combatant_id: 'you', order: ['a', 'b'] }));
     expect(order().slice(0, 2)).toEqual([expect.stringMatching(/^3.*on top$/), expect.stringMatching(/^9.*top next Round$/)]);
     expect(container.textContent).toContain('Drives Cart, MOVE 9');
+  });
+
+  it('a vehicle (#590): a card with its SDP and who is inside, no Turn, and details of its own', async () => {
+    const van = npc('van', { sort: 3, stats: {}, weapons: null, defense_spot: '', hp: { current: 30, max: 50 }, vehicle: { item: 'i', moving: true }, burning: 3 } as Partial<CombatantView>);
+    const ann = npc('ann', { aboard: 'van', driving: { item: 'i', name: 'Van', move: 9 } } as Partial<CombatantView>);
+    await board(view([YOU, ann, van], { round: 1, order: ['you', 'ann'] }));
+    expect(container.querySelector('[aria-label="Turn order"]')!.textContent).not.toContain('] van');
+    for (const part of ['30/50 SDP', 'Moving', 'Inside: [EXAMPLE] ann (drives)', 'On fire']) expect(card('van').textContent).toContain(part);
+    expect(card('van').textContent).not.toMatch(/Wounded|HP unknown/);
+    expect(card('ann').textContent).toContain('20/20 HP');
+    api.post.mockResolvedValue({});
+    await click(labelled('Details of [EXAMPLE] van'));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('ann drives it');
+    expect(dialog.textContent).not.toMatch(/Prone|Head SP|COOL|\+1/);
+    await click(labelled('[EXAMPLE] van: stands still'));
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/van/condition'), { moving: false });
+    await click(labelled('[EXAMPLE] you is in [EXAMPLE] van'));
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/you/condition'), { aboard: 'van' });
   });
 
   it('has the character in its first line', async () => {

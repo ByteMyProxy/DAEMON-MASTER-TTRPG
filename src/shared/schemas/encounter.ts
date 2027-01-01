@@ -9,6 +9,7 @@ import { COMBATANT_LIMITS, CPR_STATS, PROTO_NAMES, SKILL_NAME_PATTERN } from '..
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES } from '../combat/derivedStats.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
 import { FACEDOWN_LIMITS } from '../combat/facedown.js';
+import { VEHICLE_LIMITS } from '../data/catalogGuards.js';
 import { NPC_SHIELD_HP } from '../combat/shield.js';
 
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
@@ -54,8 +55,9 @@ const COMMON = {
   name: { type: 'string' as const, minLength: 1, maxLength: COMBATANT_LIMITS.name },
   stats: STATS_SCHEMA,
   skills: SKILLS_SCHEMA,
-  hp_current: int([0, COMBATANT_LIMITS.hpMax[1]]),
-  hp_max: int(COMBATANT_LIMITS.hpMax),
+  // #590: up to what a vehicle can have; EncounterService holds everybody else to COMBATANT_LIMITS
+  hp_current: int([0, VEHICLE_LIMITS.sdp.max]),
+  hp_max: int([COMBATANT_LIMITS.hpMax[0], VEHICLE_LIMITS.sdp.max]),
   armor: ARMOR_SCHEMA,
   weapon_quality: WEAPON_QUALITY_SCHEMA,
   armor_penalty: int(ARMOR_PENALTY_RANGE),

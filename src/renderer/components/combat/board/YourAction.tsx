@@ -42,7 +42,8 @@ import { useNetrunningStore } from '@/state/netrunningStore';
 import { DYING_ERRORS } from '@shared/combat/dying';
 import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
-import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
+import { ridersOf } from '@shared/combat/vehicleTarget';
+import { ATTACK_AREAS, areaProblem, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
 import { wheelHands } from '@shared/combat/driving';
@@ -174,7 +175,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const defenses = useNetrunningStore((s) => s.defenses);
   const showResult = useCombatStore((s) => s.setLastResult);
 
-  const { live, attacker, targets, target } = currentPair(encounter, actorId, targetId, defenses);
+  const { actors, live, attacker, targets, target } = currentPair(encounter, actorId, targetId, defenses);
   const record = useNpcRecord(campaignId, attacker?.kind === 'npc' ? attacker.npc_id : null);
   if (chosenFor !== attacker?.id) { // another attacker, maybe picked in another part of the board: their usual attack
     setChosenFor(attacker?.id);
@@ -281,7 +282,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   // #521: an area attack is never aimed (FAQ), and a drone has no legs or hands
   const held = heldItems(target, status);
   const aimOff = (a: AttackArea): string | undefined =>
-    (a === 'body' ? undefined : burst ? 'not a burst' : activeKind === 'ranged' && weaponFacts?.limits?.no_aimed ? 'not with this weapon' : a === 'head' ? undefined : target && target.defense_spot !== null ? 'has none' : a === 'held_item' && held.length === 0 ? 'nothing held' : undefined);
+    (a === 'body' ? undefined : target && areaProblem(a, target) !== null ? 'has none' : a === 'weak_point' && !target ? 'has none' : burst ? 'not a burst' : activeKind === 'ranged' && weaponFacts?.limits?.no_aimed ? 'not with this weapon' : a === 'head' || a === 'weak_point' ? undefined : target && target.defense_spot !== null ? 'has none' : a === 'held_item' && held.length === 0 ? 'nothing held' : undefined);
   const location: AttackArea = wide || aimOff(aimedAt) !== undefined ? 'body' : aimedAt;
   const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
@@ -337,7 +338,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
   const inStasis = target?.stasis ?? null; // #540
   const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.kind === 'player' ? withLegsOut(target.critical_injuries, status?.legs_out) : target.critical_injuries); // #533, #601
-  const helpless = target?.unconscious === true || lamed || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
+  const vehicle = target?.vehicle !== undefined; // #590: it cannot dodge, and a Melee Attack lands but for the weak point of a moving one
+  const helpless = target?.unconscious === true || lamed || vehicle || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}, attacker?.driving) : '';
@@ -399,7 +401,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const everybody = drone ? arm?.area !== undefined : wide && !grabbing;
   const pairFields = (
     <ActionPair>
-      <PairFields live={live} attacker={attacker} targets={targets} target={target} instead={more !== '' ? (more === 'moves' || more === 'drug' ? undefined : '') : everybody ? 'at everybody in the area' : undefined} setActor={setActor} setTarget={setTarget} />
+      <PairFields live={actors} attacker={attacker} targets={targets} target={target} instead={more !== '' ? (more === 'moves' || more === 'drug' ? undefined : '') : everybody ? 'at everybody in the area' : undefined} setActor={setActor} setTarget={setTarget} />
     </ActionPair>
   );
   if (drone && attacker) {
@@ -688,7 +690,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
         {!grabbing && !wide && !noDamage && (
           <Chips
             id="attack-location-label" label="Aim at" value={location} onChange={setLocation}
-            chips={ATTACK_AREAS.map((a) => ({ value: a, label: AREA_LABELS[a], sub: isAimed(a) ? '-8' : 'not aimed', off: aimOff(a) }))}
+            chips={ATTACK_AREAS.filter((a) => target === undefined ? a !== 'weak_point' : areaProblem(a, target) === null).map((a) => ({ value: a, label: AREA_LABELS[a], sub: isAimed(a) ? '-8' : 'not aimed', off: aimOff(a) }))}
           />
         )}
       </div>}
@@ -867,6 +869,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {shells && <p>A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
           {suppress && <p>REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
           {blast && <p>Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
+          {vehicle && <p role="status">A vehicle cannot dodge{closeUp && !(location === 'weak_point' && target?.vehicle?.moving) ? ': a Melee Attack lands' : ''}. {ridersOf(target!.id, live).length > 0 ? 'Who is inside is a target of their own.' : ''}</p>}
           {lamed && !surprised && <p role="status">An injury keeps {target?.name} from dodging{closeUp ? ': a Melee Attack lands' : ''}.</p>}
           {inStasis && <p>In stasis: the {inStasis.name} (HP {inStasis.hp}/{inStasis.max}) takes the hit.</p>}
           {closeUp && !interpose && !surprised && !helpless && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}

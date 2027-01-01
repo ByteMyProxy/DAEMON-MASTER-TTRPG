@@ -16,7 +16,7 @@ export const AMBUSH_ERRORS = {
   /** 409s */
   TOO_LATE: 'Initiative is rolled already: an ambush comes before it',
   ROLLED: 'The ambush of this fight is rolled already',
-  DEFENSE: 'A Defense of a NET Architecture takes no part in an ambush',
+  DEFENSE: 'Neither a Defense of a NET Architecture nor a vehicle takes part in an ambush',
   OUT: 'Somebody who is Unconscious cannot ambush anybody',
   NO_SKILLS: 'Stealth and Perception are not in the catalog. Import the Core Rulebook first',
   NOT_YET: 'Only those who still hold an attack from the ambush can attack before Initiative',

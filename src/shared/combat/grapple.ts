@@ -14,6 +14,7 @@ import { readActiveDrugs, type ActiveDrug } from '../rules/streetDrugs.js';
 import { cleanDice, type Dice } from './hazards.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { readStasis, type Stasis } from './stasis.js';
+import { readVehicleMark, type VehicleMark } from './vehicleTarget.js';
 
 /** What the winner of a Grab gets. */
 export const GRAB_GOALS = ['hold', 'take', 'break'] as const;
@@ -39,7 +40,7 @@ export const GRAPPLE_ERRORS = {
   WAKE: 'target_id names who is woken',
   /** 409s */
   SELF: 'Nobody grabs themselves',
-  DEFENSE: 'A Defense neither grabs nor is grabbed',
+  DEFENSE: 'Neither a Defense nor a vehicle grabs or is grabbed',
   NO_HAND: 'A Grab needs a free hand',
   BUSY: 'One of the two is already in a Grapple: it has to be broken or let go first',
   NOTHING_TO_BREAK: 'The target holds nobody',
@@ -57,7 +58,7 @@ export const GRAPPLE_ERRORS = {
   NO_WAKE: 'Neither somebody defeated nor a Defense wakes anybody or is woken',
   MACHINE: 'Only an NPC can be a machine, and a Defense is one already',
   NOT_BURNING: 'This combatant is not on fire',
-  NO_CREW: 'Nobody is on board to put out the fire on a Defense',
+  NO_CREW: 'A Defense or a vehicle does not put out its own fire',
   HELD: 'Somebody else holds this now: it takes a Grab to get it back',
   /** A Human Shield in the way */
   MELEE: 'A Human Shield does not stop a Melee Attack',
@@ -76,7 +77,7 @@ export const OUTAGES_MAX = 10;
 export const openOutages = ({ outage = [] }: StoredConditions, round: number | null): Outage[] => outage.filter((o) => o.until === 0 || round === null || round <= o.until);
 
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { /** #589: the vehicle they drive, and their place on top of the queue. */ driving?: Driving; on_top?: OnTop; /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #611: likewise; their hours are not counted. */ street_drugs?: ActiveDrug[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #602, on the table's word: they fire from a mount. */ mounted?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #590: this row is a vehicle. */ vehicle?: VehicleMark; /** #590: the row of the vehicle they are in. */ aboard?: string; /** #589: the vehicle they drive, and their place on top of the queue. */ driving?: Driving; on_top?: OnTop; /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #611: likewise; their hours are not counted. */ street_drugs?: ActiveDrug[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #602, on the table's word: they fire from a mount. */ mounted?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -133,6 +134,7 @@ export function readConditions(json: unknown): StoredConditions {
   const street = readActiveDrugs(ownValue(o, 'street_drugs'));
   const stasis = readStasis(ownValue(o, 'stasis'));
   const [driving, onTop] = [readDriving(ownValue(o, 'driving')), readOnTop(ownValue(o, 'on_top'))];
+  const [vehicle, aboard] = [readVehicleMark(ownValue(o, 'vehicle')), idOf(o, 'aboard')];
   const [noAction, noMove] = [intIn(o, 'no_action', 1, ROUND_MAX), intIn(o, 'no_move', 1, ROUND_MAX)];
   const walk = asObject(ownValue(o, 'moved'));
   const emp = ownValue(o, 'outage');
@@ -146,6 +148,7 @@ export function readConditions(json: unknown): StoredConditions {
     ...(hotZone === undefined ? {} : { hot_zone: hotZone }), ...(until === undefined ? {} : { breath: { until, ...(vacuum ? { vacuum } : {}) } }),
     ...(electric ? { electric: { ...electric, ...(ownValue(asObject(ownValue(o, 'electric')), 'skip') === true ? { skip: true as const } : {}) } } : {}),
     ...(m === undefined || round === undefined ? {} : { moved: { m, round } }),
+    ...(vehicle ? { vehicle } : {}), ...(aboard ? { aboard } : {}),
     ...(driving ? { driving } : {}), ...(onTop ? { on_top: onTop } : {}),
     ...(drugged.length > 0 ? { drugged } : {}), ...(street.length > 0 ? { street_drugs: street } : {}), ...(stasis ? { stasis } : {}),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),

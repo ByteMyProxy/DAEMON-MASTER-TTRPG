@@ -1,5 +1,6 @@
 import type { Driving, OnTop } from '../combat/driving.js';
 import type { VehicleView } from '../data/vehicleState.js';
+import type { VehicleMark } from '../combat/vehicleTarget.js';
 import type { FrameView } from '../data/linearFrame.js';
 import type { TraumaTier } from '../rules/traumaTeam.js';
 import type { HazardIntensity } from './gamedata.js';
@@ -102,6 +103,8 @@ export interface ArmorSourceSummary {
 }
 
 export interface CombatResult {
+  /** #590: the target is a vehicle: the HP here are its SDP. */
+  vehicle?: { destroyed: boolean };
   attack: AttackResolution;
   damage?: DamageBreakdown;
   hp_before: number;
@@ -167,7 +170,7 @@ export interface CombatResult {
 }
 
 /** #271: what an area attack did to one combatant. */
-export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'unconscious' | 'resist' | 'no_effect' | 'ignited' | 'critical_injuries' | 'aimed_injury' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+export interface AreaTargetResult extends Pick<CombatResult, 'vehicle' | 'damage' | 'unconscious' | 'resist' | 'no_effect' | 'ignited' | 'critical_injuries' | 'aimed_injury' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
   target_id: string;
   target_kind: CombatantKind;
   name: string;
@@ -337,6 +340,10 @@ export interface CombatantView {
   no_move: boolean;
   /** #533: m/yds on foot in this Turn, as somebody entered them. */
   moved: number;
+  /** #590: this row is a vehicle; its HP are its SDP. */
+  vehicle?: VehicleMark;
+  /** #590: the row of the vehicle they are in, which is no cover. */
+  aboard?: string;
   /** #589: the vehicle they drive: its MOVE is theirs. */
   driving?: Driving;
   /** #589: placed on top of the Initiative Queue. */

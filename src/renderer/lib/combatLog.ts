@@ -1,7 +1,7 @@
 /** #784: the lines of the combat log and the one word that says what a result did. Pure but for `readLog`/`writeLog`. */
 import type { AreaAttackResult, CombatResult, SuppressionResult } from '@shared/types/combat';
 import type { CombatActionResult } from '@/state/combatStore';
-import { damageSummary } from '@/lib/damageText';
+import { damageSummary, unitOf } from '@/lib/damageText';
 
 export interface LogLine { text: string; /** Null: before Initiative, or no fight. */ round: number | null; tag?: string; /** #789: the Turn it was written in (`turnKey`); an undo takes its lines. */ turn?: string }
 
@@ -12,7 +12,7 @@ const FIGHTS_MAX = 5;
 const TEXT_MAX = 8000;
 const TAG_MAX = 40;
 
-const lost = (before: number, after: number) => (before > after ? `-${before - after} HP` : null);
+const lost = (before: number, after: number, unit = 'HP') => (before > after ? `-${before - after} ${unit}` : null);
 
 /** Nobody goes below 0 HP, so the numbers alone would say that armor held (Core PDF p.187: such a hit still counts). */
 const atZero = (r: Pick<CombatResult, 'hp_before' | 'hp_after' | 'damage'>) => (
@@ -30,12 +30,15 @@ const attackTag = (r: CombatResult): string => {
   if (r.human_shield) return `${lost(r.human_shield.hp_before, r.human_shield.hp_after) ?? 'NO DAMAGE'}, IN THE WAY`;
   if (r.unconscious) return 'UNCONSCIOUS'; // #603
   if (r.damage?.armor_lowered && r.damage.armor_sp > 0) return `ARMOR -${r.damage.armor_sp - r.damage.sp_after_ablation} SP`;
-  return lost(r.hp_before, r.hp_after) ?? atZero(r) ?? asleep(r) ?? shorted(r) ?? (r.damage && !r.resist ? 'ARMOR HELD' : 'NO DAMAGE');
+  if (r.vehicle?.destroyed) return r.hp_before > 0 ? 'DESTROYED' : 'DESTROYED ALREADY'; // #590
+  return lost(r.hp_before, r.hp_after, unitOf(r)) ?? atZero(r) ?? asleep(r) ?? shorted(r) ?? (r.damage && !r.resist ? 'ARMOR HELD' : 'NO DAMAGE');
 };
 const areaTag = (r: AreaAttackResult): string => {
   if (!r.attack.hit && !r.placed) return 'MISS';
-  const total = r.targets.reduce((sum, t) => sum + Math.max(0, t.hp_before - t.hp_after) + (t.human_shield ? Math.max(0, t.human_shield.hp_before - t.human_shield.hp_after) : 0), 0);
-  return lost(total, 0) ?? r.targets.map(atZero).find((t) => t !== null) ?? r.targets.map(asleep).find((t) => t !== null) ?? r.targets.map(shorted).find((t) => t !== null) ?? 'NO DAMAGE';
+  // #590: SDP are no HP, so they are counted for themselves
+  const sdp = r.targets.reduce((sum, t) => sum + (t.vehicle ? Math.max(0, t.hp_before - t.hp_after) : 0), 0);
+  const total = r.targets.reduce((sum, t) => sum + (t.vehicle ? 0 : Math.max(0, t.hp_before - t.hp_after)) + (t.human_shield ? Math.max(0, t.human_shield.hp_before - t.human_shield.hp_after) : 0), 0);
+  return ([lost(total, 0), lost(sdp, 0, 'SDP')].filter(Boolean).join(', ') || null) ?? r.targets.filter((t) => !t.vehicle).map(atZero).find((t) => t !== null) ?? r.targets.map(asleep).find((t) => t !== null) ?? r.targets.map(shorted).find((t) => t !== null) ?? 'NO DAMAGE';
 };
 const suppressionTag = (r: SuppressionResult): string => {
   const down = r.targets.filter((t) => t.must_take_cover).length;

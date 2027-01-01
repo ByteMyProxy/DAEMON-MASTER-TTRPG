@@ -8,8 +8,9 @@ import { DoseForm } from '@/components/combat/Doses';
 import { InStasis } from '@/components/combat/Stasis';
 import { FallForm } from '@/components/combat/Falling';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
-import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
+import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, unitOf, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
+import { isWreck, ridersOf, vehicleOf, type VehicleMark } from '@shared/combat/vehicleTarget';
 import { activeHazards, HAZARD_CHOICES, hazardResultText, type HazardChoice } from '@/lib/hazards';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { EmpPicks } from '@/components/combat/Emp';
@@ -44,8 +45,9 @@ const storeError = () => useCombatStore.getState().error ?? 'Failed';
 const failure = (err: unknown) => (err instanceof Error ? err.message : 'Failed');
 
 /** #655: a hit the GM names. It goes through the server's hit function (SP, ablation, injuries), never a client HP write. */
-function NpcDamage({ campaignId, id, name, hp }: { campaignId: string; id: string; name: string; hp: { current: number; max: number } }) {
+function NpcDamage({ campaignId, id, name, hp, vehicle }: { campaignId: string; id: string; name: string; hp: { current: number; max: number }; /** #590: whose SDP is mended by a repair when it is the character's. */ vehicle?: VehicleMark }) {
   const { damageNpc, healNpc, addLogEntry, logFor } = useCombatStore.getState();
+  const unit = unitOf({ vehicle });
   const [amount, setAmount] = useState('');
   const [target, setTarget] = useState<DamageTarget>('body');
   const [attackKind, setAttackKind] = useState<AttackKind>('ranged');
@@ -77,17 +79,17 @@ function NpcDamage({ campaignId, id, name, hp }: { campaignId: string; id: strin
   const heal = async () => {
     setError('');
     if (!await healNpc(campaignId, id, 1)) setError(storeError());
-    else addLogEntry(`${name.slice(0, 100)} healed 1 HP (HP ${hp.current} → ${Math.min(hp.max, hp.current + 1)})`, campaignId, '+1 HP', logFor);
+    else addLogEntry(`${name.slice(0, 100)} healed 1 ${unit} (${unit} ${hp.current} → ${Math.min(hp.max, hp.current + 1)})`, campaignId, `+1 ${unit}`, logFor);
   };
 
   return (
     <form className="space-y-1" aria-label={`Damage to ${name}`} onSubmit={(e) => { e.preventDefault(); void apply(); }}>
       <div className="flex flex-wrap gap-2">
         <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount" aria-label="NPC damage amount" className="w-24" disabled={pending} />
-        <DamageTargetSelect value={target} label="NPC damage location" disabled={pending} onChange={setTarget} />
+        <DamageTargetSelect value={target} vehicle={vehicle !== undefined} label="NPC damage location" disabled={pending} onChange={setTarget} />
         {target !== 'direct' && <AttackKindSelect value={attackKind} label="NPC damage attack kind" disabled={pending} onChange={setAttackKind} />}
         <Button type="submit" variant="destructive" disabled={pending}>{pending ? '…' : 'Apply damage'}</Button>
-        <Button type="button" variant="outline" disabled={pending || hp.current >= hp.max} onClick={() => void heal()} aria-label={`Heal ${name}`}>+1 HP</Button>
+        {vehicle?.item === undefined && <Button type="button" variant="outline" disabled={pending || hp.current >= hp.max} onClick={() => void heal()} aria-label={`Heal ${name}`}>+1 {unit}</Button>}
       </div>
       {error && <p className="text-danger text-sm" role="alert">{error}</p>}
     </form>
@@ -161,6 +163,37 @@ function Hazards({ campaignId, combatant }: { campaignId: string; combatant: Com
   );
 }
 
+/** #590: what the table says of a vehicle: whether it moves, who is in it, and that a fire is out. */
+function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: string; encounter: EncounterView; vehicle: CombatantView; act: (what: Promise<unknown>) => void }) {
+  const { setCondition, changeHazard } = useCombatStore.getState();
+  const riders = ridersOf(vehicle.id, encounter.combatants);
+  const moving = vehicle.vehicle?.moving === true;
+  const outside = encounter.combatants.filter((c) => c.defense_spot === null && !c.defeated && c.aboard !== vehicle.id && !c.driving);
+  return (
+    <div className="space-y-2" role="group" aria-label={`${vehicle.name} on the board`}>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant={moving ? 'secondary' : 'outline'} aria-pressed={moving} disabled={!moving && isWreck(vehicle)} onClick={() => act(setCondition(campaignId, vehicle.id, { moving: !moving }))} aria-label={`${vehicle.name}: ${moving ? 'stands still' : 'moves'}`}>Moving</Button>
+        {typeof vehicle.burning === 'number' && <Button size="sm" variant="secondary" onClick={() => act(changeHazard(campaignId, vehicle.id, { hazard: 'fire' }, true))}>Fire is out</Button>}
+      </div>
+      <ul className="space-y-1" aria-label={`In ${vehicle.name}`}>
+        {riders.length === 0 && <li className="text-muted-foreground">Nobody is in it.</li>}
+        {riders.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>{r.name}{r.driving ? ' drives it' : ''}</span>
+            {!r.driving && <Button size="sm" variant="outline" onClick={() => act(setCondition(campaignId, r.id, { aboard: null }))} aria-label={`${r.name} is not in ${vehicle.name}`}>Out</Button>}
+          </li>
+        ))}
+      </ul>
+      {outside.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">Already in it (no Action):</span>
+          {outside.map((c) => <Button key={c.id} size="sm" variant="outline" onClick={() => act(setCondition(campaignId, c.id, { aboard: vehicle.id }))} aria-label={`${c.name} is in ${vehicle.name}`}>{c.name}</Button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The card with the button that had the focus is gone. */
 const focusContacts = () => { setTimeout(() => document.getElementById(CONTACTS_ID)?.focus()); };
 
@@ -203,8 +236,18 @@ const Injuries = ({ injuries }: { injuries: readonly ActiveCriticalInjury[] }) =
 type Armor = CombatantView['armor'];
 
 /** HP and armor; of the character with where the SP come from. */
-function Vitals({ hp, armor, status, children }: { hp: { current: number; max: number } | null; armor: Armor; status: CombatStatus | null; children?: ReactNode }) {
+function Vitals({ hp, armor, status, vehicle, children }: { vehicle?: boolean; hp: { current: number; max: number } | null; armor: Armor; status: CombatStatus | null; children?: ReactNode }) {
   const source = (where: 'head' | 'body') => status && armorSourceLabel(armor[where], status.armor[`${where}_source`], status.armor.sources);
+  if (vehicle) { // #590
+    return (
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        <dt className="text-muted-foreground">SDP</dt>
+        <dd className="font-semibold">{hp ? `${hp.current}/${hp.max}${hp.current === 0 ? ', Destroyed: no cover, does not move' : ''}` : 'unknown'}</dd>
+        <dt className="text-muted-foreground">SP</dt>
+        <dd><b>{armor.body.current}/{armor.body.max}</b></dd>
+      </dl>
+    );
+  }
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
       <dt className="text-muted-foreground">HP</dt>
@@ -251,10 +294,11 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
     void useNetrunningStore.getState().fetchState(campaignId); // the player's own can be the fire of a deck too
   };
   const own = isPlayer ? status : null;
+  const inside = vehicleOf(combatant, encounter.combatants); // #590
 
   return (
     <div className="space-y-4 text-sm">
-      <Vitals hp={combatant.hp && row.hp} armor={own ? armorOf(own) : combatant.armor} status={own}>
+      <Vitals hp={combatant.hp && row.hp} vehicle={combatant.vehicle !== undefined} armor={own ? armorOf(own) : combatant.armor} status={own}>
         {row.initiative !== null && (
           <>
             <dt className="text-muted-foreground">Initiative</dt>
@@ -268,7 +312,9 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
       </Vitals>
       {row.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {row.lowered.join(', ')}</p>}
 
-      {!isPlayer && <NpcDamage campaignId={campaignId} id={id} name={name} hp={row.hp} />}
+      {!isPlayer && <NpcDamage campaignId={campaignId} id={id} name={name} hp={row.hp} vehicle={combatant.vehicle} />}
+      {combatant.vehicle && !row.defeated && <VehicleOnBoard campaignId={campaignId} encounter={encounter} vehicle={combatant} act={act} />}
+      {inside && <p>In {inside.name}{combatant.driving ? ', driving it' : ''}. Ordinary glass is no cover.</p>}
 
       {!isPlayer && !row.defense && <NpcFacedown key={`${combatant.stats.COOL ?? ''}/${combatant.reputation ?? ''}`} campaignId={campaignId} combatant={combatant} />}
       {encounter.fears?.filter((f) => f.by === id).map((f) => (
@@ -304,8 +350,8 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
           size="sm" variant={row.defeated ? 'secondary' : 'outline'} aria-pressed={row.defeated}
           onClick={() => act(store.patchCombatant(campaignId, id, { defeated: !row.defeated }))}
           aria-label={row.defeated ? `Mark ${name} not defeated` : `Mark ${name} defeated`}
-        >{row.defeated ? 'Revive' : 'Defeated'}</Button>}
-        {!isPlayer && !row.defeated && <Button size="sm" variant="outline" onClick={() => { close(true); openWindow('world', { npcName: name }); }}>Open in World</Button>}
+        >{row.defeated ? (combatant.vehicle ? 'Back in the fight' : 'Revive') : combatant.vehicle ? 'Out of the fight' : 'Defeated'}</Button>}
+        {!isPlayer && !combatant.vehicle && !row.defeated && <Button size="sm" variant="outline" onClick={() => { close(true); openWindow('world', { npcName: name }); }}>Open in World</Button>}
         {!isPlayer && <Button size="sm" variant="outline" className="text-danger" onClick={() => act(store.removeNpc(campaignId, id), focusContacts)} aria-label={`Remove ${name}`}>Remove from the fight</Button>}
       </div>
 
