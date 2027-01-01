@@ -21,6 +21,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCartStore } from '@/state/cartStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNpcStore } from '@/state/npcStore';
+import { useCharacterChanges } from '@/state/characterStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,8 +61,10 @@ describe('MarketPage', () => {
     await act(async () => { select.value = 'Rook'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(row('Star Map').innerHTML).toContain(MARKET_ERRORS.FIXER);
     await click([...row('Drone Kit').querySelectorAll('button')].at(-1)!);
+    const before = useCharacterChanges.getState().version;
     await click(buy());
     expect(post).toHaveBeenCalledWith('/api/inventory/c1/checkout', { items: [{ itemKey: 'gear:drone kit', quantity: 1 }], source: 'street', npc_id: 'Rook' });
+    expect(useCharacterChanges.getState().version).toBeGreaterThan(before); // carried gear can add to rolls (#608)
   });
 
   it('shows only the ammunition that fits an owned weapon (#597)', async () => {

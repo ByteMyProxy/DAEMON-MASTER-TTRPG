@@ -58,7 +58,7 @@ afterEach(async () => {
 });
 
 const show = (el: ReactElement) => act(async () => { root.render(el); });
-const list = () => container.querySelector('[aria-label="Cyberware bonuses"]');
+const list = () => container.querySelector('[aria-label="Equipment bonuses"]');
 const box = () => list()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 const click = (el: HTMLElement) => act(async () => { el.click(); });
 const button = (text: string) => [...container.querySelectorAll('button')].filter((b) => b.textContent!.includes(text)).at(-1)!;

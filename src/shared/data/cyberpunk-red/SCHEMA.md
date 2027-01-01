@@ -192,7 +192,7 @@ Tiers, from most to least common: `cheap`, `everyday`, `costly`, `premium`, `exp
 | `name` | string | Item name |
 | `category` | string | Item category (e.g., "[EXAMPLE] Tools") |
 | `cost` | number | Price in Eurodollars (eb) |
-| `description` | string? | What it does and how to use it |
+| `description` | string? | What it does and how to use it. Where the book has a longer text of its own (Core Rulebook PDF p.353-356), `withGearTexts` stores that one (#608, at most 2000 characters); bonuses to Skills are read from it at use time |
 
 - **Table pass (#476, Core Rulebook PDF p.101-102)**: a gear table whose name column is headed exactly `Item` is read in code (exact header match, gear only). `availability` is the tier printed in the cost cell (e.g. `[EXAMPLE] 20eb (Everyday)` -> `everyday`), else the band of the price. A description cell over 2000 characters is left out, not cut.
 

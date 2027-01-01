@@ -7,7 +7,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { claimForRenorm, upgradeCategories } from './startupExtraction.js';
-import { UPGRADE_SCAN_MAX_ROWS, UPGRADE_MAX_ATTEMPTS, readUpgradeAttempts } from './extractionUpgrade.js';
+import { gearNeedsTextsOnly, UPGRADE_SCAN_MAX_ROWS, UPGRADE_MAX_ATTEMPTS, readUpgradeAttempts } from './extractionUpgrade.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 const CORE = 'cyberpunk-red';
@@ -71,6 +71,17 @@ describe('upgradeCategories (#358)', () => {
     expect(needs('[EXAMPLE] Adds +2 to multiple Skills.')).toEqual(['cyberware']);
     expect(needs('[EXAMPLE] Adds +2 to multiple Skills.', 'black-chrome')).toEqual([]);
     expect(needs('[EXAMPLE] Adds +2 to Humming and Whistling Skills.')).toEqual([]);
+  });
+
+  it('(#608) Core gear is needed while a text gives a bonus to Skills without naming them, and for its text alone', () => {
+    const needs = (description: string, book = CORE) => upgradeCategories(cleanFile({}, { gear: [{ name: '[EXAMPLE] Horn', description }] }), UPGRADE, book);
+    expect(needs('[EXAMPLE] Adds +2 to multiple Skills.')).toEqual(['gear']);
+    expect(needs('[EXAMPLE] Adds +2 to multiple Skills.', 'black-chrome')).toEqual([]);
+    expect(needs('[EXAMPLE] Adds +2 to Humming and Whistling Skills.')).toEqual([]);
+    expect(gearNeedsTextsOnly(['gear'])).toBe(true);
+    expect(gearNeedsTextsOnly(['gear', 'economy'])).toBe(true);
+    expect(gearNeedsTextsOnly(['economy'])).toBe(false);
+    expect(gearNeedsTextsOnly(COSTED as never)).toBe(false); // duplicates: a real extraction
   });
 
   it('(#311) the cyberarm Cyberdeck under two spellings is a duplicate; in another category it is not', () => {

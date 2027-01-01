@@ -1,6 +1,6 @@
 // #549: reading Skill bonuses out of cyberware texts (Core PDF p.359-368). Invented [EXAMPLE] names, Skills and numbers.
 import { describe, it, expect } from 'vitest';
-import { bonusSkills, bonusesFor, claimedNow, namesNoSkills, readSkillBonuses, skillBonusTerms, skillBonusViews } from './skillBonus.js';
+import { bonusSkills, bonusesFor, claimedNow, gearSkillBonuses, namesNoSkills, readSkillBonuses, readWorksAs, skillBonusTerms, skillBonusViews } from './skillBonus.js';
 
 const SKILLS = ['Humming', 'Whistle Tune', 'Tune', 'Knots and Ropes', 'Ropes', 'Juggle (x2)', 'Play Kazoo'];
 const read = (text: string, name = '[EXAMPLE] Tuner') => readSkillBonuses(name, text);
@@ -136,4 +136,39 @@ it('a condition beside a copy count, in brackets or before a later bonus is kept
   expect(read('If two or more are installed, user adds +2 to Humming Checks which include rain.')).toEqual([{ value: 2, list: 'Humming', copies: 2, when: 'which include rain' }]);
   expect(read('Adds +2 to Humming Checks (Rain only).')[0].when).toBeDefined();
   expect(read('Adds +1 to Tune, and when singing +2 to Humming.').every((b) => b.when !== undefined)).toBe(true);
+});
+
+describe('gear (#608)', () => {
+  const gear = (text: string) => gearSkillBonuses('[EXAMPLE] Horn', text);
+
+  it('a look back is no condition, and "but only if" counts for its own bonus alone', () => {
+    expect(gear('In addition to all this, it adds +2 to Humming Skill, and adds +3 to Tune Skill, but only if you wear the horn.'))
+      .toEqual([{ value: 2, list: 'Humming' }, { value: 3, list: 'Tune', when: 'only if you wear the horn' }]);
+    expect(gear('Adds +2 to Humming Skill, but only if you wear the horn.')).toEqual([{ value: 2, list: 'Humming', when: 'only if you wear the horn' }]);
+  });
+
+  it('a long condition is cut between two words', () => {
+    const when = gear(`Adds +2 to Humming Skill if the horn is ${'very '.repeat(30)}loud.`)[0].when!;
+    expect(when.length).toBeLessThanOrEqual(60);
+    expect(when).toMatch(/ very$/);
+  });
+
+  it('a drug gives nothing for being owned', () => {
+    expect(gear('Primary Effect: Adds +2 to Humming Skill.')).toEqual([]);
+  });
+
+  it('readWorksAs names the gear that an implant is', () => {
+    expect(readWorksAs('Neat. Fully functional Odd Horn (see there) in the arm.')).toBe('Odd Horn');
+    for (const text of ['Fully functional.', 'fully functional Odd Horn.', undefined, 7]) expect(readWorksAs(text)).toBeUndefined();
+  });
+
+  it('copies count once, also one in the body, and a carried one is a gear term', () => {
+    const rules = { skill_bonuses: gear('Adds +2 to Humming Skill.') };
+    const piece = (isGear: boolean) => ({ name: '[EXAMPLE] Horn', working: true, gear: isGear, rules });
+    const carried = skillBonusViews([piece(true), piece(true)], SKILLS);
+    expect(carried).toEqual([{ name: '[EXAMPLE] Horn', value: 2, skills: ['Humming'], gear: true }]);
+    expect(skillBonusTerms(carried, 'Humming', [])).toEqual([{ source: 'gear', label: '[EXAMPLE] Horn', value: 2 }]);
+    const both = skillBonusViews([piece(false), piece(true)], SKILLS);
+    expect(skillBonusTerms(both, 'Humming', [])).toEqual([{ source: 'cyberware', label: '[EXAMPLE] Horn', value: 2 }]);
+  });
 });

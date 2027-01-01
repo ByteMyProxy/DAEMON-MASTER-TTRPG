@@ -101,6 +101,7 @@ import { completeTables } from '../../shared/combat/encounters.js';
 import { CORE_ECONOMY_ROW_COUNT, parseEconomyTables } from './economyTables.js';
 import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
 import { parseCyberwareTexts } from './cyberwareText.js';
+import { withGearTexts } from './gearText.js';
 import { parseClipChart, withClipSizes, type ClipChart } from './clipChart.js';
 import { EXOTIC_AMMO, EXOTIC_FLAGS, EXOTIC_LIMITS, EXOTIC_NAME, EXOTIC_NUMBERS, LOADS_ONLY } from '../../shared/combat/exoticRules.js';
 import { parseWeaponFacts, withWeaponFacts, type WeaponFacts } from './weaponText.js';
@@ -613,7 +614,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 36;  // 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 37;  // 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -2762,6 +2763,9 @@ export class GameDataExtractor {
        *  keeps the snapshot's items and metadata instead of writing [] over them (an LLM outage at boot must not wipe a
        *  book). Needs a snapshot, so a full run (targetCategories undefined) ignores it. API runs leave it unset. */
       keepSnapshotOnFailure?: boolean;
+      /** #608, startup upgrade runs only: `gear` is in the run for its texts alone, which need no LLM. Its rows and metadata are carried as
+       *  they are, and the final merge gives them the book's own texts. */
+      gearTextsOnly?: boolean;
     },
   ): Promise<ExtractOutcome> {
     const database = this.db.getDatabase();
@@ -2806,7 +2810,8 @@ export class GameDataExtractor {
       // Warnings are document-level artifacts collected once, not per-category.
       const { markdown: normalized, warnings: normWarnings } = normalizeDoclingMarkdown(markdown);
 
-      const categories = targetCategories ?? VALID_CATEGORIES;
+      const gearTextsOnly = options?.gearTextsOnly === true && targetCategories?.includes('gear') === true;
+      const categories = (targetCategories ?? VALID_CATEGORIES).filter(c => !(gearTextsOnly && c === 'gear'));
       const runCategories = new Set<ValidCategory>(categories);
       const itemCap = Math.max(1, Math.floor(options?.maxItemsPerCategory ?? MAX_ITEMS_PER_CATEGORY));
       const capFor = (cat: ValidCategory) => (cat === 'lifepath' ? Math.max(itemCap, LIFEPATH_MIN_ITEM_CAP) : itemCap);
@@ -2815,6 +2820,7 @@ export class GameDataExtractor {
       // Untouched categories (items and metadata) come only from this frozen snapshot, in checkpoints
       // and in the final merge. Only ENOENT means "no file yet"; any other failure throws here.
       const snapshot = targetCategories ? await readExpansionSnapshot(outputPath, sourceName) : null;
+      if (gearTextsOnly && !snapshot) throw new Error('[GameDataExtractor] no previous file for a run that only reads texts');
       const prevMeta = snapshot?.metadata ?? {};
       // Categories this run does not extract but keeps from the snapshot. Their metadata is flagged
       // carried_from_snapshot and count-checked against the carried items at every write (#281).
@@ -3352,6 +3358,7 @@ export class GameDataExtractor {
         }
         const keptGearHere = cat === 'gear' && !result ? keptGear : undefined;
         expansion[cat] = result ? this.stripConfidence(result.items) : keptGearHere ? keptGearHere.items : [...(snapshot?.items[cat] ?? [])];
+        if (cat === 'gear' && (!targetCategories || targetCategories.includes('gear'))) expansion.gear = withGearTexts(expansion.gear as unknown[], normalized); // #608
         const meta = result?.metadata ?? keptGearHere?.metadata ?? prevMeta[cat];
         if (meta) {
           metaByCategory[cat] = meta;
@@ -3369,7 +3376,7 @@ export class GameDataExtractor {
       // and none of it was kept because it failed (the next boot retries that); otherwise keep the file's own value.
       // #634: neither is a file stamped whose stat block pages could not be read and that has none from before.
       const unread = isUnread(catResults['npc-stat-blocks']) && !keepsSnapshot('npc-stat-blocks');
-      const stamped = !unread && (!targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c))));
+      const stamped = !unread && (!targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c) || (gearTextsOnly && c === 'gear'))));
       const coversAll = !targetCategories || VALID_CATEGORIES.every(c => runCategories.has(c));
       // Epic #361 (C3): a run whose stamp is withheld for a failure counts one attempt at this UPGRADE_VERSION (an
       // older version's count restarts at 1); upgradeCategories stops automatic runs at UPGRADE_MAX_ATTEMPTS.

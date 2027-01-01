@@ -9,7 +9,7 @@ import type { SituationalModifier } from '../types/gamedata.js';
 import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, FEAR_PENALTY, INJURY_TERMS, WOUND_ACTION_PENALTY } from '../combat/rules.js';
 import { GRAPPLE_PENALTY } from '../combat/grapple.js';
 
-export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware' | 'grapple' | 'fear' | 'injury';
+export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware' | 'gear' | 'grapple' | 'fear' | 'injury';
 
 export interface RollModifier {
   source: ModifierSource;
@@ -20,10 +20,10 @@ export interface RollModifier {
 }
 
 /**
- * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494), `cyberware` (#548), `grapple` (#526), `fear` (#626) and `injury` (#532) are server-derived:
+ * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494), `cyberware` (#548), `gear` (#608), `grapple` (#526), `fear` (#626) and `injury` (#532) are server-derived:
  * `validateRequestModifiers` refuses them, and in a client-built chat roll context they are display-only claims.
  */
-export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware', 'grapple', 'fear', 'injury']);
+export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury']);
 
 const REQUEST_COUNT = 12;
 const REQUEST_SUM = Object.freeze([-20, 20] as const);

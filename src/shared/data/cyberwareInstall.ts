@@ -22,7 +22,7 @@ import {
 } from './cyberwarePrereqs.js';
 import { isUnpricedKey } from './unpricedKey.js';
 import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
-import { readSkillBonuses, type SkillBonus } from './skillBonus.js';
+import { readSkillBonuses, readWorksAs, type SkillBonus } from './skillBonus.js';
 import { readChipLevel, readPainEditor } from './skillChip.js';
 import { readAttackBonus, readsSmartgun, type AttackBonus } from './attackBonus.js';
 import { readCyberweapon, readHolds, type Cyberweapon, type CyberwareHolds } from './cyberweapon.js';
@@ -94,6 +94,8 @@ interface CyberwareRules {
   speedware?: Speedware;
   /** Derived (#549): what its text adds to Skills. */
   skill_bonuses?: SkillBonus[];
+  /** #608: the piece of gear this is, as printed (an Agent in the head). */
+  works_as?: string;
   /** Derived (#550): the level a Skill Chip gives the Skill it was made for. */
   chip_level?: number;
   /** Derived (#550): the Pain Editor. */
@@ -336,6 +338,8 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   if (speedware) r.speedware = speedware;
   const skillBonuses = readSkillBonuses(name, ownValue(src, 'description'));
   if (skillBonuses.length > 0) r.skill_bonuses = skillBonuses;
+  const worksAs = readWorksAs(ownValue(src, 'description'));
+  if (worksAs !== undefined) r.works_as = worksAs;
   const chipLevel = r.chipware === true ? readChipLevel(ownValue(src, 'description')) : undefined;
   if (chipLevel !== undefined) r.chip_level = chipLevel;
   if (readPainEditor(ownValue(src, 'description'))) r.ignores_serious = true;

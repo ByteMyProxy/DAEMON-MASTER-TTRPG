@@ -191,7 +191,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'grapple', 'fear', 'injury']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.

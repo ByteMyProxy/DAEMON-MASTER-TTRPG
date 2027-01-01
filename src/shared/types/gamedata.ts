@@ -167,7 +167,8 @@ export interface Gear {
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   description?: string;
   special_requirements?: string;  // e.g., "Requires Interface Plugs", "Medtech only"
-  skill_bonus?: {                 // e.g., Agent: +2 Library Search
+  /** As the model read it. Nothing uses it: what gear adds to Skills comes from its own text (#608, `gearSkillBonuses`). */
+  skill_bonus?: {
     skills: string[];
     bonus: number;
     notes?: string;               // e.g., "Does not stack with itself"

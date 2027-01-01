@@ -132,12 +132,13 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(slice.roll.modifiers).toEqual([COVER]);
   });
 
-  it('client terms with a server-derived source (wound, quality, aimed, luck, cyberware, injury) are relabelled gm (#470, #471, #494, #548)', async () => {
+  it('client terms with a server-derived source (wound, quality, aimed, luck, cyberware, gear, injury) are relabelled gm (#470, #471, #494, #548, #608)', async () => {
     const { slice } = await send(roll([
       { source: 'wound', label: '[EXAMPLE] Hurt', value: -2 },
       { source: 'quality', label: '[EXAMPLE] Fine', value: 1 },
       { source: 'aimed', label: '[EXAMPLE] Aim', value: -8 }, { source: 'luck', label: '[EXAMPLE] Lucky', value: 3 },
       { source: 'cyberware', label: '[EXAMPLE] Wire', value: 4 },
+      { source: 'gear', label: '[EXAMPLE] Scanner', value: 2 },
       { source: 'injury', label: '[EXAMPLE] Eye', value: -4 },
       { source: 'program', label: '[EXAMPLE] Booster', value: 2 },
       COVER,
@@ -148,6 +149,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
       { source: 'gm', label: '[EXAMPLE] Aim', value: -8 },
       { source: 'gm', label: '[EXAMPLE] Lucky', value: 3 },
       { source: 'gm', label: '[EXAMPLE] Wire', value: 4 },
+      { source: 'gm', label: '[EXAMPLE] Scanner', value: 2 },
       { source: 'gm', label: '[EXAMPLE] Eye', value: -4 },
       { source: 'program', label: '[EXAMPLE] Booster', value: 2 },
       COVER,
