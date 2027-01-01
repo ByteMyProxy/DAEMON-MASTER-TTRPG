@@ -18,7 +18,7 @@ import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../.
 import {
   CAME_WITH_KEY, COATED_KEY, COAT_ERRORS, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, firesRound, fitsHolder, heldIn, isBasicAmmo, namedWeapon, vialPoison, type Cyberweapon, type CyberwareHolds,
 } from '../../../shared/data/cyberweapon.js';
-import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
+import { gearSkillBonuses, skillBonusViews, type SkillBonus, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -373,6 +373,23 @@ interface CheckoutRequestItem {
   ammoType?: string;
   /** #607: a weapon of this quality; absent = standard. */
   quality?: BoughtQuality;
+}
+
+/** #608: the gear that adds to Skills, by `dedupNameKey`; read once per catalog, since every check asks for it. */
+const gearBonusCache = new WeakMap<readonly unknown[], ReadonlyMap<string, { name: string; bonuses: SkillBonus[] }>>();
+function gearBonuses(gear: readonly unknown[]): ReadonlyMap<string, { name: string; bonuses: SkillBonus[] }> {
+  let found = gearBonusCache.get(gear);
+  if (!found) {
+    const rows = new Map<string, { name: string; bonuses: SkillBonus[] }>();
+    for (const row of gear) {
+      const name = ownValue(row as object, 'name');
+      if (typeof name !== 'string' || rows.has(dedupNameKey(name))) continue;
+      const bonuses = gearSkillBonuses(name, ownValue(row as object, 'description'));
+      if (bonuses.length > 0) rows.set(dedupNameKey(name), { name, bonuses });
+    }
+    gearBonusCache.set(gear, found = rows);
+  }
+  return found;
 }
 
 /** #601: out of order for a minute after an EMP; a cyberware row's is in its install state. */
@@ -1179,9 +1196,19 @@ export class InventoryService {
     return null;
   }
 
-  /** The Skill bonuses of the working cyberware in the body (#549). */
+  /** The Skill bonuses of the working cyberware in the body (#549) and of the gear the character carries (#608). Broken, dropped or taken gear gives none. */
   skillBonuses(characterId: string): SkillBonusView[] {
-    return skillBonusViews(this.cyberwareStates(characterId), (this.gameDataService.getAll().skills as Skill[]).map((s) => s.name));
+    const gear = gearBonuses(this.gameDataService.getGear());
+    const body = this.cyberwareStates(characterId);
+    const carried = new Set(this.getInventory(characterId)
+      .filter((i) => i.item_category === 'gear' && !isUnpricedKey(i.item_key) && !isShorted(i) && !outOfHand(i.item_data).dropped)
+      .map((i) => dedupNameKey(i.item_name)));
+    const inBody = body.flatMap((s) => (s.working && !s.medicalGrade && s.rules.works_as !== undefined ? [dedupNameKey(s.rules.works_as)] : []));
+    const pieces = (keys: Iterable<string>, isGear: boolean) => [...keys].flatMap((k) => {
+      const hit = gear.get(k);
+      return hit ? [{ name: hit.name, working: true, gear: isGear, rules: { skill_bonuses: hit.bonuses } }] : [];
+    });
+    return skillBonusViews([...body, ...pieces(inBody, false), ...pieces(carried, true)], (this.gameDataService.getAll().skills as Skill[]).map((s) => s.name));
   }
 
   /** What the character's working Skill Chips and Pain Editor do (#550). Synchronous (also read inside `updateJson` updaters). */

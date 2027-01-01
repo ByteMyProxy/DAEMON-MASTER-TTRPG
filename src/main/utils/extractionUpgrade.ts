@@ -79,6 +79,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   read its price from (#547, UPGRADE_VERSION 17).
  * - `weapons` (Core Rulebook only) when it has exotic rows and none has the rules of its own text (#598, UPGRADE_VERSION 34;
  *   what its damage does was #773, UPGRADE_VERSION 22).
+ * - `gear` (Core Rulebook only) when a row gives a bonus to Skills its text does not name (#608, UPGRADE_VERSION 37). No LLM call
+ *   (`gearNeedsTextsOnly`).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -188,6 +190,8 @@ export function upgradeCategories(
     && !weapons.some(r => calibres.includes(own(r, 'ammo_type')));
   if (nonDiceDamage || (typed && !hasNewField) || mute || plainBullets) needs.add('weapons');
 
+  if (sourceName === CORE_SLUG && rows('gear').some(saysNoSkills)) needs.add('gear'); // #608
+
   const dedupCategories = COSTED_CATEGORIES.filter(c => !(PRECEDENCE_CATEGORIES as readonly string[]).includes(c));
   const hasDuplicate = dedupCategories.some(c => {
     const seen = new Set<string>();
@@ -205,3 +209,9 @@ export function upgradeCategories(
 
   return CATALOG_CATEGORIES.filter(c => needs.has(c));
 }
+
+const saysNoSkills = (row: unknown): boolean => isRecord(row) && namesNoSkills(own(row, 'description'));
+
+/** #608: whether an upgrade needs `gear` only for the book's own texts, which are read without the LLM: duplicates need every costed category. */
+export const gearNeedsTextsOnly = (categories: readonly CatalogCategory[]): boolean =>
+  categories.includes('gear') && !COSTED_CATEGORIES.every(c => categories.includes(c));

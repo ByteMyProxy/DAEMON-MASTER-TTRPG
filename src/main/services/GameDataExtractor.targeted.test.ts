@@ -145,10 +145,41 @@ describe('targeted re-extract (real fs)', () => {
     expect((await readOutput()).programs.map((r: any) => r.name)).toEqual(['Backup Drive']);
   });
 
+  it('(#608) a run for the gear texts alone asks no LLM, changes only those texts and stamps the file', async () => {
+    const gear = [
+      { name: 'Tuning Fork', category: 'Tools', cost: 7, availability: 'everyday', description: '+2 to multiple Skills.' },
+      { name: 'Rain Bell', category: 'Armor', cost: 9, availability: 'everyday', description: 'Kept as it is.' },
+    ];
+    const old = existingExpansion({ gear });
+    const gearMeta = { status: 'suspicious', count: 2, failed_chunks: 3 };
+    Object.assign(old.extraction_metadata, { gear: gearMeta, lifepath: { status: 'success', count: 0 } });
+    await fs.writeFile(outputPath, JSON.stringify(old), 'utf-8');
+    await fs.writeFile(stagingPath, '## Gear\n\nTuning Fork : Adds +2 to Humming and Whistling Skills.\n', 'utf-8');
+    const llm = createRoutedLlm();
+    const run = () => new GameDataExtractor(createMockDb() as any, llm as any).extract(VALID_UUID, stagingPath, ['gear'], undefined, { keepSnapshotOnFailure: true, gearTextsOnly: true });
+    expect(await run()).toMatchObject({ wrote: true, outage: false });
+    const out = await readOutput();
+    expect(llm.complete).not.toHaveBeenCalled();
+    expect(out.gear).toEqual([{ ...gear[0], description: 'Adds +2 to Humming and Whistling Skills.' }, gear[1]]);
+    expect(out.weapons).toEqual([WEAPON]);
+    expect(out.extraction_metadata.gear).toMatchObject(gearMeta);
+    expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+
+    await fs.rm(outputPath);
+    await expect(run()).rejects.toThrow('no previous file');
+    await expect(fs.access(outputPath)).rejects.toThrow();
+  });
+
+  it('(#608) an ordinary gear run takes the book text too', async () => {
+    await fs.writeFile(stagingPath, '## Gear\nCost: 20eb.\n\nTuning Fork : Adds +2 to Humming and Whistling Skills.\n', 'utf-8');
+    await extract(['gear'], createRoutedLlm(c => (c === 'gear' ? [{ name: 'Tuning Fork', category: 'Gear', cost: 20, availability: 'everyday', description: 'Hums.' }] : [])));
+    expect((await readOutput()).gear[0].description).toBe('Adds +2 to Humming and Whistling Skills.');
+  });
+
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(36);
+    expect(UPGRADE_VERSION).toBe(37);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');

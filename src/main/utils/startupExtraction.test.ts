@@ -498,6 +498,19 @@ describe('claimForRenorm outageRetry mode and Phase C pass 2 (#415)', () => {
     expect(rowOf('1')).toEqual({ s: 'extraction_complete', m: OUTAGE_KEPT_MESSAGE });
   });
 
+  it('runRenormJob reads gear for its texts alone, unless every costed category is needed (#608)', async () => {
+    const extract = vi.fn().mockResolvedValue({ wrote: true, outage: false });
+    const run = (categories?: string[]) => runRenormJob({ id: '9', source_name: 'b', stagingFilePath: '/s/b.md', version: 1, categories } as never,
+      { extractor: { extract } as never, state: { outageSeen: false } as never, onWrote: vi.fn() });
+    await run(['gear', 'economy']);
+    expect(extract.mock.calls[0][4]).toEqual({ keepSnapshotOnFailure: true, gearTextsOnly: true });
+    await run(['economy']);
+    await run([...CATALOG_CATEGORIES]);
+    for (const n of [1, 2]) expect(extract.mock.calls[n][4]).toEqual({ keepSnapshotOnFailure: true });
+    await run();
+    expect(extract.mock.calls[3][4]).toBeUndefined();
+  });
+
   describe('runOutageRetries / runRenormJob (pass 2 with a stub extractor)', () => {
     const stub = (...outcomes: Array<{ wrote: boolean; outage: boolean }>) => {
       const queue = [...outcomes];

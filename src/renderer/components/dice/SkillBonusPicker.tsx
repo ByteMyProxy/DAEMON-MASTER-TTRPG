@@ -10,13 +10,13 @@ interface SkillBonusPickerProps {
 }
 
 /**
- * What the character's cyberware adds to a check (#549). The server adds the bonuses itself; one for certain checks only
+ * What the character's cyberware (#549) and carried gear (#608) add to a check. The server adds the bonuses itself; one for certain checks only
  * has to be ticked, since the app cannot know whether, say, the check includes sight.
  */
 export function SkillBonusPicker({ bonuses, claimed, onChange, disabled }: SkillBonusPickerProps) {
   if (bonuses.length === 0) return null;
   return (
-    <div className="space-y-1 text-xs text-text-muted" aria-label="Cyberware bonuses">
+    <div className="space-y-1 text-xs text-text-muted" aria-label="Equipment bonuses">
       {bonuses.map((b, i) => (b.when === undefined ? (
         <div key={`${b.name}-${i}`}>+{b.value} {b.name}</div>
       ) : (

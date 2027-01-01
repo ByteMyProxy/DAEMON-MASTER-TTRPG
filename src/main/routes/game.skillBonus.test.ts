@@ -1,4 +1,4 @@
-// #549: Skill bonuses of cyberware on the player's checks, through the real app and SQLite (Core PDF p.359-368).
+// #549, #608: Skill bonuses of cyberware and carried gear on the player's checks, through the real app and SQLite (Core PDF p.353-368).
 // Invented [EXAMPLE] rows and numbers.
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import request from 'supertest';
@@ -21,10 +21,16 @@ const LIMBS = [
   { ...cw('Plain Arm', 'An arm.'), name: 'Cyberarm', type: 'cyberlimbs', foundational: true, slots_provided: 4, limb_type: 'arm' },
   { ...cw('Gloss Covering', 'Very shiny. +2 to Signal Reading. This bonus only applies once .'), type: 'cyberlimbs', requires: 'Cyberarm', slot_cost: 0, limb_type: 'covering' },
 ];
+const GEAR = {
+  HORN: { name: '[EXAMPLE] Signal Horn', category: 'Tools', cost: 10, availability: 'cheap', description: 'In addition to all this, adds +2 to Signal Reading Skill, and adds +3 to Crate Hauling Skill, but only if you wear the strap.' },
+  KIT: { name: '[EXAMPLE] Mender', category: 'Tools', cost: 10, availability: 'cheap', description: 'Adds +2 to First Aid and Basic Tech Skills.' },
+};
+const IMPLANT = cw('Inner Horn', 'Fully functional Signal Horn (see there) in the arm.');
 const skill = (name: string, stat: string) => ({ name, stat, category: 'technique', description: 'A synthetic skill.' });
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
-    cyberware: [...SYNTHETIC_CORE.cyberware.filter((c) => c.name !== 'Cyberarm'), ...Object.values(PIECES), ...LIMBS],
+    cyberware: [...SYNTHETIC_CORE.cyberware.filter((c) => c.name !== 'Cyberarm'), ...Object.values(PIECES), ...LIMBS, IMPLANT],
+    gear: [...SYNTHETIC_CORE.gear, ...Object.values(GEAR), { ...GEAR.HORN, name: 'Signal Horn' }],
     skills: [...SYNTHETIC_CORE.skills, ...['First Aid', 'Basic Tech', 'Cybertech', 'Electronics/Security Tech', 'Paramedic'].map((n) => skill(n, 'TECH'))],
   } as never);
   gameDataService.reloadGameData();
@@ -109,6 +115,57 @@ describe('POST /roll', () => {
   });
 });
 
+describe('carried gear (#608)', () => {
+  const buy = (character: string, name: string, category = 'gear') => inventoryService.checkout(character, [{ itemKey: `${category}:${name.toLowerCase()}`, quantity: 1 }], 'street').items[0].id;
+  const horn = { source: 'gear', label: GEAR.HORN.name, value: 2 };
+  const mark = (item: string, json: string) => db.getDatabase().prepare('UPDATE character_inventory SET item_data = json_patch(item_data, ?) WHERE id = ?').run(json, item);
+
+  it('adds its bonus once however many are carried, and none to a Skill it does not name', async () => {
+    const s = await scene([]);
+    expect(terms(await s.roll({ skill_name: 'Signal Reading' }))).toEqual([]);
+    buy(s.character, GEAR.HORN.name); buy(s.character, GEAR.HORN.name);
+    expect(terms(await s.roll({ skill_name: 'Signal Reading' }))).toEqual([horn]);
+    expect(terms(await s.roll({ skill_name: 'Tide Tables' }))).toEqual([]);
+  });
+
+  it('a conditional one counts only when the player says so', async () => {
+    const s = await scene([]);
+    buy(s.character, GEAR.HORN.name);
+    expect(terms(await s.roll({ skill_name: 'Crate Hauling' }))).toEqual([]);
+    expect(terms(await s.roll({ skill_name: 'Crate Hauling', cyberware: [GEAR.HORN.name] }))).toEqual([{ ...horn, value: 3 }]);
+    expect((await request(app).get(`/api/game/character/${s.id}`)).body.skill_bonuses).toContainEqual({ name: GEAR.HORN.name, value: 3, skills: ['Crate Hauling'], when: 'only if you wear the strap', gear: true });
+  });
+
+  it.each([['out of order after an EMP', '{"shorted":{}}'], ['on the ground', '{"dropped":true}'], ['taken by somebody', '{"dropped":true,"taken_by":"x"}']])('nothing while it is %s', async (_what, json) => {
+    const s = await scene([]);
+    mark(buy(s.character, GEAR.HORN.name), json);
+    expect(terms(await s.roll({ skill_name: 'Signal Reading' }))).toEqual([]);
+  });
+
+  it('an implant that is the gear gives the same bonus, once with a carried one', async () => {
+    const s = await scene([]);
+    const res = await post(`/api/inventory/${s.character}/cyberware/${buy(s.character, IMPLANT.name, 'cyberware')}/install`, {});
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const inner = { source: 'cyberware', label: 'Signal Horn', value: 2 };
+    expect(terms(await s.roll({ skill_name: 'Signal Reading' }))).toEqual([inner]);
+    buy(s.character, 'Signal Horn');
+    expect(terms(await s.roll({ skill_name: 'Signal Reading' }))).toEqual([inner]);
+  });
+
+  it('counts for own first aid and repairs; a client cannot send the term', async () => {
+    const s = await scene([], { hp: { current: 5, max: 40 } });
+    buy(s.character, GEAR.KIT.name);
+    const kit = { source: 'gear', label: GEAR.KIT.name, value: 2 };
+    expect(terms(await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 0 }))).toContainEqual(kit);
+    const vest = buy(s.character, SYN_BODY_ARMOR.name, 'armor');
+    db.getDatabase().prepare("UPDATE character_inventory SET item_data = json_set(item_data, '$.current_sp', 1), equipped = 1, slot = 'body' WHERE id = ?").run(vest);
+    const fixed = await post('/api/game/repair', { campaign_id: s.id, inventory_id: vest });
+    expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
+    expect(fixed.body.check.applied_modifiers).toContainEqual(kit);
+    expect((await s.roll({ modifiers: [kit] })).status).toBe(400);
+  });
+});
+
 describe('checks the server makes', () => {
   it('own first aid, Quick Fix and repair; never those of a helper', async () => {
     const injury = (n: number) => ({ name: `[EXAMPLE] Cut ${n}`, effect: 'x', body_part: 'body', treated: false, quick_fix: 'Paramedic DV13' });
@@ -145,9 +202,11 @@ describe('checks the server makes', () => {
 describe('who is told', () => {
   it('the character read of the campaign, and the GM', async () => {
     const s = await scene(['EYES', 'SENSE']);
+    inventoryService.checkout(s.character, [{ itemKey: `gear:${GEAR.KIT.name.toLowerCase()}`, quantity: 1 }], 'street');
     const views = [
       { name: PIECES.EYES.name, value: 2, skills: ['Signal Reading'], when: 'Checks which include light' },
       { name: PIECES.SENSE.name, value: 3, skills: ['Signal Reading', 'Crate Hauling'] },
+      { name: GEAR.KIT.name, value: 2, skills: ['First Aid', 'Basic Tech'], gear: true },
     ];
     expect((await request(app).get(`/api/game/character/${s.id}`)).body.skill_bonuses).toEqual(views);
     const session = (await post('/api/sessions/start', { campaign_id: s.id })).body.id as string;

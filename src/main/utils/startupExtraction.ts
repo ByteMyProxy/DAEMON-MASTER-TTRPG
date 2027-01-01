@@ -6,7 +6,7 @@ import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gam
 import { sanitizeLog } from './sanitizeLog.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
-import { upgradeCategories } from './extractionUpgrade.js';
+import { gearNeedsTextsOnly, upgradeCategories } from './extractionUpgrade.js';
 import { isPlainObject, isSnapshotShaped, reconcileExpansionMetadata } from './expansionMetadata.js';
 import type { ExtractOutcome, GameDataExtractor } from '../services/GameDataExtractor.js'; // type-only: no runtime import cycle
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
@@ -390,7 +390,7 @@ export async function runRenormJob(
   deps: { extractor: Pick<GameDataExtractor, 'extract'>; state: PhaseCState; onWrote: () => void },
 ): Promise<void> {
   const outcome = await deps.extractor.extract(job.id, job.stagingFilePath, job.categories, undefined,
-    job.categories ? { keepSnapshotOnFailure: true } : undefined);
+    job.categories ? { keepSnapshotOnFailure: true, ...(gearNeedsTextsOnly(job.categories) ? { gearTextsOnly: true } : {}) } : undefined);
   noteOutcome(outcome, deps.state, deps.onWrote);
 }
 

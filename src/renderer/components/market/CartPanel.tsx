@@ -1,3 +1,4 @@
+import { signalCharacterChange } from '@/state/characterStore';
 import { useState } from 'react';
 import { ShoppingCart, Trash2, Minus, Plus } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -35,6 +36,7 @@ export function CartPanel({ characterId, npcId, nightMarket = false }: CartPanel
     try {
       await checkout(characterId, checkoutLines(items), nightMarket ? { nightMarket } : { npcId });
       clear();
+      signalCharacterChange(); // #608: what the character carries now can add to their rolls
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout failed');
       if (nightMarket) nightMarketChanged(); // it may have closed
