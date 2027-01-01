@@ -36,6 +36,9 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { MAX_STORED_INJURIES } from '../../../shared/combat/injuries.js';
 import { DRIVING_ERRORS, topIn, withTop, type Driving } from '../../../shared/combat/driving.js';
+import { boardProblem, isWreck, VEHICLE_TARGET_ERRORS, vehicleKey, withRiders, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
+import { VEHICLE_LIMITS } from '../../../shared/data/catalogGuards.js';
+import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
@@ -248,8 +251,8 @@ function readInjuries(json: unknown): ActiveCriticalInjury[] {
 }
 
 /** HP re-checked on read: `hp_max` must be an integer 1-200 and `hp_current` an integer, clamped to 0..max; else null. */
-function readHp(row: CombatantRow): { current: number; max: number } | null {
-  const [lo, hi] = COMBATANT_LIMITS.hpMax;
+function readHp(row: CombatantRow, vehicle = false): { current: number; max: number } | null {
+  const [lo, hi] = [COMBATANT_LIMITS.hpMax[0], vehicle ? VEHICLE_LIMITS.sdp.max : COMBATANT_LIMITS.hpMax[1]];
   if (!isIntIn(row.hp_max, lo, hi)) return null;
   if (typeof row.hp_current !== 'number' || !Number.isInteger(row.hp_current)) return null;
   return { current: Math.min(row.hp_max, Math.max(0, row.hp_current)), max: row.hp_max };
@@ -319,7 +322,8 @@ function toView(row: CombatantRow): CombatantView {
   const stasis = conditions.stasis ?? null;
   const unconscious = stasis !== null || isOut(conditions, round);
   const outages = openOutages(conditions, round);
-  const hp = readHp(row);
+  const vehicle = row.kind === 'npc' && row.defense_spot === '' ? conditions.vehicle : undefined; // #590
+  const hp = readHp(row, vehicle !== undefined);
   // #531: the player's HP and BODY are in the world state, which clears the flag (`CombatService.settleDying`)
   const dying = row.kind === 'player' || (hp?.current === 0 && stats.BODY !== undefined);
   const [prone, held] = [conditions.prone === true, grapple?.role === 'defender'];
@@ -372,6 +376,7 @@ function toView(row: CombatantRow): CombatantView {
     no_action: noAction,
     no_move: noMove,
     moved: round !== null && conditions.moved?.round === round ? conditions.moved.m : 0,
+    ...(vehicle ? { vehicle } : {}), ...(conditions.aboard ? { aboard: conditions.aboard } : {}),
     ...(conditions.driving && !unconscious && row.defeated !== 1 ? { driving: conditions.driving } : {}), // #589
     ...(conditions.on_top ? { on_top: conditions.on_top } : {}),
   };
@@ -449,10 +454,16 @@ export interface InitiativeInput {
   playerSpeedware?: RollModifier;
 }
 
+/** #590: what the tracker can change of a vehicle. */
+const VEHICLE_FIELDS: ReadonlySet<string> = new Set(['name', 'defeated', 'hp_current', 'hp_max', 'armor']);
+const hpGone = (input: CombatantInput): boolean => input.hp_current === 0;
+
 export class EncounterService {
   private readonly db: Database.Database;
   /** #626 */
   readonly facedowns: FacedownStore;
+  /** #590: an owned vehicle of the fight loses SDP: the one writer of it (`CombatService.hitVehicle`, #588). Synchronous, in the transaction of the hit. */
+  onVehicleHit?: (campaignId: string, item: string, loss: number) => void;
 
   constructor(db: DatabaseService) {
     this.db = db.getDatabase();
@@ -525,7 +536,7 @@ export class EncounterService {
     const rows = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
       JOIN encounters e ON e.id = c.encounter_id AND e.campaign_id = ? AND e.status = 'active'
       WHERE c.encounter_id = ? ORDER BY c.sort, c.id`).all(state.campaign_id, state.id) as CombatantRow[];
-    return rows.map(toView);
+    return withRiders(rows.map(toView));
   }
 
   /** The campaign's active encounter with its combatants (insertion order) and turn state, or null. */
@@ -747,6 +758,7 @@ export class EncounterService {
     this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind !== 'npc') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+      if (toView(row).vehicle) throw new ConflictError(DEFENSE_ERRORS.ROW); // #590
       const state = this.requireTurnState(campaignId);
       if (!spot || row.defense_spot === null) this.moveActiveFrom(state, row.id);
       if (row.defense_spot === null) {
@@ -841,6 +853,82 @@ export class EncounterService {
     return this.getCombatant(campaignId, encounterId, id);
   }
 
+  /** #590: only a vehicle has more. */
+  private static assertHpMax(max: number | null): void {
+    if (max !== null && max > COMBATANT_LIMITS.hpMax[1]) throw new ValidationError(INVALID);
+  }
+
+  /** #590: a vehicle comes onto the board: no Initiative, no Turn, and nobody in it yet. Inside the caller's transaction. */
+  addVehicle(campaignId: string, { name, sdp, sp, mark }: { name: string; sdp: { current: number; max: number }; sp: { current: number; max: number }; mark: VehicleMark }): CombatantView {
+    const encId = this.requireActiveEncounterId(campaignId);
+    if (mark.item !== undefined && this.vehicleRow(campaignId, mark.item)) throw new ConflictError(VEHICLE_TARGET_ERRORS.HERE);
+    const { n, top } = this.db.prepare('SELECT COUNT(*) AS n, MAX(sort) AS top FROM encounter_combatants WHERE encounter_id = ?').get(encId) as { n: number; top: number | null };
+    if (n >= COMBATANT_LIMITS.combatants) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
+    const id = randomUUID();
+    this.db.prepare(`INSERT INTO encounter_combatants (id, encounter_id, kind, name, stats, skills, hp_current, hp_max, armor, critical_injuries, death_save_penalty, defeated, sort, created_at, defense_spot, conditions)
+      VALUES (?, ?, 'npc', ?, '{}', '{}', ?, ?, ?, '[]', 0, 0, ?, ?, '', ?)`).run(
+      id, encId, cleanName(name) || 'Vehicle', sdp.current, sdp.max, JSON.stringify({ head: sp, body: sp }), (top ?? 0) + 1, now(), JSON.stringify({ vehicle: mark }));
+    return this.getCombatant(campaignId, encId, id);
+  }
+
+  /** #590: the row of a vehicle of the fight, by what `Driving.item` names. */
+  vehicleRow(campaignId: string, key: string): CombatantView | null {
+    return this.getActive(campaignId)?.combatants.find((c) => c.vehicle && vehicleKey(c) === key) ?? null;
+  }
+
+  /** #590: a vehicle moves or stands. */
+  setMoving(campaignId: string, id: string, moving: boolean): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    const { vehicle, hp, defeated } = toView(row);
+    if (!vehicle) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE);
+    if (moving && (isWreck({ vehicle, hp }) || defeated)) throw new ConflictError(VEHICLE_TARGET_ERRORS.STANDS);
+    const { moving: _was, ...mark } = vehicle;
+    this.writeConditions(row, { vehicle: { ...mark, ...(moving ? { moving: true as const } : {}) } });
+  }
+
+  /** #590: what is left of an owned vehicle, as its inventory row says. Nothing else writes the SDP of its row. */
+  syncVehicle(campaignId: string, item: string, sdp: { current: number; max: number }): void {
+    const view = this.vehicleRow(campaignId, item);
+    if (view) this.db.prepare("UPDATE encounter_combatants SET hp_current = ?, hp_max = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(sdp.current, sdp.max, view.id, this.requireActiveEncounterId(campaignId));
+  }
+
+  /** #590: on the table's word: who is in which vehicle; null: in none. Nobody while they drive. */
+  setAboard(campaignId: string, id: string, vehicleId: string | null): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (typeof row.defense_spot === 'string') throw new ConflictError(VEHICLE_TARGET_ERRORS.NO_RIDER);
+    if (toView(row).driving) throw new ConflictError(VEHICLE_TARGET_ERRORS.DRIVES);
+    if (vehicleId !== null) {
+      const vehicle = toView(this.requireCombatantRow(campaignId, vehicleId));
+      if (!vehicle.vehicle || vehicle.defeated) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE);
+    }
+    this.writeConditions(row, { aboard: vehicleId ?? undefined });
+  }
+
+  /** #590 (Core PDF p.192): getting into a vehicle is an Action. Inside the caller's transaction. */
+  board(campaignId: string, id: string, vehicleId: string): CombatantView {
+    const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
+    const views = this.views(this.requireTurnState(campaignId));
+    const [who, vehicle] = [views.find((v) => v.id === id), views.find((v) => v.id === vehicleId)];
+    if (!who || !vehicle) throw new NotFoundError('Combatant');
+    this.assertAwake(row);
+    const problem = boardProblem(who, vehicle);
+    if (problem) throw new ConflictError(problem);
+    this.useAction(campaignId, row);
+    this.writeConditions(row, { aboard: vehicleId });
+    return this.getCombatant(campaignId, row.encounter_id, id);
+  }
+
+  /** #590: nobody is in this vehicle any more, and nobody drives it. */
+  private emptyVehicle(campaignId: string, view: CombatantView): void {
+    this.vehicleStopped(campaignId, vehicleKey(view));
+    // The stored word, not the view: nobody counts as inside one that is out of the fight already
+    const ids = this.db.prepare('SELECT id FROM encounter_combatants WHERE encounter_id = ? AND conditions IS NOT NULL').pluck().all(this.requireActiveEncounterId(campaignId)) as string[];
+    for (const id of ids) {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (readConditions(row.conditions).aboard === view.id) this.writeConditions(row, { aboard: undefined });
+    }
+  }
+
   /** The row of a new NPC, checked; no Initiative. Inside the caller's transaction. */
   private insertNpc(campaignId: string, encId: string, input: unknown, weapons = readWeapons(null)): string {
     if (!validateNewCombatant(input)) throw new ValidationError(INVALID);
@@ -855,6 +943,7 @@ export class EncounterService {
     } else if (input.hp_current !== undefined) {
       throw new ValidationError(INVALID);
     }
+    EncounterService.assertHpMax(hpMax);
     const armor = mergeArmor({ head: ZERO_SP(), body: ZERO_SP() }, input.armor);
 
     const id = randomUUID();
@@ -892,6 +981,12 @@ export class EncounterService {
         return row.encounter_id;
       }
 
+      const { vehicle } = toView(row);
+      if (vehicle) { // #590
+        if (Object.keys(input).some((k) => !VEHICLE_FIELDS.has(k))) throw new ConflictError(VEHICLE_TARGET_ERRORS.FIELDS);
+        if (vehicle.item !== undefined && (input.hp_current ?? input.hp_max ?? input.armor) !== undefined) throw new ConflictError(VEHICLE_TARGET_ERRORS.OWN_SDP);
+      }
+
       // Fixed column names only; values are bound.
       const set: string[] = [];
       const values: unknown[] = [];
@@ -899,14 +994,15 @@ export class EncounterService {
         const name = cleanName(input.name);
         if (!name) throw new ValidationError(INVALID);
         set.push('name = ?'); values.push(name);
-        this.facedowns.renamed(campaignId, id, name);
+        if (!vehicle) this.facedowns.renamed(campaignId, id, name);
       }
       if (input.stats !== undefined) { set.push('stats = ?'); values.push(mapJson(input.stats)); }
       if (input.skills !== undefined) { set.push('skills = ?'); values.push(mapJson(input.skills)); }
       if (input.hp_current !== undefined || input.hp_max !== undefined) {
-        const stored = readHp(row);
+        const stored = readHp(row, vehicle !== undefined);
         const hpMax = input.hp_max ?? stored?.max;
         if (hpMax === undefined) throw new ValidationError(INVALID);
+        if (!vehicle) EncounterService.assertHpMax(hpMax);
         const hpCurrent = input.hp_current ?? stored?.current ?? hpMax;
         if (hpCurrent > hpMax) throw new ValidationError(INVALID);
         set.push('hp_current = ?', 'hp_max = ?'); values.push(hpCurrent, hpMax);
@@ -926,6 +1022,7 @@ export class EncounterService {
       if (input.defeated !== undefined) { set.push('defeated = ?'); values.push(input.defeated ? 1 : 0); }
       this.db.prepare(`UPDATE encounter_combatants SET ${set.join(', ')} WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
         .run(...values, row.id, row.encounter_id);
+      if (vehicle && hpGone(input)) this.vehicleStopped(campaignId, vehicleKey({ id, vehicle }));
       if (input.defeated === false) this.writeConditions(row, { dead: undefined }); // #531: the tracker's word
       this.afterDefeatChange(campaignId, row, input.defeated);
       return row.encounter_id;
@@ -1117,7 +1214,8 @@ export class EncounterService {
   // ── #526 Grapples, Prone, Unconscious ────────────────────────────────────
 
   private assertAwake(row: CombatantRow): void {
-    const { unconscious, death_save_due: due } = toView(row);
+    const { unconscious, death_save_due: due, vehicle } = toView(row);
+    if (vehicle) throw new ConflictError(VEHICLE_TARGET_ERRORS.NO_ACTION); // #590
     if (due) throw new ConflictError(DYING_ERRORS.DUE); // #531
     if (unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
   }
@@ -1449,9 +1547,11 @@ export class EncounterService {
   }
 
   /** What the table says about somebody (sleeping gas, a kick, a slap in the face): no Action, never the Turn. */
-  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; mounted?: boolean; outage?: false }): CombatantView {
+  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; mounted?: boolean; outage?: false; aboard?: string | null; moving?: boolean }): CombatantView {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
+      if (change.aboard !== undefined) this.setAboard(campaignId, id, change.aboard); // #590
+      if (change.moving !== undefined) this.setMoving(campaignId, id, change.moving);
       if (change.prone !== undefined) this.setProne(campaignId, id, change.prone);
       if (change.unconscious !== undefined) this.setUnconscious(campaignId, id, change.unconscious);
       // #600: what the app does not roll itself (an NPC's sleep arrow, sleeping gas)
@@ -1495,15 +1595,19 @@ export class EncounterService {
   }
 
   /** Their Action; from the next Round on they are on top of the queue. Before Initiative there is no queue and no Action. Inside the caller's transaction, which has checked the vehicle. */
-  startVehicle(campaignId: string, id: string, driving: Driving): CombatantView {
+  startVehicle(campaignId: string, id: string, driving: Driving, entered = false): CombatantView {
     const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
     const state = this.requireTurnState(campaignId);
     const views = this.views(state);
     if (views.some((v) => v.id === id && v.driving)) throw new ConflictError(DRIVING_ERRORS.ALREADY);
     if (views.some((v) => v.driving?.item === driving.item)) throw new ConflictError(DRIVING_ERRORS.TAKEN);
+    // #590: getting in is an Action of its own, which a vehicle that is not on the board yet cannot tell
+    const vehicle = views.find((v) => v.vehicle && vehicleKey(v) === driving.item);
+    if (vehicle && state.round !== null && !entered && views.find((v) => v.id === id)?.aboard !== vehicle.id) throw new ConflictError(VEHICLE_TARGET_ERRORS.GET_IN);
     this.useAction(campaignId, row);
+    if (vehicle) this.setMoving(campaignId, vehicle.id, true);
     const was = topIn(readConditions(row.conditions).on_top, state.round ?? 0);
-    this.writeConditions(row, { driving, ...(state.round === null ? {} : { on_top: { seq: lastPlaced(views) + 1, from: state.round + 1, ...(was === undefined ? {} : { was }) } }) });
+    this.writeConditions(row, { driving, ...(vehicle ? { aboard: vehicle.id } : {}), ...(state.round === null ? {} : { on_top: { seq: lastPlaced(views) + 1, from: state.round + 1, ...(was === undefined ? {} : { was }) } }) });
     return this.getCombatant(campaignId, row.encounter_id, id);
   }
 
@@ -1511,9 +1615,10 @@ export class EncounterService {
   stopVehicle(campaignId: string, id: string): CombatantView {
     return this.db.transaction(() => {
       const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
-      if (!toView(row).driving) throw new ConflictError(DRIVING_ERRORS.NOT_DRIVING);
+      const { driving } = toView(row);
+      if (!driving) throw new ConflictError(DRIVING_ERRORS.NOT_DRIVING);
       this.useAction(campaignId, row);
-      this.writeConditions(row, { driving: undefined });
+      this.vehicleStopped(campaignId, driving.item);
       return this.getCombatant(campaignId, row.encounter_id, id);
     })();
   }
@@ -1523,10 +1628,12 @@ export class EncounterService {
     return this.getActive(campaignId)?.combatants.find((c) => c.driving?.item === item) ?? null;
   }
 
-  /** It cannot move any more: no Action. */
+  /** It stands still, and nobody drives it: no Action. */
   vehicleStopped(campaignId: string, item: string): void {
     const driver = this.driverOf(campaignId, item);
     if (driver) this.writeConditions(this.requireCombatantRow(campaignId, driver.id), { driving: undefined });
+    const row = this.vehicleRow(campaignId, item);
+    if (row?.vehicle?.moving) this.setMoving(campaignId, row.id, false);
   }
 
   /** Run (Core PDF p.128): an Action for one more Move Action, which the app does not count. Not for a driver, nor for somebody who cannot move. */
@@ -1576,6 +1683,7 @@ export class EncounterService {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
       const state = this.requireTurnState(campaignId);
+      if (toView(row).vehicle) this.emptyVehicle(campaignId, toView(row)); // #590
       this.endGrapplesOf(state, row.id);
       this.moveActiveFrom(state, row.id);
       this.anchorBefore(state, row.id);
@@ -1813,6 +1921,11 @@ export class EncounterService {
   private afterDefeatChange(campaignId: string, row: CombatantRow, defeated: boolean | undefined, stays = false): void {
     if (defeated === undefined || defeated === (row.defeated === 1)) return;
     const state = this.requireTurnState(campaignId);
+    const view = toView(row);
+    if (view.vehicle) { // #590: a vehicle has no Turn, no Grapple and nobody to fear
+      if (defeated) this.emptyVehicle(campaignId, view);
+      return;
+    }
     if (defeated) {
       this.facedowns.defeated(campaignId, row.kind === 'player' ? { player: this.rowIds(state.id) } : { npc: row.id });
       this.endGrapplesOf(state, row.id, true);
@@ -1909,9 +2022,20 @@ export class EncounterService {
           JSON.stringify(update.critical_injuries.slice(0, MAX_STORED_INJURIES)),
           clampInt(update.death_save_penalty, 0, MAX_RUNNING_PENALTY), row.id, row.encounter_id);
         if (update.damaged) this.wakeSleeper(campaignId, row.id);
+        const loss = (target.hp?.current ?? 0) - clampInt(update.hp_current, 0, max);
+        if (target.vehicle && loss > 0) this.vehicleHit(campaignId, target, loss);
       }
       return result;
     })();
+  }
+
+  /** #590: an owned vehicle loses its SDP where it is kept; one at 0 stands still. */
+  private vehicleHit(campaignId: string, view: CombatantView, loss: number): void {
+    if (view.vehicle?.item !== undefined) {
+      if (!this.onVehicleHit) throw new Error('[encounter] nobody writes the SDP of an owned vehicle'); // never a silent second count
+      this.onVehicleHit(campaignId, view.vehicle.item, loss);
+    }
+    if (this.vehicleRow(campaignId, vehicleKey(view))?.hp?.current === 0) this.vehicleStopped(campaignId, vehicleKey(view));
   }
 
   /**

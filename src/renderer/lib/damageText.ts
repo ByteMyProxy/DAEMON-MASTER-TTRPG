@@ -6,7 +6,10 @@ import type { CombatResult, DamageBreakdown } from '@shared/types/combat';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 
 /** Damage tab location choice: an attack hit to the body or head, or direct damage (no SP, no location). */
-export type DamageTarget = 'body' | 'head' | 'direct';
+export type DamageTarget = 'body' | 'head' | 'weak_point' | 'direct';
+
+/** #590: what a vehicle loses is SDP. */
+export const unitOf = (r: { vehicle?: unknown }): 'SDP' | 'HP' => (r.vehicle ? 'SDP' : 'HP');
 
 /** Max code points of an injury name in a result line. */
 export const INJURY_NAME_MAX = 60;
@@ -54,7 +57,7 @@ export const KNOCKED_OUT = 'Unconscious at 1 HP';
 /** The hit itself: `raw N vs SP s: HP a → b` for an attack, `N direct: HP a → b` otherwise, plus the injury. */
 export function damageSummary(result: CombatResult): string {
   const d = result.damage;
-  const hp = `HP ${result.hp_before} → ${result.hp_after}`;
+  const hp = `${unitOf(result)} ${result.hp_before} → ${result.hp_after}${result.vehicle?.destroyed ? ', Destroyed' : ''}`;
   let text: string;
   if (d?.armor_lowered) text = loweredText(d); // #603
   else if (d && d.location !== undefined && d.kind !== 'direct' && d.kind !== 'brain') {

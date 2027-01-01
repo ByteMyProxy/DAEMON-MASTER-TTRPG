@@ -3,13 +3,14 @@ import type { ActionCard } from '@/components/combat/board/Chips';
 import { grappleActs } from '@/lib/grapple';
 import { callProblem, isHurt } from '@shared/combat/traumaCall';
 import { DRIVING_ERRORS, drivingText } from '@shared/combat/driving';
-import { startProblem, type VehicleView } from '@shared/data/vehicleState';
+import { boardProblem, isWreck, vehicleOf, VEHICLE_TARGET_ERRORS } from '@shared/combat/vehicleTarget';
+import { startProblem } from '@shared/data/vehicleState';
 import { speedwareReady } from '@shared/data/speedware';
 import { readLiving } from '@shared/rules/living';
 import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'run';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'board' | 'run';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
@@ -62,14 +63,32 @@ export const coatable = (weapons: readonly InventoryWeaponStatus[]): InventoryWe
 export const sleepers = (encounter: EncounterView, actor: CombatantView): CombatantView[] => encounter.combatants.filter((c) => c.asleep && !c.defeated && c.id !== actor.id);
 const canTake = (w: InventoryWeaponStatus) => (w.loads?.length ?? 0) > 0;
 
-/** #589: the character's vehicles, and why one cannot be started. */
-export function drivable(encounter: EncounterView, status: Pick<CombatStatus, 'vehicles'> | null): (VehicleView & { problem?: string })[] {
-  return (status?.vehicles ?? []).map((v) => {
-    const driver = encounter.combatants.find((c) => c.driving?.item === v.inventory_id);
-    const problem = startProblem(v) ? 'Destroyed' : v.move === null ? 'MOVE unknown' : driver ? `${driver.name} drives it` : undefined;
+/** `key` is what `Driving.item` names; `send`: how the server is told. */
+export interface Startable { key: string; name: string; move: number | null; send: { inventory_id: string } | { vehicle_id: string }; problem?: string }
+
+/** #589: the character's vehicles, then those of others in the fight (#590), and why this actor cannot start one. */
+export function drivable(encounter: EncounterView, status: Pick<CombatStatus, 'vehicles'> | null, actor: Pick<CombatantView, 'aboard'>): Startable[] {
+  const there = encounter.combatants.filter((c) => c.vehicle);
+  const of = (v: Omit<Startable, 'problem'>, wreck: boolean, row: CombatantView | undefined): Startable => {
+    const driver = encounter.combatants.find((c) => c.driving?.item === v.key);
+    const problem = wreck || row?.defeated ? 'Destroyed' : v.move === null ? 'MOVE unknown' : driver ? `${driver.name} drives it`
+      : row && encounter.round !== null && actor.aboard !== row.id ? 'Get in first' : undefined;
     return { ...v, ...(problem ? { problem } : {}) };
-  });
+  };
+  return [
+    ...(status?.vehicles ?? []).map((v) => of({ key: v.inventory_id, name: v.name, move: v.move, send: { inventory_id: v.inventory_id } }, startProblem(v) !== null, there.find((c) => c.vehicle!.item === v.inventory_id))),
+    ...there.filter((c) => c.vehicle!.item === undefined && !c.defeated).map((c) => of({ key: c.id, name: c.name, move: c.vehicle!.move ?? null, send: { vehicle_id: c.id } }, isWreck(c), c)),
+  ];
 }
+
+const NO_ENTRY: Readonly<Record<string, string>> = { [VEHICLE_TARGET_ERRORS.ABOARD]: 'In it already', [VEHICLE_TARGET_ERRORS.DRIVES]: 'Stop driving first', [VEHICLE_TARGET_ERRORS.HELD]: 'In a Grapple, or cannot move', [VEHICLE_TARGET_ERRORS.DESTROYED]: 'Destroyed' };
+
+/** #590: the vehicles of the fight somebody can get into, and why not into one. */
+export const boardable = (encounter: EncounterView, actor: CombatantView): { id: string; name: string; problem?: string }[] =>
+  encounter.combatants.filter((c) => c.vehicle && !c.defeated).map((c) => {
+    const problem = boardProblem(actor, c);
+    return { id: c.id, name: c.name, ...(problem ? { problem: NO_ENTRY[problem] ?? problem } : {}) };
+  });
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -118,9 +137,13 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const asleep = sleepers(encounter, actor);
   if (!defense && asleep.length > 0) add('wake', 'Wake', asleep.map((c) => c.name).join(', ')); // #600
   if (!defense) add('get_up', 'Get up', 'Prone', actor.prone ? undefined : 'Standing');
-  const vehicles = drivable(encounter, status); // #589
+  const inside = vehicleOf(actor, encounter.combatants); // #590
+  const entries = boardable(encounter, actor);
+  if (!defense && inside) add('board', 'Get out', `In ${inside.name}`, actor.driving ? 'Stop driving first' : undefined);
+  else if (!defense && entries.length > 0) add('board', 'Get in', count(entries.length, 'vehicle', 'vehicles'), entries.some((v) => !v.problem) ? undefined : entries[0].problem);
+  const vehicles = drivable(encounter, status, actor); // #589
   if (!defense && actor.driving) add('vehicle', 'Stop vehicle', drivingText(actor.driving));
-  else if (!defense && (status?.vehicles ?? []).length > 0) add('vehicle', 'Start vehicle', count(vehicles.length, 'vehicle', 'vehicles'), vehicles.some((v) => !v.problem) ? undefined : vehicles[0].problem);
+  else if (!defense && vehicles.length > 0) add('vehicle', 'Start vehicle', count(vehicles.length, 'vehicle', 'vehicles'), vehicles.some((v) => !v.problem) ? undefined : vehicles[0].problem);
   if (!defense) add('run', 'Run', 'One more Move Action', actor.driving ? DRIVING_ERRORS.RUN_DRIVER : actor.can_move ? undefined : 'Cannot move');
   const fallen = fallenItems(actor, facts);
   if (!defense) add('pick_up', 'Pick up', count(fallen.length, 'item', 'items'), fallen.length === 0 ? 'Nothing on the ground' : fallen.every((i) => i.takenBy) ? 'Taken: Grab it back' : undefined);

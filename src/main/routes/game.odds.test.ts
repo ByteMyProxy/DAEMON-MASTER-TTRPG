@@ -181,6 +181,30 @@ describe('the chance and the roll have the same numbers', () => {
     }
   });
 
+  it('a vehicle (#590): a shot has its DV, its weak point -8, a Melee Attack only a DV when it goes for the weak point of a moving one', async () => {
+    const s = await scene();
+    const van = ok(await post(`/api/game/encounter/${s.id}/vehicles`, { name: '[EXAMPLE] Van', sdp: 1000, sp: 5 }), 201).body.combatant.id as string;
+    const pistol = (await s.read()).facts.status!.effective_stats!.REF;
+    expect(pistol).toBe(6);
+    const weapon = ((await request(app).get(`/api/game/combat-status/${s.id}`)).body as CombatStatus).weapons!.find((w) => w.equipped)!.inventory_id;
+    const numbers = async (a: Partial<OddsAttack> & Pick<OddsAttack, 'attackKind' | 'location'>, more: object) => {
+      const { encounter, facts, you } = await s.read();
+      const level = attackSkillLevel(a.attackKind, a.skill, skillLookupFromMap(you.skills));
+      const shown = attackOdds(you, encounter.combatants.find((c) => c.id === van)!, { mode: 'single', dodge: false, skill: undefined, ...a, level }, encounter.combatants, [], facts);
+      const res = ok(await post('/api/game/attack', { campaign_id: s.id, encounter_id: encounter.id, attacker_id: you.id, target_id: van, attack_kind: a.attackKind, location: a.location, ...more })).body as { attack: Side; defense: { mode: string; dv?: number } };
+      if (res.defense.mode === 'none') expect(shown).toEqual({ sure: true });
+      else expect(shown).toMatchObject({ bonus: bonusOf(res.attack), against: { dv: res.defense.dv } });
+      return res;
+    };
+    const shot = { attackKind: 'ranged' as const, skill: 'Handgun', quality: 'excellent' as const, distance: atDv(13), dv: 13 };
+    for (const location of ['body', 'weak_point'] as const) await numbers({ ...shot, location }, { weapon_inventory_id: weapon, weapon_skill: 'Handgun', distance: atDv(13) });
+    const blow = (location: 'body' | 'weak_point') => numbers({ attackKind: 'brawling', location }, { in_reach: true });
+    expect([(await blow('body')).defense.mode, (await blow('weak_point')).defense.mode]).toEqual(['none', 'none']);
+    ok(await post(`/api/game/encounter/${s.id}/combatants/${van}/condition`, { moving: true }));
+    expect((await blow('body')).defense.mode).toBe('none');
+    expect((await blow('weak_point')).defense).toMatchObject({ mode: 'dv', dv: 13 });
+  });
+
   it('Critical Injuries on both sides (#532)', async () => {
     const s = await scene();
     const injury = (name: string, effect: string) => ({ name, effect, treated: false, body_part: 'head', roll: 4, quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0 });

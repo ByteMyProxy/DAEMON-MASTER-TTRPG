@@ -150,11 +150,12 @@ import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazin
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, tooFewText, type AreaMode } from '../../../shared/combat/fireModes.js';
 import { EXOTIC_ERRORS, limitProblem, type ShotLimits } from '../../../shared/combat/exoticRules.js';
 import { blastView, coverLeft, type Blast, type WaitingBlast } from '../../../shared/combat/blast.js';
-import { AIM_ERRORS, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
+import { AIM_ERRORS, areaProblem, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
-import { DRIVING_ERRORS, wheelHands, wheelPlugs } from '../../../shared/combat/driving.js';
+import { isWreck, rowStartProblem, VEHICLE_TARGET_ERRORS, WEAK_POINT, type NewVehicle } from '../../../shared/combat/vehicleTarget.js';
+import { DRIVING_ERRORS, vehicleMove, wheelHands, wheelPlugs } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, type HelperSkill, type TreaterRecord, careName, isInFight } from '../../../shared/combat/care.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
@@ -169,7 +170,7 @@ import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, 
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { REPLACEMENT_ERRORS, SHORTED_ERRORS, injuredCyberware, lostPartFoundation, lostPartHasSide, readReplacement, readShorted, settledShorted, type InjuredCyberware } from '../../../shared/data/cyberwareCondition.js';
-import type { VehicleHit } from '../../../shared/data/vehicleState.js';
+import { vehicleState, type VehicleHit } from '../../../shared/data/vehicleState.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -383,9 +384,9 @@ function parseWeaponDamage(damage: string | undefined): { count: number; sides: 
 const weaponDice = ({ damage, own }: AttackWeapon): { count: number; sides: number } => (own?.noDamage ? { count: 1, sides: 6 } : parseWeaponDamage(damage));
 
 /** A typed damage amount as a hit: with a location an attack hit (default ranged), else direct damage (#472, #655). */
-function manualHit(amount: number, location?: 'head' | 'body', attackKind?: AttackKind): HitInput {
+function manualHit(amount: number, location?: 'head' | 'body' | 'weak_point', attackKind?: AttackKind): HitInput {
   return location !== undefined
-    ? { kind: 'attack', damage: { amount }, location, attackKind: attackKind ?? 'ranged' }
+    ? { kind: 'attack', damage: { amount }, location: hitLocation(location), attackKind: attackKind ?? 'ranged', ...(location === 'weak_point' ? { aim: location } : {}) }
     : { kind: 'direct', damage: { amount } };
 }
 
@@ -430,6 +431,9 @@ export interface DefenseAreaStrike extends Pick<DefenseStrike, 'combatantId' | '
 interface CheckedWeapon { row: InventoryItem; weapon: AttackWeapon; rangeNames: string[]; coat: string | null; round?: InventoryItem; ammo?: AmmoEffect; /** #603: it shoots out of its battery pack. */ powered?: true; /** #605: what is on it and adds to its attacks. */ bonuses: readonly AttackBonusView[] }
 
 /** What a hit reads from its target (#272 `applyHit`). */
+/** #589, #590: an inventory row of the character, or a row of the fight. */
+export type VehicleChoice = { item: string; row?: undefined } | { row: string; item?: undefined };
+
 export interface HitTarget {
   hp: { current: number; max: number };
   sources: ArmorSource[];
@@ -438,6 +442,8 @@ export interface HitTarget {
   deathSavePenalty: number;
   /** #533: whose die says which side an injury is on. */
   id: string;
+  /** #590: no Critical Injury, and nothing more for somebody Mortally Wounded: those are about bodies. */
+  vehicle?: true;
 }
 
 /**
@@ -467,8 +473,8 @@ export type HitInput =
     stuns?: true;
     /** #603: the armor at the location loses `ablate` SP although nothing gets through (acid, Core PDF p.348). */
     armorOnly?: true;
-    /** #521: aimed at a leg, so damage through SP breaks it. */
-    aim?: 'leg';
+    /** #521: aimed at a leg, so damage through SP breaks it. #590: at the weak point of a vehicle, where it counts twice. */
+    aim?: 'leg' | 'weak_point';
     /** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
     named?: ActiveCriticalInjury;
   }
@@ -521,6 +527,10 @@ type InjuryRow = {
   treatment?: unknown;
   death_save_penalty?: unknown;
 };
+
+/** What 0 HP mean: somebody has a Death Save to make, a vehicle is Destroyed (#590). */
+const endOf = (target: Pick<CombatantView, 'vehicle'>, hpAfter: number): Pick<CombatResult, 'death_save_required' | 'vehicle'> =>
+  (target.vehicle ? { death_save_required: false, vehicle: { destroyed: hpAfter <= 0 } } : { death_save_required: hpAfter <= 0 });
 
 /** #626: a roll of a Facedown as it is kept; the Reputation is what a Skill level is elsewhere. */
 function facedownRoll({ stat, skill, modifier, total, applied_modifiers, d10Roll, explodingD10, penaltyD10 }: SkillRollResult): FacedownRoll {
@@ -609,6 +619,7 @@ export class CombatService {
     this.livingService = new LivingService(db, inventoryService);
     this.encounters = encounterService;
     this.beforeUnit = options.beforeUnit;
+    this.encounters.onVehicleHit = (campaignId, item, loss) => this.vehicleHit(campaignId, item, loss); // #590
   }
 
   private getWorldStatePath(campaignId: string): string {
@@ -944,6 +955,8 @@ export class CombatService {
    * inside the attack unit). Read early and again in the unit.
    */
   private checkAim(campaignId: string, target: CombatantView, req: AttackRequest): (() => { name: string }) | null {
+    const wrong = areaProblem(req.location, target);
+    if (wrong) throw new ConflictError(wrong); // #590
     if (req.location !== 'leg' && req.location !== 'held_item') return null;
     if (target.defense_spot !== null) throw new ConflictError(AIM_ERRORS.NO_LIMBS);
     if (req.location === 'leg') {
@@ -1216,12 +1229,12 @@ export class CombatService {
     const ablate = hit.armorOnly ? currentSp > 0 : throughSp > 0 && !ignored && hit.ablate !== 0;
     const newSp = ablate ? safeNumber(Math.max(0, currentSp - (hit.ablate ?? 1))) : currentSp;
     const aimed = location === 'head';
-    const multiplier = aimed ? headMultiplier(target.injuries) : 1;
+    const multiplier = aimed ? headMultiplier(target.injuries) : hit.aim === 'weak_point' ? WEAK_POINT.times : 1;
     const penetrating = safeNumber(throughSp * multiplier);
 
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
-    const critical = !hit.hazard && !hit.spares && !hit.noInjury && sixes >= 2;
-    const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical || named !== undefined);
+    const critical = !target.vehicle && !hit.hazard && !hit.spares && !hit.noInjury && sixes >= 2;
+    const mortal = !target.vehicle && !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical || named !== undefined);
     // #530: every trigger gives an injury of its own (FAQ p.5), and none that the target has by then: first what the strike names (#527),
     // then the double sixes, then the one somebody Mortally Wounded suffers whenever they are damaged
     let suffered = named ? [...target.injuries, named] : target.injuries;
@@ -1369,6 +1382,7 @@ export class CombatService {
 
   /** An NPC row as the target. A drone (#582) defends as whoever runs it, unless the GM gave its row a DEX of its own; an emplaced one (#583) stands still. */
   private npcDefender(campaignId: string, state: WorldState, view: CombatantView): DefenderSide {
+    if (view.vehicle) return npcSide(view); // #590: `planAttack` gives it no defense
     const pool = defensePool(state, view.id);
     if (pool === null || (view.stats.DEX !== undefined && !(pool.by === 'nobody' && pool.still))) return npcSide(view);
     const none: DefenderSide = { view, ref: null, dex: null, skills: skillLookupFromMap({}), wound: null };
@@ -1385,7 +1399,7 @@ export class CombatService {
 
   /** Whether a combatant can dodge a shot now, so somebody has to say if they do (REF 8, a drone as whoever runs it). */
   canDodge(campaignId: string, state: WorldState, view: CombatantView): boolean {
-    if (view.unconscious || isHumanShield(view)) return false; // #526
+    if (view.unconscious || view.vehicle || isHumanShield(view)) return false; // #526, #590
     if (view.defense_spot === null && cannotDodge(view.kind === 'player' ? this.mobilityInjuries(campaignId, state) : view.critical_injuries)) return false; // #533
     const side = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
     return !side.helpless && (side.combatNumber !== undefined || (side.ref ?? 0) >= DODGE_MIN_REF);
@@ -1494,6 +1508,8 @@ export class CombatService {
     CombatService.liveOrThrow(target);
     if (target.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     if (target.kind === 'npc' && target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    const wrong = areaProblem(location, target);
+    if (wrong) throw new ConflictError(wrong); // #590
     this.checkInterpose(campaignId, state, target, strike, { kind: arm.kind, head: isAimed(location), attackerId: view.id });
 
     const attacker = this.defenseAttacker(campaignId, state, view, strike);
@@ -1631,7 +1647,7 @@ export class CombatService {
     const lines: string[] = [];
     for (const c of this.encounters.getActive(campaignId)?.combatants ?? []) {
       const fire = Math.max(c.burning ?? 0, c.hot_zone ?? 0); // #537: a hot zone is a fire, and only the worst one counts
-      if (fire === 0 || c.defeated || !(c.id === ended || (newRound && c.defense_spot === ''))) continue;
+      if (fire === 0 || c.defeated || isWreck(c) || !(c.id === ended || (newRound && c.defense_spot === ''))) continue;
       if (c.kind === 'player' ? !state.character : c.hp === null) continue;
       const amount = fire - already(c);
       if (amount <= 0) continue;
@@ -2887,7 +2903,7 @@ export class CombatService {
     }
     return this.encounters.withActiveNpc(campaignId, target.id, (row) => {
       const { out, damage, update } = this.npcHit(row, hit, rng);
-      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), ...this.knockOut(campaignId, row, out), ...this.npcLosesParts(campaignId, state, row, out), aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
+      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), ...this.knockOut(campaignId, row, out), ...this.npcLosesParts(campaignId, state, row, out), aimed_injury: out.aimedInjury, ...endOf(row, out.hpAfter) }, update };
     });
   }
 
@@ -3012,7 +3028,7 @@ export class CombatService {
     const levelOf = (weaponSkill: string | undefined, skills: SkillLookup): number => (req.move ? skills(formSkill(req.move.id)) ?? 0 : attackSkillLevel(attackKind, weaponSkill, skills));
 
     // #521: a leg and a held item are hit behind the body armor
-    const landing = { location: hitLocation(location), ...(location === 'leg' ? { aim: 'leg' as const } : {}) };
+    const landing = { location: hitLocation(location), ...(location === 'leg' || location === 'weak_point' ? { aim: location } : {}) };
     // #528: whether the target senses it, read at the top of the unit, before the attack counts
     const checkSurprise = (): boolean => {
       const unseen = this.encounters.unseen(campaignId);
@@ -3125,7 +3141,7 @@ export class CombatService {
         const hpBefore = target.hp.current;
         const common: Omit<CombatResult, 'hp_after' | 'death_save_required'> = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hpBefore, ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(thrown ? { thrown: true as const } : {}),
+          target_kind: r.target_kind, hp_before: hpBefore, ...(target.vehicle ? { vehicle: { destroyed: hpBefore === 0 } } : {}), ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(thrown ? { thrown: true as const } : {}),
           ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}), ...burstOf(r.attack, weaponRow?.weapon ?? weapon0), ...(unseen ? { unseen: true as const } : {}),
         };
         if (jammedId !== undefined) {
@@ -3170,7 +3186,7 @@ export class CombatService {
           hp_after: applied.out.hpAfter,
           ...injuriesSaid(applied.out),
           ...(applied.out.aimedInjury ? { aimed_injury: { ...applied.out.aimedInjury } } : {}),
-          death_save_required: applied.out.hpAfter <= 0,
+          ...endOf(target, applied.out.hpAfter),
           ...(hit.kind === 'attack' ? this.catchFire(campaignId, targetId, effect, applied.damage) : {}),
         };
         Object.assign(result, this.knockOut(campaignId, target, applied.out)); // #603
@@ -3419,7 +3435,7 @@ export class CombatService {
     return { ...(rolls.length > 0 ? { damage_rolls: rolls } : {}), targets: targets.map(({ view, cover: coverHp, interpose }, i): AreaTargetResult => {
       const defense = dodges[i];
       const hp = view.kind === 'player' ? this.getCharacterHp(state).current : view.hp!.current;
-      const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(defense ? { defense } : {}) };
+      const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(view.vehicle ? { vehicle: { destroyed: hp === 0 } } : {}), ...(defense ? { defense } : {}) };
       if (defense && (mode === 'blast' ? defense.total! > total : defense.total! >= total)) return { ...who, dodged: true };
       const inside = view.stasis !== null; // #540
       if ((coverHp !== undefined || ((interpose || inside) && mode === 'blast')) && effect.noDamage) return { ...who, open: true };
@@ -3643,7 +3659,7 @@ export class CombatService {
     const out = this.applyHit(
       {
         hp: target.hp, sources: npcArmorSources(target.armor), injuries: target.critical_injuries,
-        deathSavePenalty: target.death_save_penalty, id: target.id,
+        deathSavePenalty: target.death_save_penalty, id: target.id, ...(target.vehicle ? { vehicle: true as const } : {}),
       },
       hit,
       rng,
@@ -3676,11 +3692,13 @@ export class CombatService {
    * `defeated`, and a defeated row can still be damaged (`/attack` refuses one). Player row -> 409 PLAYER_LOCKED.
    */
   async applyNpcDamage(
-    campaignId: string, combatantId: string, amount: number, location?: 'head' | 'body', attackKind?: AttackKind, rng?: RngFn,
+    campaignId: string, combatantId: string, amount: number, location?: 'head' | 'body' | 'weak_point', attackKind?: AttackKind, rng?: RngFn,
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const state = await this.worldState(campaignId);
     return this.encounters.withActiveNpc<CombatResult>(campaignId, combatantId, (target) => {
+      const wrong = areaProblem(location ?? 'body', target);
+      if (wrong) throw new ConflictError(wrong); // #590
       const hit = manualHit(amount, location, attackKind);
       const device = this.manualDeviceHit(campaignId, state, target, hit); // #540
       if (device) return { result: { ...device, target_id: target.id, target_kind: 'npc' as const, hp_before: target.hp?.current ?? 0, hp_after: target.hp?.current ?? 0 } };
@@ -3694,7 +3712,7 @@ export class CombatService {
         hp_after: out.hpAfter,
         ...injuriesSaid(out),
         ...this.npcLosesParts(campaignId, state, target, out),
-        death_save_required: out.hpAfter <= 0,
+        ...endOf(target, out.hpAfter),
       };
       return { result, update };
     });
@@ -4837,28 +4855,103 @@ export class CombatService {
       const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
       if (!characterId) throw new NotFoundError('Inventory item');
       const hit = this.inventoryService.damageVehicle(characterId, inventoryId, loss);
+      this.encounters.syncVehicle(campaignId, inventoryId, { current: hit.after, max: hit.max }); // #590
       if (hit.destroyed) this.encounters.vehicleStopped(campaignId, inventoryId);
       return hit;
     })();
+  }
+
+  /** #590: the row of an owned vehicle was hit. When the vehicle is gone, or nobody knows its SDP any more, the row stands alone: a hit or a fire never stops a Turn. */
+  private vehicleHit(campaignId: string, item: string, loss: number): void {
+    try {
+      this.hitVehicle(campaignId, item, loss);
+    } catch (err) {
+      if (!(err instanceof NotFoundError) && !(err instanceof ConflictError)) throw err;
+    }
+  }
+
+  /** #590: after a restore the row of an owned vehicle says what its inventory row says. */
+  settleVehicles(campaignId: string): void {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) return;
+    for (const { vehicle } of this.encounters.getActive(campaignId)?.combatants ?? []) {
+      if (vehicle?.item === undefined) continue;
+      try {
+        const { sdp } = this.inventoryService.vehicleInFight(characterId, vehicle.item);
+        this.encounters.syncVehicle(campaignId, vehicle.item, sdp);
+        if (sdp.current === 0) this.encounters.vehicleStopped(campaignId, vehicle.item);
+      } catch (err) { // gone with the restore, or of unknown SDP: the row stands alone
+        if (!(err instanceof NotFoundError) && !(err instanceof ConflictError)) throw err;
+      }
+    }
+  }
+
+  /** #590: a vehicle joins the fight: the character's own, one of the catalog, or one the table describes. */
+  async addVehicle(campaignId: string, wanted: NewVehicle): Promise<CombatantView> {
+    return this.inUnit(campaignId, () => this.encounters.addVehicle(campaignId, 'inventory_id' in wanted ? this.ownVehicle(campaignId, wanted.inventory_id) : this.otherVehicle(wanted)));
+  }
+
+  private ownVehicle(campaignId: string, item: string): Parameters<EncounterService['addVehicle']>[1] {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new NotFoundError('Inventory item');
+    const { name, sdp, sp } = this.inventoryService.vehicleInFight(characterId, item);
+    return { name, sdp, sp, mark: { item } };
+  }
+
+  private otherVehicle(wanted: Exclude<NewVehicle, { inventory_id: string }>): Parameters<EncounterService['addVehicle']>[1] {
+    const of = (name: string, max: number, move: number | null, sp = 0) => ({ name, sdp: { current: max, max }, sp: { current: sp, max: sp }, mark: move === null ? {} : { move } });
+    if ('name' in wanted) return of(wanted.name, wanted.sdp, wanted.move ?? null, wanted.sp);
+    const key = dedupNameKey(wanted.catalog);
+    const row = (this.gameDataService.getAll().vehicles as { name: string }[]).find((v) => dedupNameKey(v.name) === key);
+    const state = row ? vehicleState(null, row) : null;
+    if (!row || !state) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_IN_CATALOG);
+    return of(row.name, state.sdp.max, vehicleMove(null, row), wanted.sp);
+  }
+
+  /** #590 (Core PDF p.192): getting into a vehicle of the fight, an Action. */
+  async board(campaignId: string, combatantId: string, vehicleId: string): Promise<CombatantView> {
+    return this.inUnit(campaignId, (state) => {
+      if (this.inFight(campaignId, combatantId).kind === 'player') this.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId), state);
+      return this.encounters.board(campaignId, combatantId, vehicleId);
+    });
+  }
+
+  /** What is started: the character's own vehicle, which comes onto the board with it while there is room, or a vehicle of the fight (#590). */
+  private toDrive(campaignId: string, characterId: string | null, { item, row }: VehicleChoice): { key: string; name: string; move: number; brought: boolean } {
+    const view = row === undefined ? null : this.inFight(campaignId, row);
+    if (view && !view.vehicle) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE);
+    const own = item ?? view?.vehicle?.item;
+    if (own === undefined) {
+      const problem = rowStartProblem(view!);
+      if (problem) throw new ConflictError(problem);
+      return { key: view!.id, name: view!.name, move: view!.vehicle!.move!, brought: false };
+    }
+    if (!characterId) throw new NotFoundError('Inventory item');
+    const facts = this.inventoryService.vehicleToDrive(characterId, own);
+    const there = this.encounters.vehicleRow(campaignId, own);
+    if (there?.defeated) throw new ConflictError(VEHICLE_TARGET_ERRORS.DESTROYED);
+    const brought = there === null && this.encounters.getActive(campaignId)!.combatants.length < COMBATANT_LIMITS.combatants;
+    return { key: own, ...facts, brought };
   }
 
   /**
    * #589 (Core PDF p.129, p.193): somebody in the fight starts a vehicle of the character's, their Action. That they sit in it and have its key is
    * the table's word, and so are an NPC's Interface Plugs. Every refusal comes before the Action.
    */
-  async startVehicle(campaignId: string, combatantId: string, inventoryId: string, plugs: boolean): Promise<CombatantView> {
+  async startVehicle(campaignId: string, combatantId: string, which: VehicleChoice, plugs: boolean): Promise<CombatantView> {
     return this.inUnit(campaignId, (state) => {
       const view = this.inFight(campaignId, combatantId);
       const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
       if (view.kind === 'player') this.assertPlayerControls(characterId, state);
-      if (!characterId) throw new NotFoundError('Inventory item');
-      const { name, move } = this.inventoryService.vehicleToDrive(characterId, inventoryId);
+      const { key, name, move, brought } = this.toDrive(campaignId, characterId, which);
       if (!plugs && this.handsFor(campaignId, state, view) < 1) throw new ConflictError(DRIVING_ERRORS.NO_HAND);
       if (plugs && view.kind === 'player') {
+        if (!characterId) throw new ConflictError(DRIVING_ERRORS.NO_PLUGS);
         const [frame] = this.framesOf(campaignId, state);
         if (this.inventoryService.plugSets(characterId) - this.setsTaken(campaignId, state) - (frame?.working ? frame.plugs : 0) < 1) throw new ConflictError(DRIVING_ERRORS.NO_PLUGS);
       }
-      return this.encounters.startVehicle(campaignId, combatantId, { item: inventoryId, name, move, ...(plugs ? { plugs: true as const } : {}) });
+      if (brought) this.encounters.addVehicle(campaignId, this.ownVehicle(campaignId, key));
+      return this.encounters.startVehicle(campaignId, combatantId, { item: key, name, move, ...(plugs ? { plugs: true as const } : {}) }, brought);
     });
   }
 
@@ -5640,7 +5733,7 @@ export class CombatService {
       row, log: me.turn_log, canMove: me.can_move, moved: moved === true,
       level: level + (chipTerm(own.chips ?? [], form, level)?.value ?? 0),
       stat: row?.requires && this.ownPool(campaignId, state, me, { stat: row.requires.stat, skill: form })?.stat,
-      target: { id: target.id, defense: target.defense_spot !== null },
+      target: { id: target.id, defense: target.defense_spot !== null, vehicle: target.vehicle !== undefined },
       heldBy: me.grapple?.role === 'defender' ? me.grapple.other : null,
     });
     if (problem !== null) throw new ConflictError(problem);

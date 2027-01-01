@@ -36,8 +36,8 @@ export interface TreaterRecord extends NpcRole { stats: unknown; skills: unknown
 export interface TypedNumbers { tech?: number; level?: number }
 
 /** Whether this NPC is somebody in the fight: by their record, by name where a row was added without one. Who is down is still there. */
-export const isInFight = (npc: { id: string; name: string }, rows: readonly { kind: string; npc_id?: string | null; name: string }[]): boolean =>
-  rows.some((c) => c.kind === 'npc' && (c.npc_id ? c.npc_id === npc.id : dedupNameKey(c.name) === dedupNameKey(npc.name)));
+export const isInFight = (npc: { id: string; name: string }, rows: readonly { kind: string; npc_id?: string | null; name: string; vehicle?: unknown }[]): boolean =>
+  rows.some((c) => c.kind === 'npc' && !c.vehicle && (c.npc_id ? c.npc_id === npc.id : dedupNameKey(c.name) === dedupNameKey(npc.name)));
 
 /** A name for the record and the GM. */
 export const careName = (name: string): string => capCodePoints(stripInvisible(name).trim(), 60) || 'an NPC';

@@ -68,6 +68,25 @@ beforeEach(() => {
     useCatalogStore.setState({ snapshotVersion: `t-${Math.random()}`, status: 'ready' } as never);
   });
 });
+const VAN = row('van', { defense_spot: '', stats: {}, weapons: null, hp: { current: 50, max: 50 }, vehicle: { move: 20 } } as Partial<CombatantView>);
+it('a vehicle as the target (#590): its weak point and nothing else, no dodge, a blow lands; it never acts itself', async () => {
+  await act(async () => { useCombatStore.setState({ targetId: 'van' }); });
+  await show(status(gun('gun')), view(null, YOU, row('npc'), VAN, row('rider', { aboard: 'van' })));
+  const areas = () => [...container.querySelectorAll('[aria-labelledby="attack-location-label"] button span:first-child')].map((e) => e.textContent);
+  expect(areas()).toEqual(['Body', 'Weak point']);
+  expect(text()).toContain('A vehicle cannot dodge');
+  await click(card('Brawling'));
+  expect(odds()).toContain('100%');
+  await pick('location', 'Weak point');
+  expect(odds()).toContain('100%');
+  expect(text()).toContain('What gets past the SP counts 2 times');
+  await show(status(gun('gun')), view(null, YOU, row('npc'), { ...VAN, vehicle: { move: 20, moving: true } } as CombatantView));
+  expect(odds()).toContain('DV 21 (13 + 8)');
+  await act(async () => { useCombatStore.setState({ actorId: 'van', targetId: '' }); });
+  expect(pressed('location')).not.toBe('Weak point'); // the usual target is a person again
+  expect(areas()).toEqual(['Body', 'Head', 'Leg', 'Held item']);
+});
+
 afterEach(() => {
   resetBoard();
   act(() => { root.unmount(); });

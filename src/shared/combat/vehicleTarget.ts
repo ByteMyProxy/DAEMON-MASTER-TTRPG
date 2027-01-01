@@ -1,0 +1,115 @@
+/**
+ * #590: vehicles in a fight, and who is in them (Core Rulebook PDF p.192). Pure, server and UI. A vehicle is a row of the tracker without a
+ * Turn, like a Defense: its HP are its SDP. It cannot dodge. Somebody inside is attacked like on foot: ordinary glass is no cover. Who is
+ * inside, and whether it moves, is the table's word, since the app has no map.
+ */
+import type { CombatantView } from '../types/combat.js';
+import { VEHICLE_LIMITS } from '../data/catalogGuards.js';
+import { asObject, ownValue } from '../utils/rawObject.js';
+import { isValidUUID } from '../utils/uuid.js';
+import { COMBATANT_LIMITS } from './combatants.js';
+import { DRIVING_ERRORS } from './driving.js';
+
+/** The mark of a vehicle's row. `item`: the character's own, whose SDP is on that inventory row (#588); `move`: of anybody else's. */
+export interface VehicleMark { item?: string; move?: number; moving?: true }
+
+/** What a Melee Attack at the weak point of a moving vehicle has to beat, and what gets past its SP counts so many times. */
+export const WEAK_POINT = { dv: 13, times: 2 } as const;
+
+export const VEHICLE_TARGET_ERRORS = {
+  /** 400s */
+  REQUEST: 'A vehicle needs inventory_id, catalog, or a name with its sdp',
+  VEHICLE_ID: 'vehicle_id must name a vehicle of the fight',
+  ONE_ID: 'Say either inventory_id or vehicle_id',
+  CONDITION: 'aboard must be the id of a vehicle or null, and moving true or false',
+  /** 409s */
+  AREA: 'A vehicle can only be aimed at a weak point',
+  NO_WEAK_POINT: 'Only a vehicle has a weak point',
+  NO_ACTION: 'A vehicle does nothing by itself: whoever is in it acts',
+  NOT_IN_CATALOG: 'The catalog has no vehicle of that name with known SDP',
+  HERE: 'That vehicle is in the fight already',
+  NOT_A_VEHICLE: 'That is no vehicle',
+  NO_RIDER: 'Only somebody on foot gets into a vehicle',
+  ABOARD: 'They are in it already',
+  GET_IN: 'They have to get into it first',
+  DRIVES: 'They are driving: stop the vehicle first',
+  HELD: 'Nobody gets into a vehicle while they are in a Grapple or cannot move',
+  DESTROYED: 'This vehicle is Destroyed',
+  STANDS: 'A Destroyed vehicle does not move',
+  OWN_SDP: 'The SDP and SP of an owned vehicle are those of its inventory row',
+  FIELDS: 'Of a vehicle only the name, the SDP, the SP and whether it is out of the fight can be changed',
+  MOVES: 'Special Moves do not work on a vehicle',
+  SALE: 'It is in the fight: take it off the board first',
+} as const;
+
+const isMove = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= VEHICLE_LIMITS.combat_move.min && v <= VEHICLE_LIMITS.combat_move.max;
+
+/** The stored mark (untrusted); undefined: no vehicle. */
+export function readVehicleMark(value: unknown): VehicleMark | undefined {
+  const o = asObject(value);
+  if (o === null) return undefined;
+  const [item, move] = [ownValue(o, 'item'), ownValue(o, 'move')];
+  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}) };
+}
+
+/** What `Driving.item` names: the inventory row of an owned vehicle, else the row of the fight. */
+export const vehicleKey = ({ id, vehicle }: Pick<CombatantView, 'id' | 'vehicle'>): string => vehicle?.item ?? id;
+
+/** At 0 SDP: no cover, and it does not move. */
+export const isWreck = ({ vehicle, hp }: Pick<CombatantView, 'vehicle' | 'hp'>): boolean => vehicle !== undefined && hp?.current === 0;
+
+export type NewVehicle = { inventory_id: string } | { catalog: string; sp?: number } | { name: string; sdp: number; sp?: number; move?: number };
+
+const SHAPES: readonly (readonly string[])[] = [['inventory_id'], ['catalog', 'sp'], ['name', 'sdp', 'sp', 'move']];
+
+/** The body of `POST .../vehicles`, or null: exactly one of the three shapes and no other key. */
+export function readNewVehicle(body: unknown): NewVehicle | null {
+  const o = asObject(body);
+  if (o === null) return null;
+  const keys = Object.keys(o);
+  const shape = SHAPES.find(([first]) => keys.includes(first));
+  if (!shape || keys.some((k) => !shape.includes(k))) return null;
+  const text = ownValue(o, shape[0]);
+  if (typeof text !== 'string' || text.trim() === '' || text.length > 200) return null;
+  if (shape[0] === 'inventory_id') return isValidUUID(text) ? { inventory_id: text } : null;
+  const whole = (key: string, lo: number, hi: number): number | undefined | null => {
+    const v = ownValue(o, key);
+    return v === undefined ? undefined : typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
+  };
+  const [sp, sdp, move] = [whole('sp', ...COMBATANT_LIMITS.sp), whole('sdp', VEHICLE_LIMITS.sdp.min, VEHICLE_LIMITS.sdp.max), whole('move', VEHICLE_LIMITS.combat_move.min, VEHICLE_LIMITS.combat_move.max)];
+  if (sp === null || sdp === null || move === null) return null;
+  if (shape[0] === 'catalog') return { catalog: text, ...(sp === undefined ? {} : { sp }) };
+  return sdp === undefined ? null : { name: text, sdp, ...(sp === undefined ? {} : { sp }), ...(move === undefined ? {} : { move }) };
+}
+
+/** Everybody in this vehicle. */
+export const ridersOf = <T extends Pick<CombatantView, 'aboard'>>(vehicleId: string, all: readonly T[]): T[] => all.filter((c) => c.aboard === vehicleId);
+
+/** The vehicle somebody is in. */
+export const vehicleOf = <T extends Pick<CombatantView, 'id' | 'vehicle'>>(rider: Pick<CombatantView, 'aboard'>, all: readonly T[]): T | undefined =>
+  (rider.aboard === undefined ? undefined : all.find((c) => c.id === rider.aboard && c.vehicle !== undefined));
+
+/** `aboard` only counts while that row is a vehicle of the same fight. */
+export function withRiders(views: CombatantView[]): CombatantView[] {
+  const vehicles = new Set(views.filter((v) => v.vehicle && !v.defeated).map((v) => v.id));
+  return views.map((v) => {
+    if (v.aboard === undefined || (vehicles.has(v.aboard) && v.defense_spot === null)) return v;
+    const { aboard: _gone, ...rest } = v;
+    return rest;
+  });
+}
+
+/** Why somebody cannot get in now, besides their Action; null: they can. */
+export function boardProblem(who: Pick<CombatantView, 'defense_spot' | 'driving' | 'aboard' | 'grapple' | 'can_move'>, vehicle: Pick<CombatantView, 'id' | 'vehicle' | 'hp' | 'defeated'>): string | null {
+  if (!vehicle.vehicle) return VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE;
+  if (who.defense_spot !== null) return VEHICLE_TARGET_ERRORS.NO_RIDER;
+  if (who.aboard === vehicle.id) return VEHICLE_TARGET_ERRORS.ABOARD;
+  if (who.driving) return VEHICLE_TARGET_ERRORS.DRIVES;
+  if (who.grapple !== null || !who.can_move) return VEHICLE_TARGET_ERRORS.HELD;
+  return isWreck(vehicle) || vehicle.defeated ? VEHICLE_TARGET_ERRORS.DESTROYED : null;
+}
+
+/** Why a vehicle of the fight that is not the character's cannot be started; null: it can. */
+export const rowStartProblem = (v: Pick<CombatantView, 'vehicle' | 'hp' | 'defeated'>): string | null =>
+  (!v.vehicle ? VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE : isWreck(v) || v.defeated ? VEHICLE_TARGET_ERRORS.DESTROYED : v.vehicle.move === undefined ? DRIVING_ERRORS.NO_MOVE : null);
+

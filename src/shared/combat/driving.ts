@@ -17,7 +17,7 @@ export const DRIVING_ERRORS = {
   ALREADY: 'They are driving already',
   TAKEN: 'Somebody else is driving it',
   NOT_DRIVING: 'They are not driving',
-  DEFENSE: 'A Defense does not drive',
+  DEFENSE: 'Neither a Defense nor a vehicle drives',
   DOWN: 'They are defeated',
   ON_FOOT: 'They are driving: only what they went on foot counts here',
   NO_HAND: 'Driving takes a free hand, or Interface Plugs',

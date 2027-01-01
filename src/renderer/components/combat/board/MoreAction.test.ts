@@ -141,6 +141,23 @@ describe('the cards', () => {
   });
 });
 
+it('into a vehicle with an Action, out of it without one, and the vehicle of somebody else is started (#590)', async () => {
+  const van = row('van', { defense_spot: '', stats: {}, vehicle: { move: 20 } });
+  await show(status({ vehicles: [] }), [YOU, NPC, van], 2);
+  await more('Get in');
+  await go();
+  expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/board`, { vehicle_id: 'van' });
+  const inside = { ...YOU, aboard: 'van' } as CombatantView;
+  await show(status({ vehicles: [] }), [inside, NPC, van], 2);
+  await more('Start vehicle');
+  await go();
+  expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/start-vehicle`, { vehicle_id: 'van' });
+  await show(status({ vehicles: [] }), [{ ...inside, turn_action: USED } as CombatantView, NPC, van], 2);
+  await more('Get out');
+  await go();
+  expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/condition`, { aboard: null });
+});
+
 describe('a vehicle (#589)', () => {
   const CAR = { inventory_id: 'car', name: '[EXAMPLE] Cart', destroyed: false, move: 20 };
   it('is chosen and started, with or without plugs; the driver stops it, and has no Run', async () => {

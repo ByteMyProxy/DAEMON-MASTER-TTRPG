@@ -20,7 +20,7 @@ export const HAZARD_ERRORS = {
   NO_DATA: 'The rulebook data for this hazard is missing: import the Core Rulebook first',
   WHO: 'Nobody of that name is in the fight',
   WHICH: 'Several combatants have that name: use the Combat window',
-  DEFENSE: 'The app keeps no hazards on a Defense: enter the damage by hand',
+  DEFENSE: 'The app keeps no hazards on a Defense or a vehicle: enter the damage by hand',
   DOWN: 'This combatant is defeated already',
   INT: 'The INT of the combatant is not known',
   ALREADY: 'This hazard is on them already',

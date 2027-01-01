@@ -3,6 +3,7 @@
  * and what they ask of the Turn is code; every number and injury comes from the player's own book (catalog `special-moves`, #252).
  */
 import type { AttackKind } from './rules.js';
+import { VEHICLE_TARGET_ERRORS } from './vehicleTarget.js';
 import type { SpecialMoveRow } from '../types/gamedata.js';
 import { ownValue, parseJsonObject } from '../utils/rawObject.js';
 
@@ -100,7 +101,7 @@ export interface MoveContext {
   /** The STAT the row asks for, as it is now; null: not known. */
   stat: number | null | undefined;
   log: TurnLog | null;
-  target: { id: string; defense: boolean };
+  target: { id: string; defense: boolean; /** #590 */ vehicle?: boolean };
   /** Who holds the one who tries it. */
   heldBy: string | null;
   canMove: boolean;
@@ -115,6 +116,7 @@ export function moveProblem(move: SpecialMoveId, { row, level, stat, log, target
     if (stat === null || stat === undefined) return MOVE_ERRORS.NO_STAT;
     if (stat < row.requires.min) return MOVE_ERRORS.STAT;
   }
+  if (target.vehicle) return VEHICLE_TARGET_ERRORS.MOVES;
   if (target.defense && ['counter_throw', 'grab_escape', 'flying_kick'].includes(move)) return MOVE_ERRORS.DEFENSE;
   if (move === 'flying_kick') return !canMove ? MOVE_ERRORS.CANNOT_MOVE : moved ? null : MOVE_ERRORS.NOT_MOVED;
   if (isStrike(move)) return null;

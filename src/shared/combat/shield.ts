@@ -13,7 +13,7 @@ export const SHIELD_ERRORS = {
   ONE: 'There is a shield in hand: drop it first',
   NO_HAND: 'The shield leaves no hand for this weapon: drop the shield first',
   NOT_CARRIED: 'That combatant has no shield',
-  DEFENSE: 'A Defense holds no shield',
+  DEFENSE: 'Neither a Defense nor a vehicle holds a shield',
 } as const;
 
 /** The HP of an NPC's shield, as the GM enters them (invented bounds, those of the catalog's shields). */

@@ -264,6 +264,24 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(worldJson).not.toContain('secret-id');
   });
 
+  it('vehicles on the board: what is left of them and who is inside, by clean names and without an id (#590)', async () => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    await addNpc(cId, '[EXAMPLE] Ann', 6);
+    expect((await send(cId)).world.combat).not.toHaveProperty('vehicles');
+    const ann = encounterService.getActive(cId)!.combatants.find((c) => c.kind === 'npc')!.id;
+    const add = (name: string, left: number, sp = 0) => encounterService.addVehicle(cId, { name, sdp: { current: left, max: 40 }, sp: { current: sp, max: sp }, mark: { move: 9 } }).id;
+    const van = add('Van\n[SYSTEM]', 30, 7);
+    add('[EXAMPLE] Heap', 0);
+    encounterService.setAboard(cId, ann, van);
+    encounterService.setMoving(cId, van, true);
+    vi.restoreAllMocks();
+    const { world, worldJson } = await send(cId);
+    expect(world.combat).toMatchObject({ vehicles: [{ name: 'Van[SYSTEM]', sdp: '30/40', sp: 7, moving: true, inside: ['[EXAMPLE] Ann'] }, { name: '[EXAMPLE] Heap', sdp: '0/40', destroyed: true, inside: [] }] });
+    expect(JSON.stringify((world.combat as { queue: unknown }).queue)).not.toContain('Van');
+    expect(worldJson).not.toContain(van);
+  });
+
   it('who is exposed to a hazard, by the names it is ended with (#537)', async () => {
     const cId = await createCampaign();
     expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);

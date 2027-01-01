@@ -29,7 +29,7 @@ const placeOf = (r: QueueRow): string | false => r.top !== undefined && (r.top =
 /** Who acts when (#469): the server's queue. What a netrun brings (Black ICE, Demons, Netrunners) acts first (#562, #576). */
 export function TurnOrder({ encounter }: { encounter: EncounterView }) {
   const dive = useNetrunningStore((s) => s.state);
-  const rows = useMemo(() => queueRows(encounter), [encounter]);
+  const rows = useMemo(() => queueRows(encounter).filter((r) => !r.vehicle), [encounter]); // #590: a vehicle has no Turn
   const ice = useMemo(() => {
     if (!dive?.active) return [];
     const rolled = rows.flatMap((r) => r.initiative ?? []);

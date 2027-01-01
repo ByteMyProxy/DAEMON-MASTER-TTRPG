@@ -18,6 +18,7 @@ import { TURN_ERRORS } from '@shared/combat/combatants';
 import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
 import type { BlockRequest } from '@shared/combat/statBlocks';
 import type { AttackKind } from '@shared/combat/rules';
+import type { NewVehicle } from '@shared/combat/vehicleTarget';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
@@ -101,8 +102,9 @@ export interface QueueRow {
   isActive: boolean;
   /** Unrolled and without a REF: Initiative cannot be rolled until the GM adds one. */
   refMissing: boolean;
-  /** #581: a Defense of a NET Architecture; it never rolls Initiative. */
+  /** #581: a Defense of a NET Architecture; it never rolls Initiative. Nor does a vehicle, which has no Turn at all (#590). */
   defense: boolean;
+  vehicle?: true;
   /** #548: the named terms in the rolled Initiative. */
   applied_modifiers: readonly RollModifier[];
   /** #580: STATs of an NPC lowered for an hour. */
@@ -141,6 +143,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     isActive: c.id === view.active_combatant_id,
     refMissing: c.defense_spot == null && c.initiative === null && initiativeRef(c.stats) === null,
     defense: c.defense_spot != null,
+    ...(c.vehicle ? { vehicle: true as const } : {}),
     lowered: timedPenaltyLines((c.timed_penalties ?? []).filter((p) => !isVacuumLoss(p))),
     mustTakeCover: c.must_take_cover === true && !c.defeated,
     shield: c.shield ?? null,
@@ -210,6 +213,8 @@ interface CombatState {
   addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
   /** #634: the name of who came in, null when nobody did. */
   addFromBlock: (campaignId: string, who: BlockRequest) => Promise<string | null>;
+  /** #590: a vehicle joins the fight; its name there, or null (the store then has the reason). */
+  addVehicle: (campaignId: string, vehicle: NewVehicle) => Promise<string | null>;
   /** Roll Initiative on the server for every unrolled row; `modifiers` apply to the player's roll only. */
   rollInitiative: (campaignId: string, modifiers?: RequestTerm[], luck?: number) => Promise<void>;
   /** False when it was refused (`error` says why). */
@@ -225,7 +230,7 @@ interface CombatState {
   /** #525: an NPC takes its shield in hand or drops it, an Action. */
   setNpcShield: (campaignId: string, id: string, inHand: boolean) => Promise<void>;
   /** #526: what the table says; it takes no Action. */
-  setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; mounted?: boolean; outage?: false }) => Promise<void>;
+  setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; mounted?: boolean; outage?: false; aboard?: string | null; moving?: boolean }) => Promise<void>;
   /** #600: the Action that wakes somebody asleep. Rejects on a refusal. */
   wake: (campaignId: string, id: string, targetId: string) => Promise<void>;
   /** #773: the fire on oneself is out, an Action (the player's Meat Action). Rejects on a refusal. */
@@ -403,6 +408,19 @@ export const useCombatStore = create<CombatState>((set, get) => {
       name = (await apiClient.post<{ combatant: CombatantView }>(`${encounterPath(campaignId)}/combatants/from-block`, who)).combatant.name;
     } catch (err) {
       fail(campaignId, err, 'Failed to add the NPC');
+      return null;
+    }
+    await get().fetchEncounter(campaignId);
+    return name;
+  },
+
+  addVehicle: async (campaignId, vehicle) => {
+    if (!get().encounter && !(await get().startEncounter(campaignId))) return null;
+    let name: string;
+    try {
+      name = (await apiClient.post<{ combatant: CombatantView }>(`${encounterPath(campaignId)}/vehicles`, vehicle)).combatant.name;
+    } catch (err) {
+      fail(campaignId, err, 'Failed to add the vehicle');
       return null;
     }
     await get().fetchEncounter(campaignId);

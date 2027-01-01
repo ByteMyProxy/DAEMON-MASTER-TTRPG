@@ -65,6 +65,15 @@ const shotAt = (target: string, more: object = {}) => ({ act: 'attack', target, 
 /** Answers with the shot at whoever has this name. */
 const aims = (name: string, more: object = {}) => complete.mockImplementationOnce(async () => ({ text: JSON.stringify(shotAt(letter(name), more)) }));
 
+it('a vehicle (#590): its weak point, rolled at once, since it has no reaction', async () => {
+  const s = await scene();
+  const van = ok(await post(`${s.url}/vehicles`, { name: '[EXAMPLE] Van', sdp: 500 }), 201).body.combatant.id as string;
+  aims('Van', { area: 'weak_point' });
+  const turn = ok(await s.begin()).body.encounter.enemy_turn;
+  expect(turn).toMatchObject({ step: 'story', intent: { target: van, area: 'weak_point' }, shots: [{ result: { vehicle: { destroyed: false }, defense: { mode: 'dv' } } }] });
+  expect(turn.shots[0].result.attack.applied_modifiers).toContainEqual(expect.objectContaining({ source: 'aimed', value: -8 }));
+});
+
 describe('a shot', () => {
   it('waits for the reaction, is rolled once, and is told', async () => {
     const s = await scene();

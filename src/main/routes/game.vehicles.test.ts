@@ -49,7 +49,7 @@ async function driver() {
     const [a, b] = [await npc('Ann'), await npc('Bo')];
     const sql = db.getDatabase();
     const roll = (who: string, value: number) => sql.prepare('UPDATE encounter_combatants SET initiative = ? WHERE id = ?').run(value, who);
-    if (round !== null) { roll(a, 20); roll(b, 15); roll(you, 5); sql.prepare('UPDATE encounters SET round = ?, active_combatant_id = ? WHERE id = ?').run(round, a, first.id); }
+    if (round !== null) { roll(a, 80); roll(b, 70); roll(you, -50); /* out of reach of the dice: no ties */ sql.prepare('UPDATE encounters SET round = ?, active_combatant_id = ? WHERE id = ?').run(round, a, first.id); }
     const view = async () => (await request(app).get(`/api/game/encounter/${id}`)).body.encounter;
     const at = (who: string, act: string, body: object = {}) => post(`/api/game/encounter/${id}/combatants/${who}/${act}`, body);
     return {
@@ -210,7 +210,7 @@ describe('driving (#589)', () => {
     expect(said(await f.start(f.you, d.own('Scrap Bike')))).toEqual([409, DRIVING_ERRORS.ALREADY]);
     expect([await f.next(), await f.next()]).toEqual([f.a, f.b]);
     expect(await f.view()).toMatchObject({ round: 2, order: [f.you, f.a, f.b] });
-    expect((await f.of(f.you)).initiative).toBe(5);
+    expect((await f.of(f.you)).initiative).toBe(-50);
     // whoever comes later with more Initiative stays below
     f.roll(await f.npc('Cy'), 90);
     expect((await f.view()).order[0]).toBe(f.you);

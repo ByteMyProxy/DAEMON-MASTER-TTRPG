@@ -25,6 +25,7 @@ import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatSer
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { isSide } from '../../shared/data/cyberwareMounts.js';
 import { SHORTED_ERRORS } from '../../shared/data/cyberwareCondition.js';
+import { VEHICLE_TARGET_ERRORS, readNewVehicle } from '../../shared/combat/vehicleTarget.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { DOSE_ERRORS, readDoseRequest, readDrugEnd } from '../../shared/combat/doses.js';
 import { FLASH_ERRORS, readFlashRequest } from '../../shared/rules/drugEffects.js';
@@ -733,10 +734,38 @@ router.post('/encounter/:campaignId/combatants/:combatantId/start-vehicle', asyn
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
     const body = asObject(req.body);
-    const item = validateInventoryId(ownValue(body, 'inventory_id'));
+    const [owned, row] = [ownValue(body, 'inventory_id'), ownValue(body, 'vehicle_id')];
+    if (owned !== undefined && row !== undefined) throw new ValidationError(VEHICLE_TARGET_ERRORS.ONE_ID); // #590
+    const which = row === undefined ? { item: validateInventoryId(owned) } : { row: readVehicleId(row) };
     const plugs = validateOptionalBoolean(ownValue(body, 'plugs'), 'plugs') ?? false;
-    const { driving } = await rowAction(svc, campaignId, combatantId, () => svc.combatService.startVehicle(campaignId, combatantId, item, plugs));
+    const { driving } = await rowAction(svc, campaignId, combatantId, () => svc.combatService.startVehicle(campaignId, combatantId, which, plugs));
     res.json({ driving });
+  } catch (error) { next(error); }
+});
+
+function readVehicleId(value: unknown): string {
+  if (typeof value !== 'string' || !isValidUUID(value)) throw new ValidationError(VEHICLE_TARGET_ERRORS.VEHICLE_ID);
+  return value;
+}
+
+// #590 (Core PDF p.192): a vehicle joins the fight as a row without a Turn; getting into one is an Action.
+router.post('/encounter/:campaignId/vehicles', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const wanted = readNewVehicle(req.body);
+    if (!wanted) throw new ValidationError(VEHICLE_TARGET_ERRORS.REQUEST);
+    res.status(201).json({ combatant: await svc.combatService.addVehicle(campaignId, wanted) });
+  } catch (error) { next(error); }
+});
+router.post('/encounter/:campaignId/combatants/:combatantId/board', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const vehicleId = readVehicleId(ownValue(asObject(req.body), 'vehicle_id'));
+    const { aboard } = await rowAction(svc, campaignId, combatantId, () => svc.combatService.board(campaignId, combatantId, vehicleId));
+    res.json({ aboard });
   } catch (error) { next(error); }
 });
 for (const [path, act] of [['stop-vehicle', 'stopVehicle'], ['run', 'run']] as const) {
@@ -880,12 +909,14 @@ router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (r
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
     const body = asObject(req.body);
     const flag = (key: 'prone' | 'unconscious' | 'asleep' | 'machine' | 'mounted') => validateOptionalBoolean(ownValue(body, key), key);
-    const change = { prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), mounted: flag('mounted'), outage: ownValue(body, 'outage') as false | undefined };
+    const [aboard, moving] = [ownValue(body, 'aboard'), ownValue(body, 'moving')]; // #590
+    if ((aboard !== undefined && aboard !== null && !(typeof aboard === 'string' && isValidUUID(aboard))) || (moving !== undefined && typeof moving !== 'boolean')) throw new ValidationError(VEHICLE_TARGET_ERRORS.CONDITION);
+    const change = { aboard: aboard as string | null | undefined, moving, prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), mounted: flag('mounted'), outage: ownValue(body, 'outage') as false | undefined };
     if (change.outage !== undefined && change.outage !== false) throw new ValidationError(GRAPPLE_ERRORS.CONDITION); // #601: a failed check begins one
     if (Object.values(change).every((v) => v === undefined)) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
     if (change.unconscious !== undefined && change.asleep !== undefined) throw new ValidationError(GRAPPLE_ERRORS.CONTRADICTION);
-    const { prone, unconscious, asleep, machine, mounted } = svc.encounterService.setCondition(campaignId, combatantId, change);
-    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true, mounted: mounted === true });
+    const { prone, unconscious, asleep, machine, mounted, aboard: inside, vehicle } = svc.encounterService.setCondition(campaignId, combatantId, change);
+    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true, mounted: mounted === true, ...(inside ? { aboard: inside } : {}), ...(vehicle ? { moving: vehicle.moving === true } : {}) });
   } catch (error) { next(error); }
 });
 
@@ -903,7 +934,7 @@ router.post('/encounter/:campaignId/combatants/:combatantId/damage', async (req:
     if (Object.keys(body).some((k) => !NPC_DAMAGE_KEYS.has(k))) throw new ValidationError('Invalid damage request');
     const own = (k: string): unknown => (Object.hasOwn(body, k) ? body[k] : undefined);
     const amount = validateIntIn(own('amount'), 0, 1000, DAMAGE_ROUTE_ERRORS.AMOUNT);
-    const location = validateOptionalLocation(own('location'));
+    const location = own('location') === 'weak_point' ? 'weak_point' as const : validateOptionalLocation(own('location')); // #590: of a vehicle
     const kind = own('attack_kind');
     const attackKind: AttackKind | undefined = kind === undefined
       ? undefined

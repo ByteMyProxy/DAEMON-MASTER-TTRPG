@@ -4,15 +4,15 @@ import { ATTACK_KIND_LABELS } from '@/pages/combatHelpers';
 import { ATTACK_KINDS, type AttackKind } from '@shared/combat/rules';
 
 /** Location choice of a typed damage amount (Damage tab, details of a combatant). */
-export function DamageTargetSelect({ value, onChange, label, disabled }: {
-  value: DamageTarget; onChange: (v: DamageTarget) => void; label: string; disabled?: boolean;
+export function DamageTargetSelect({ value, onChange, label, disabled, vehicle }: {
+  value: DamageTarget; onChange: (v: DamageTarget) => void; label: string; disabled?: boolean; /** #590: it has a weak point and no head. */ vehicle?: boolean;
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as DamageTarget)} disabled={disabled}>
       <SelectTrigger className="w-44" aria-label={label}><SelectValue /></SelectTrigger>
       <SelectContent>
         <SelectItem value="body">Body</SelectItem>
-        <SelectItem value="head">Head (aimed, x2 after SP)</SelectItem>
+        {vehicle ? <SelectItem value="weak_point">Weak point (aimed, x2 after SP)</SelectItem> : <SelectItem value="head">Head (aimed, x2 after SP)</SelectItem>}
         <SelectItem value="direct">Direct (ignores armor)</SelectItem>
       </SelectContent>
     </Select>

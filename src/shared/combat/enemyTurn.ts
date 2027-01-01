@@ -7,7 +7,8 @@ import type { CombatResult, CombatantView, GrabResult, NpcWeaponKind } from '../
 import type { RangeTableRow, Weapon } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
-import { hasWholeLeg, isAreaWeapon, isAimed } from './aimedShot.js';
+import { areaProblem, hasWholeLeg, isAreaWeapon, isAimed } from './aimedShot.js';
+import { isWreck, ridersOf, vehicleOf } from './vehicleTarget.js';
 import { ATTACK_ERRORS, actionNow, attackRof, type Rof } from './attackAction.js';
 import { wheelHands } from './driving.js';
 import { canHold } from './closeCombat.js';
@@ -27,7 +28,9 @@ export const ENEMY_KINDS = ['ranged', 'melee', 'brawling', 'martial_arts'] as co
 export type EnemyKind = (typeof ENEMY_KINDS)[number];
 export const ENEMY_REACTIONS = ['none', 'dodge', 'shield'] as const;
 export type EnemyReaction = (typeof ENEMY_REACTIONS)[number];
-type EnemyArea = 'body' | 'head' | 'leg';
+/** What an enemy may go for. */
+const ENEMY_AREAS = ['body', 'head', 'leg', 'weak_point'] as const;
+type EnemyArea = (typeof ENEMY_AREAS)[number];
 
 export const ENEMY_LINE_MAX = 300;
 export const ENEMY_STORY_MAX = 1500;
@@ -119,7 +122,7 @@ export function readEnemyTurn(json: unknown): EnemyTurn | null {
   const [id, by, round, step] = [idOf(ownValue(o, 'id')), idOf(ownValue(o, 'by')), wholeIn(ownValue(o, 'round'), 1, Number.MAX_SAFE_INTEGER), oneOf(ownValue(o, 'step'), ['reaction', 'story', 'told'] as const)];
   const act = oneOf(ownValue(i, 'act'), ENEMY_ACTS);
   if (!id || !by || !round || !step || !act) return null;
-  const [target, kind, weapon, area, which] = [idOf(ownValue(i, 'target')), oneOf(ownValue(i, 'kind'), ENEMY_KINDS), ownValue(i, 'weapon'), oneOf(ownValue(i, 'area'), ['body', 'head', 'leg'] as const), oneOf(ownValue(i, 'which'), ['ranged', 'melee'] as const)];
+  const [target, kind, weapon, area, which] = [idOf(ownValue(i, 'target')), oneOf(ownValue(i, 'kind'), ENEMY_KINDS), ownValue(i, 'weapon'), oneOf(ownValue(i, 'area'), ENEMY_AREAS), oneOf(ownValue(i, 'which'), ['ranged', 'melee'] as const)];
   const distance = wholeIn(ownValue(i, 'distance'), 0, DISTANCE_MAX);
   if ((act === 'attack' && (!target || !kind || (usesRange(kind) && distance === undefined))) || (act === 'grab' && !target)) return null;
   const raw = ownValue(o, 'shots');
@@ -162,7 +165,7 @@ export function enemyWeapons(weapons: readonly Weapon[], ranges: readonly RangeT
   });
 }
 
-export interface EnemyTarget { id: string; name: string; legs: boolean; player: boolean; note: string }
+export interface EnemyTarget { id: string; name: string; /** #590 */ vehicle?: true; legs: boolean; player: boolean; note: string }
 export interface EnemyOptions {
   acts: EnemyAct[];
   /** The kinds of attack that are possible, and with what; a weapon the NPC was seen with is the only one of its kind. */
@@ -180,12 +183,24 @@ function noteOf(c: CombatantView): string {
   return notes.filter((n) => n !== '').join(', ');
 }
 
+const named = (c: CombatantView): string => plainLine(c.name, ENEMY_NAME_MAX);
+/** #590: of a vehicle: what is left of it, and who is in it. */
+function vehicleNote(v: CombatantView, all: readonly CombatantView[]): string {
+  const riders = ridersOf(v.id, all).slice(0, 10).map(named);
+  return ['a vehicle', `${v.hp!.current} of ${v.hp!.max} SDP`, v.vehicle!.moving ? 'moving' : 'standing still', riders.length > 0 ? `in it: ${riders.join(' and ')}` : 'nobody in it'].join(', ');
+}
+const inside = (c: CombatantView, all: readonly CombatantView[]): string => {
+  const v = vehicleOf(c, all);
+  return v ? `sits in ${named(v)}, which is no cover` : '';
+};
+
 /** What the active NPC can do now. `handFree`, `taken`: what the server knows about their hands and about what somebody took from them. */
 export function enemyOptions(me: CombatantView, others: readonly CombatantView[], weapons: readonly EnemyWeapon[], known: { handFree: boolean; /** #533: the ones there are, whatever they hold. */ arms: number; taken: (by: string | undefined) => boolean; /** Whether the catalog has a weapon of that name. */ inCatalog?: (name: string) => boolean }): EnemyOptions {
   const arms = me.weapons;
   // #542: Trauma Team goes for neither their client nor each other
-  const listed = others.filter((c) => c.id !== me.id && !c.defeated && c.hp !== null && !(me.trauma_team && (c.kind === 'player' || c.trauma_team)));
-  const targets = listed.map((c): EnemyTarget => ({ id: c.id, name: c.name, legs: c.defense_spot === null && hasWholeLeg(c.critical_injuries), player: c.kind === 'player', note: noteOf(c) }));
+  // #590: nobody spends a Turn on a wreck
+  const listed = others.filter((c) => c.id !== me.id && !c.defeated && c.hp !== null && !isWreck(c) && !(me.trauma_team && (c.kind === 'player' || c.trauma_team)));
+  const targets = listed.map((c): EnemyTarget => ({ id: c.id, name: c.name, legs: c.defense_spot === null && hasWholeLeg(c.critical_injuries), player: c.kind === 'player', ...(c.vehicle ? { vehicle: true as const } : {}), note: c.vehicle ? vehicleNote(c, [me, ...others]) : [noteOf(c), inside(c, others)].filter(Boolean).join(', ') }));
   const kinds: EnemyOptions['kinds'] = {};
   const armed = (kind: NpcWeaponKind): EnemyWeapon[] => {
     if (!arms || arms[kind].jammed || arms[kind].dropped || arms[kind].none) return [];
@@ -259,7 +274,8 @@ export function readIntent(raw: unknown, letters: ReadonlyMap<string, string>, o
   if (!kind) return ENEMY_TURN_ERRORS.UNCLEAR;
   const list = options.kinds[kind];
   if (!list) return ENEMY_TURN_ERRORS.NOT_POSSIBLE;
-  const area = oneOf(ownValue(o, 'area'), ['body', 'head', 'leg'] as const) ?? 'body';
+  const area = oneOf(ownValue(o, 'area'), ENEMY_AREAS) ?? 'body';
+  if (areaProblem(area, { vehicle: target.vehicle ? {} : undefined }) !== null) return ENEMY_TURN_ERRORS.NOT_POSSIBLE; // #590
   if (area === 'leg' && !target.legs) return ENEMY_TURN_ERRORS.NOT_POSSIBLE;
   const twice = ownValue(o, 'attacks') === 2 && !isAimed(area);
   if (kind === 'brawling' || kind === 'martial_arts') return withLine({ act, target: id, kind, area, attacks: twice ? 2 : 1 });
@@ -294,7 +310,8 @@ export function actLine(intent: Omit<EnemyIntent, 'line'>, me: string, target: s
 const KIND_WORDS: Record<AttackKind, string> = { ranged: 'a shot', thrown: 'a throw', melee: 'a melee attack', brawling: 'a Brawling attack', martial_arts: 'a Martial Arts attack' };
 
 function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, target: string): string {
-  const what = `${intent.burst ? 'a burst' : KIND_WORDS[intent.kind!]}${intent.area === 'head' ? ' at the head' : intent.area === 'leg' ? ' at the leg' : ''}`;
+  const what = `${intent.burst ? 'a burst' : KIND_WORDS[intent.kind!]}${intent.area === 'head' ? ' at the head' : intent.area === 'leg' ? ' at the leg' : intent.area === 'weak_point' ? ' at a weak point' : ''}`;
+  const unit = r.vehicle ? 'SDP' : 'HP';
   const tried = reaction === 'dodge' ? `, ${target} tried to dodge` : reaction === 'shield' ? `, ${target} held something in the way` : '';
   const out: string[] = [];
   if (!r.attack.hit) out.push(reaction === 'dodge' ? 'it missed: they got out of the way' : 'it missed');
@@ -304,14 +321,15 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   else if (r.resist && r.resist.passed) out.push(`it hit, and ${target} resisted what it does`);
   else if (r.gm_effect) out.push('it hit; this weapon deals no damage, so what it does is still to be said');
   else if (r.damage?.armor_lowered) out.push(`it hit: nobody is hurt, and the armor goes from SP ${r.damage.armor_sp} to SP ${r.damage.sp_after_ablation}`); // #603
-  else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt${r.damage.armor_ignored ? ', straight through the armor' : ''}: ${r.hp_before} HP to ${r.hp_after} HP`);
+  else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt${r.damage.armor_ignored ? ', straight through the armor' : ''}: ${r.hp_before} ${unit} to ${r.hp_after} ${unit}`);
   else out.push('it hit, and the armor stopped it');
   if (r.critical_injuries) out.push(`Critical Injury: ${injuryNames(r.critical_injuries)}`);
   if (r.aimed_injury) out.push(`Critical Injury: ${injuryNames([r.aimed_injury])}`);
   if (r.ignited) out.push(`${target} is on fire`);
   if (r.unconscious) out.push(`${target} is Unconscious at 1 HP`); // #603
   if (r.dropped_by_injury) out.push(fellText(r.dropped_by_injury));
-  if (r.attack.hit && r.hp_before > 0 && r.hp_after <= 0) out.push(`${target} is Mortally Wounded at 0 HP, but not dead`);
+  if (r.vehicle?.destroyed && r.hp_before > 0) out.push(`${target} is Destroyed: it cannot move`);
+  else if (r.attack.hit && !r.vehicle && r.hp_before > 0 && r.hp_after <= 0) out.push(`${target} is Mortally Wounded at 0 HP, but not dead`);
   if (r.weapon_jammed) out.push('the weapon jammed');
   return `${what}${tried}: ${out.join('; ')}.`;
 }
