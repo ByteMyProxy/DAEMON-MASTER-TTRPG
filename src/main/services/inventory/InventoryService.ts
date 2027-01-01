@@ -2206,7 +2206,7 @@ export class InventoryService {
   /** A drug of the catalog by its name, for a dose that is not the character's own. */
   catalogDrug(name: string): (StreetDrug & { name: string }) | null {
     for (const item of this.gameDataService.getAll().gear as { name: string; description?: unknown }[]) {
-      if (dedupNameKey(item.name) !== dedupNameKey(name)) continue;
+      if (dedupNameKey(drugName(item.name)) !== dedupNameKey(drugName(name))) continue;
       const [drug, shown] = [readStreetDrug(ownValue(item, 'description')), drugName(item.name)];
       if (drug && shown !== '') return { ...drug, name: shown };
     }

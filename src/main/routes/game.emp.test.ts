@@ -28,6 +28,7 @@ beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
     weapons: [
       ...SYNTHETIC_CORE.weapons, exotic('Fry Box', { check: { dv: 12, skill: 'Grit', disables: 3 } }), exotic('Loud Horn', { check: { dv: 12, skill: 'Grit', injury: EAR }, shooter: { without: 'ear', injury: EAR } }),
+      { ...exotic('Loud Tube', { loads: { type: 'grenade', only: 'non_basic' }, shooter: { without: 'ear', injury: EAR } }), name: '[EXAMPLE] Loud Grenade Launcher', damage: '6d6', skill: 'Heavy Weapons', ammo_type: 'grenade', magazine: 2 },
       { name: 'Tin Gun', type: 'ranged', damage: '2d6', rof: 2, cost: 20, skill: 'Handgun', hands: 1, ammo_type: 'rifle', magazine: 6, availability: 'cheap', description: '[EXAMPLE]' },
       { name: 'Grenade Launcher', type: 'ranged', damage: '6d6', rof: 1, cost: 50, skill: 'Heavy Weapons', hands: 2, ammo_type: 'grenade', magazine: 2, availability: 'cheap', description: '[EXAMPLE]' },
     ],
@@ -338,6 +339,18 @@ describe('a weapon that hurts ears (Core PDF p.350, FAQ p.5)', () => {
     const third = await s.attack({ weaponInventoryId: item }, 9, 9);
     expect(third.shooter).toEqual({ injury: EAR, hp_after: 30 });
     expect((await s.status()).hp).toMatchObject({ current: 30 });
+  });
+
+  it('#614: a blast hurts whoever stands in it first, and the shooter\'s ears after that', async () => {
+    const s = await scene();
+    const tube = s.buy('weapons:[example] loud grenade launcher');
+    inventoryService.setEquipped(s.c, tube, true);
+    inventoryService.reloadWeapon(s.c, tube, s.buy('ammunition:pulse ammunition', { ammoType: 'grenade' }));
+    const r = await dice((rng) => combatService.areaAttack(s.id, {
+      encounterId: s.e.id, attackerId: s.player, weaponInventoryId: tube, mode: 'blast', attackKind: 'ranged', distance: 5, targets: [{ id: s.player, dodge: false }], modifiers: [],
+    } as never, rng), 9, 8) as AreaAttackResult;
+    expect(r.targets).toMatchObject([{ hp_before: 40, hp_after: 40 }]);
+    expect(r.shooter).toMatchObject({ injury: EAR, hp_after: 35 });
   });
 
   it('protected ears keep both from harm, until an EMP takes the protection out', async () => {
