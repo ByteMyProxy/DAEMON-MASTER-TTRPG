@@ -235,6 +235,7 @@ export const EXOTIC_ERRORS = {
   AIMED: 'This weapon cannot make Aimed Shots',
   AUTOFIRE_ONLY: 'This weapon only fires with Autofire',
   BODY_UNKNOWN: 'This weapon needs a minimum BODY, and nobody knows the BODY of whoever fires it',
+  NOT_CONNECTED: 'This weapon does not work until its Smartgun Link is connected, with free Interface Plugs or a Subdermal Grip',
   NOT_FILLED: 'This weapon cannot be filled with anything else',
   NO_KEY: 'This weapon has no biometric key',
   DEFENSE_MOUNT: 'A Defense is a mount of its own',

@@ -172,7 +172,7 @@ import {
   SPEEDWARE_ERRORS, readSpeedwareState, settledSpeedware, speedwareAfterHours, speedwareTerm, speedwareView, switchedOn, type SpeedwareView,
 } from '../../../shared/data/speedware.js';
 import { NO_CHIP_GEAR, type ChipGear } from '../../../shared/data/chipGear.js';
-import { attackBonusTerms } from '../../../shared/data/attackBonus.js';
+import { attackBonusTerms, type AttackBonusView } from '../../../shared/data/attackBonus.js';
 import { NO_ATTACK_GEAR, type AttackGear } from '../../../shared/data/attackGear.js';
 import { attackChipTerm, chipTerm } from '../../../shared/data/skillChip.js';
 import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
@@ -419,7 +419,7 @@ export interface DefenseStrike {
 export interface DefenseAreaStrike extends Pick<DefenseStrike, 'combatantId' | 'arm' | 'combatNumber' | 'dv' | 'modifiers'> { targets: readonly AreaTarget[] }
 
 /** The player's weapon row for an attack; `round` and `ammo`: what a built-in gun fires with it (#553). */
-interface CheckedWeapon { row: InventoryItem; weapon: AttackWeapon; rangeNames: string[]; coat: string | null; round?: InventoryItem; ammo?: AmmoEffect; /** #603: it shoots out of its battery pack. */ powered?: true }
+interface CheckedWeapon { row: InventoryItem; weapon: AttackWeapon; rangeNames: string[]; coat: string | null; round?: InventoryItem; ammo?: AmmoEffect; /** #603: it shoots out of its battery pack. */ powered?: true; /** #605: what is on it and adds to its attacks. */ bonuses: readonly AttackBonusView[] }
 
 /** What a hit reads from its target (#272 `applyHit`). */
 export interface HitTarget {
@@ -1009,9 +1009,10 @@ export class CombatService {
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, hold: WeaponHold, req: WeaponRequest): CheckedWeapon {
-    const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand, charges } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
+    const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand, charges, gear } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
+    if (gear?.connection_problem && req.attackKind === 'ranged') throw new ConflictError(gear.connection_problem); // #605
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon: AttackWeapon = { ...mergeWeaponFacts(facts, req), hurtHand };
     checkFire(req.fireMode, weapon, round ?? undefined, round ? this.inventoryService.roundsLeft(characterId, row) : charges);
@@ -1020,7 +1021,14 @@ export class CombatService {
     if (powered && !this.inventoryService.chargeFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     if (req.attackKind === 'thrown' && (round !== null) !== (req.fireMode === 'blast')) throw new ValidationError(round ? FIRE_ERRORS.BLAST_ONLY : FIRE_ERRORS.NO_BLAST); // #524
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
-    return { row, weapon, coat, rangeNames, ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
+    return { row, weapon, coat, rangeNames, bonuses: gear?.attack_bonuses ?? [], ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
+  }
+
+  /** What the character's hands, arms and plugs are like for a weapon. A run takes one set of Interface Plugs (#605, Core PDF p.116). */
+  private holdOf(campaignId: string, state: WorldState): WeaponHold {
+    const run = state.netrun_state;
+    const jackedIn = run?.active === true && (run.runner_id === undefined || run.runner_id === this.campaignManager.getCampaignCharacterId(campaignId));
+    return { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state), plugsInUse: jackedIn ? 1 : 0 };
   }
 
   /** #519: a weapon of the catalog by its name; its facts go before what the client typed. */
@@ -2276,6 +2284,11 @@ export class CombatService {
     return characterId === null ? NO_ATTACK_GEAR : this.inventoryService.attackGear(characterId);
   }
 
+  /** The terms of cyberware (#551) and of what is on the weapon (#605) for one attack, out of one call: some do not stack with each other. */
+  private gearTerms(campaignId: string, onWeapon: readonly AttackBonusView[] = [], attack: Parameters<typeof attackBonusTerms>[1]): RollModifier[] {
+    return attackBonusTerms([...this.attackGear(campaignId).bonuses, ...onWeapon], attack);
+  }
+
   /** What the cyberware does to the character's own check with a Skill they have at `own` (#549, #550). */
   private ownGear(campaignId: string, skill: string, own: number, claimed?: readonly string[]): Pick<ModifierContext, 'cyberware' | 'chip' | 'painless'> {
     const { chips, painless } = this.chipGear(campaignId);
@@ -2725,7 +2738,6 @@ export class CombatService {
 
     this.checkAim(campaignId, target0, req);
 
-    const holdOf = (state: WorldState): WeaponHold => ({ injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) });
     const statName = attackStatName(attackKind);
     const wsPath = this.getWorldStatePath(campaignId);
     // Player attacker (target is then an NPC): base STAT, skill list and wound read here, outside the SQLite
@@ -2749,7 +2761,7 @@ export class CombatService {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (req.weaponInventoryId !== undefined) {
           if (characterId === null) throw new NotFoundError('Inventory item');
-          ({ weapon: weapon0, rangeNames } = this.checkedWeaponRow(characterId, holdOf(state), req));
+          ({ weapon: weapon0, rangeNames } = this.checkedWeaponRow(characterId, this.holdOf(campaignId, state), req));
         } else if (armed && characterId !== null) {
           throw new ValidationError(WEAPON_ERRORS.REQUIRED);
         }
@@ -2849,7 +2861,7 @@ export class CombatService {
         if (playerAttack !== null && req.weaponInventoryId !== undefined) {
           const characterId = unitCharacterId;
           if (characterId === null) throw new NotFoundError('Inventory item');
-          weaponRow = { characterId, ...this.checkedWeaponRow(characterId, holdOf(state0), req) };
+          weaponRow = { characterId, ...this.checkedWeaponRow(characterId, this.holdOf(campaignId, state0), req) };
           if (ranged) range = this.rangeOf(req, weaponRow.rangeNames);
         }
         let side: AttackerSide;
@@ -2864,8 +2876,7 @@ export class CombatService {
             skill,
             chip: req.move ? chipTerm(chips, formSkill(req.move.id), skill) : attackChipTerm(chips, attackKind, weaponSkill, skill),
             painless,
-            // Cyberoptics help a single shot or an Aimed Shot, never a burst (p.362)
-            attackGear: burst ? [] : attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance }),
+            attackGear: this.gearTerms(campaignId, weaponRow?.bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance, mode: burst ? 'autofire' : 'single' }),
             wound: playerAttack.wound,
             injuries: playerAttack.injuries,
             hurtHand: weaponRow ? weaponRow.weapon.hurtHand : this.typedHurtHand(campaignId, state0, attacker, req),
@@ -3282,7 +3293,7 @@ export class CombatService {
     if (characterId !== null && weaponInventoryId === undefined) throw new ValidationError(WEAPON_ERRORS.REQUIRED);
     if (characterId === null && weaponInventoryId !== undefined) throw new NotFoundError('Inventory item');
     const own = characterId === null ? undefined
-      : { characterId, ...this.checkedWeaponRow(characterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }, asked) };
+      : { characterId, ...this.checkedWeaponRow(characterId, this.holdOf(campaignId, state), asked) };
     const { weapon, rangeNames } = own ?? this.areaWeapon(req, asked);
     if (!own) this.checkGrappled(campaignId, state, view, req);
     this.checkLimits(campaignId, state, view, weapon, asked);
@@ -3299,8 +3310,7 @@ export class CombatService {
     return { weapon, own, range, side: {
       view, quality: weapon.quality, stat: CombatService.statOrThrow(statName === 'REF' ? ref : dex), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], attackKind, weapon.skill, skill), painless, grappled, injuries,
       hurtHand: own ? weapon.hurtHand : this.typedHurtHand(campaignId, state, view, req),
-      // A launcher fires single shots (p.362); a shell is no such thing
-      attackGear: blast ? attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: false, distance: req.distance }) : [],
+      attackGear: this.gearTerms(campaignId, own?.bonuses, { kind: attackKind, aimed: false, distance: req.distance, mode: blast ? 'single' : req.mode === 'shell' ? 'shell' : 'suppressive' }),
     } };
   }
 
@@ -4328,6 +4338,22 @@ export class CombatService {
     };
   }
 
+  /**
+   * #604, #605: an attachment goes onto a weapon or comes off it, outside a fight and a run. In a campaign an hour passes for one that takes an
+   * hour (a Smartgun Link, Core PDF p.345); the character does nothing else in it.
+   */
+  async changeAttachment(characterId: string, change: 'attach' | 'detach', weaponId: string, itemId: string): Promise<{ items: InventoryItem[]; hours?: number; living?: LivingEvent[] }> {
+    await this.assertNoFightOrRun(characterId); // the last await before the write
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    const hours = this.inventoryService.fittingHours(characterId, itemId);
+    if (campaignId === null || hours === 0) return this.inventoryService[change](characterId, weaponId, itemId);
+    const done = await this.operate(campaignId, characterId, () => {
+      this.inventoryService[change](characterId, weaponId, itemId);
+      return { result: { hours }, hours };
+    });
+    return { items: this.inventoryService.getInventory(characterId), ...done };
+  }
+
   /** #558: an install that is surgery, in a campaign (Core PDF p.111, p.227): 4 hours, 2 when it fails. */
   async installCyberware(campaignId: string, characterId: string, inventoryId: string, opts: { side?: Side; host?: string; order?: SurgeryOrder }): Promise<InstallResult> {
     return this.operate(campaignId, characterId, (state) => {
@@ -4875,7 +4901,7 @@ export class CombatService {
       trauma_message_id: state.trauma_done?.message_id ?? null,
       harvest: state.harvest ? { message_id: state.harvest.message_id, taken: state.harvest.taken } : null,
       vials: inventoryCharacterId ? this.inventoryService.vials(inventoryCharacterId) : [],
-      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }, this.actionScope(campaignId, state)) : [],
+      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId, this.holdOf(campaignId, state), this.actionScope(campaignId, state)) : [],
     };
   }
 

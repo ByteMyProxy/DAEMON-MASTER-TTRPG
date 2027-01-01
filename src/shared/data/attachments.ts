@@ -33,6 +33,7 @@ export const FIT_ERRORS = {
   SLOTS_UNKNOWN: 'The rulebook data does not say how many slots this takes',
   NO_ROOM: 'The weapon has not enough free attachment slots',
   FITTED: 'Take it off the weapon first',
+  HOUR_FIRST: 'Something on this weapon takes an hour to remove. Take it off the weapon first',
   NOT_ON_IT: 'That is not on this weapon',
   BUILT_IN: 'The weapon is built into cyberware with what is on it',
 } as const;

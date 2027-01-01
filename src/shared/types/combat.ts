@@ -6,6 +6,7 @@ import type { Stasis, StasisKind } from '../combat/stasis.js';
 import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
 import type { LivingEvent } from '../rules/livingEvents.js';
+import type { AttackBonusView } from '../data/attackBonus.js';
 import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
@@ -622,6 +623,12 @@ export interface InventoryWeaponStatus {
   key?: 'set' | 'unset';
   /** #602: a reload that takes several Actions, while somebody counts them; `with`: the ammunition it was begun with. */
   reload?: { done: number; of: number; with?: string };
+  /** #605: what is on the weapon and adds to attacks with it, as things are now. */
+  attack_bonuses?: AttackBonusView[];
+  /** #605: on a Smartgun: whether its Link is connected to the character. */
+  smartgun?: 'connected' | 'unconnected';
+  /** #605: why it does not fire at all without that. */
+  connection_problem?: string;
   /** #532: it needs the hand a Critical Injury has hurt. */
   hurt_hand?: true;
   /** Of a gun with a magazine, or an empty built-in one: the owned loose rounds that fit, one entry per ammunition. */

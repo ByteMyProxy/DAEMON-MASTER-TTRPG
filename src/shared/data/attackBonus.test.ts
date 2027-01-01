@@ -1,8 +1,8 @@
 // #551: what cyberoptics add to an attack and what connects a Smartgun (Core PDF p.113, p.116, p.362, p.367). Invented
 // numbers; the names are the live ones where the exclusion compares them.
 import { describe, it, expect } from 'vitest';
-import { attackBonusTerms, readAttackBonus, readsSmartgun, type AttackBonusView } from './attackBonus.js';
-import { attackGear } from './attackGear.js';
+import { attackBonusTerms, bonusesFor, fittingHours, needsConnection, readAttachmentBonus, readAttackBonus, readsSmartgun, type AttackBonusView } from './attackBonus.js';
+import { attackGear, isConnected, type Connecting } from './attackGear.js';
 import { makeCyberwareLookup, type CyberwareRowInput } from './cyberwareInstall.js';
 
 const AIMED = '+2 to the Check when making an Aimed Shot.';
@@ -43,15 +43,47 @@ describe('readAttackBonus', () => {
   });
 });
 
+describe('an attachment (#605)', () => {
+  const LINK = 'Installing or uninstalling a [EXAMPLE] Link takes an hour. It must be connected to you with Interface Plugs or a Subdermal Grip in order to operate. Why? Because when making Ranged Attacks with one, you add a +2 to your Check.';
+  const item = (effect: unknown, more: object = {}) => ({ name: '[EXAMPLE] Link', effect, ...more });
+
+  it('a Smartgun Link helps every Ranged Attack, needs its connection and takes an hour', () => {
+    expect(readAttachmentBonus(item(LINK))).toEqual({ name: '[EXAMPLE] Link', kind: 'ranged', value: 2 });
+    expect([needsConnection(item(LINK)), fittingHours(item(LINK))]).toEqual([true, 1]);
+  });
+
+  it('a scope says what it does not stack with in a list of its own', () => {
+    expect(readAttachmentBonus(item(far(2), { does_not_stack_with: ['TeleOptics Cyberware', 7] }))).toEqual({ name: '[EXAMPLE] Link', kind: 'range', min_range: 30, value: 2, excludes: ['TeleOptics Cyberware'] });
+    expect([needsConnection(item(far(2))), fittingHours(item(far(2)))]).toEqual([false, 0]);
+  });
+
+  it.each([
+    ['a condition after it', LINK.replace('your Check.', 'your Check at night.')],
+    ['a condition before it', LINK.replace('Because when', 'While prone and when')],
+    ['zero', LINK.replace('+2', '+0')], ['too much', LINK.replace('+2', '+11')], ['no text', undefined],
+  ])('no bonus for %s', (_n, effect) => { expect(readAttachmentBonus(item(effect))).toBeUndefined(); });
+
+  it('no hour but the printed one; nothing for what is no row', () => {
+    expect(fittingHours(item(LINK.replace('an hour', 'an hour or so')))).toBe(0);
+    for (const bad of [undefined, null, 'x', [], {}]) expect([readAttachmentBonus(bad), needsConnection(bad), fittingHours(bad)]).toEqual([undefined, false, 0]);
+  });
+
+  it('stays fast on a long hostile text', () => {
+    const t0 = performance.now();
+    for (const t of ['Installing or uninstalling '.repeat(5000), '. when making Ranged Attacks with one, you add a +'.repeat(5000), 'must be connected to you with '.repeat(5000)]) { readAttachmentBonus(item(t)); needsConnection(item(t)); fittingHours(item(t)); }
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+});
+
 describe('attackBonusTerms', () => {
   const scope: AttackBonusView = { name: 'Targeting Scope', kind: 'aimed', value: 2 };
   const tele: AttackBonusView = { name: 'TeleOptics', kind: 'range', min_range: 30, value: 3 };
   const sniping: AttackBonusView = { name: 'Sniping Scope', kind: 'range', min_range: 30, value: 4 };
   const names = (list: AttackBonusView[], attack: Partial<Parameters<typeof attackBonusTerms>[1]>) =>
-    attackBonusTerms(list, { kind: 'ranged', aimed: false, ...attack }).map((t) => t.label);
+    attackBonusTerms(list, { kind: 'ranged', aimed: false, mode: 'single', ...attack }).map((t) => t.label);
 
   it('a Targeting Scope on an Aimed Shot only, an aimed Melee Attack included', () => {
-    expect(attackBonusTerms([scope], { kind: 'ranged', aimed: true })).toEqual([{ source: 'cyberware', label: 'Targeting Scope', value: 2 }]);
+    expect(attackBonusTerms([scope], { kind: 'ranged', aimed: true, mode: 'single' })).toEqual([{ source: 'cyberware', label: 'Targeting Scope', value: 2 }]);
     expect(names([scope], { kind: 'melee', aimed: true })).toEqual(['Targeting Scope']);
     expect(names([scope], { distance: 100 })).toEqual([]);
   });
@@ -77,6 +109,16 @@ describe('attackBonusTerms', () => {
     expect(names([tele, sniping], { distance: 40 })).toEqual(['Sniping Scope', 'TeleOptics']); // neither says so
   });
 
+  it('by the way the weapon is fired: a scope for single shots only, a link for all but Suppressive Fire (#605)', () => {
+    const link: AttackBonusView = { name: 'Smartgun Link', kind: 'ranged', value: 1 };
+    const all = [scope, tele, link];
+    expect(names(all, { distance: 40, aimed: true })).toEqual(['TeleOptics', 'Targeting Scope', 'Smartgun Link']);
+    for (const mode of ['autofire', 'shell'] as const) expect(names(all, { distance: 40, mode })).toEqual(['Smartgun Link']);
+    expect(names(all, { distance: 40, mode: 'suppressive' })).toEqual([]);
+    expect(bonusesFor(all, 'autofire')).toEqual([link]);
+    for (const kind of ['melee', 'thrown', 'brawling'] as const) expect(names([link], { kind })).toEqual([]);
+  });
+
   it('at most three', () => {
     expect(names([1, 2, 3, 4].map((n) => ({ ...scope, name: `[EXAMPLE] Lens ${n}`, value: n })), { aimed: true })).toHaveLength(3);
   });
@@ -87,7 +129,7 @@ describe('attackGear', () => {
     { name: 'Cybereye', foundational: true, slots_provided: 3, max_per_character: 2 },
     { name: 'Targeting Scope', type: 'cyberoptics', requires: 'Cybereye', description: AIMED },
     { name: 'Neural Link', type: 'neuralware', foundational: true, slots_provided: 5 },
-    { name: 'Interface Plugs', type: 'neuralware', requires: 'Neural Link', description: '[EXAMPLE] Plugs to make use of Smartguns.' },
+    { name: 'Interface Plugs', type: 'neuralware', requires: 'Neural Link', description: '[EXAMPLE] Plugs to make use of Smartguns. Multiple installations work.' },
     { name: 'Subdermal Grip', type: 'cyberlimbs', requires: 'Neural Link', meat_limb: true, limb_type: 'arm', description: '[EXAMPLE] Lets user make use of Smartguns.' },
     { name: '[EXAMPLE] Popup Gun', type: 'cyberlimbs', description: 'Takes no Weapon Attachments except Smartgun Link.' },
   ]);
@@ -104,14 +146,24 @@ describe('attackGear', () => {
     expect(gear(eye, { ...scope, item_category: 'gear' }).bonuses).toEqual([]);
   });
 
-  it('a Smartgun works with Interface Plugs or a Subdermal Grip, and both need the Neural Link', () => {
+  it('counts sets of Interface Plugs and Subdermal Grips, which both need the Neural Link', () => {
     const link = row('Neural Link');
-    expect(gear(link, row('Interface Plugs')).smartgun).toBe(true);
-    expect(gear(link, row('Subdermal Grip', 'left')).smartgun).toBe(true);
-    expect(gear(row('Interface Plugs')).smartgun).toBe(false);
-    expect(gear(row('Subdermal Grip', 'left')).smartgun).toBe(false);
-    expect(gear(link, row('[EXAMPLE] Popup Gun')).smartgun).toBe(false);
-    expect(gear().smartgun).toBe(false);
+    const found = (...rows: ReturnType<typeof row>[]) => { const g = gear(...rows); return [g.plugs, g.grips.map((x) => x.side)]; };
+    expect(found(link, row('Interface Plugs'), { ...row('Interface Plugs'), id: 'second' })).toEqual([2, []]);
+    expect(found(link, row('Subdermal Grip', 'left'))).toEqual([0, ['left']]);
+    for (const alone of ['Interface Plugs', 'Subdermal Grip']) expect(found(row(alone, 'left'))).toEqual([0, []]);
+    const out = row('Neural Link', null, 1, JSON.stringify({ shorted: {} }));
+    expect(found(out, row('Interface Plugs'), row('Subdermal Grip', 'left'))).toEqual([0, []]);
+    expect(found(link, row('[EXAMPLE] Popup Gun'))).toEqual([0, []]);
+    expect(found()).toEqual([0, []]);
     expect(readsSmartgun(7)).toBe(false);
+  });
+
+  it('isConnected', () => {
+    const now: Connecting = { plugsInUse: 0, implant: false, dead: new Set(), lost: 0, shieldArm: null };
+    const on = (plugs: number, sides: ('left' | 'right')[], more: Partial<Connecting> = {}) => isConnected({ bonuses: [], plugs, grips: sides.map((side) => ({ side, parentKey: `arm:${side}` })) }, { ...now, ...more });
+    expect([on(0, []), on(1, []), on(1, [], { plugsInUse: 1 }), on(2, [], { plugsInUse: 1, implant: true })]).toEqual([false, true, false, true]);
+    expect([on(0, ['left']), on(0, ['left'], { implant: true }), on(0, ['left'], { dead: new Set(['left']) }), on(0, ['left'], { dead: new Set(['right']) })]).toEqual([true, false, false, true]);
+    expect([on(0, ['left'], { shieldArm: 'arm:left' }), on(0, ['left'], { lost: 1 }), on(0, ['left', 'right'], { lost: 1 })]).toEqual([false, false, true]);
   });
 });

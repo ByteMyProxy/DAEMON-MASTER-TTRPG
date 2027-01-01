@@ -2,12 +2,17 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
+import { useCampaignStore } from '@/state/campaignStore';
+import { characterChanged, timePassed } from '@/lib/campaignCharacter';
 import { useFitted, useLooseAttachments } from '@/lib/attachments';
 import { fitProblem, isClip, slotCost, slotsOf, usedSlots } from '@shared/data/attachments';
+import { fittingHours } from '@shared/data/attackBonus';
 import type { Weapon } from '@shared/types/gamedata';
 
 interface AttachmentLineProps {
   weapon: InventoryItem;
+  /** Of the character on the sheet; a library character has no clock. */
+  campaignId?: string;
   /** Its live catalog row. */
   entry: Weapon | undefined;
   /** It is in an implant: what is on it stays on it. */
@@ -17,7 +22,7 @@ interface AttachmentLineProps {
 }
 
 /** #604 (Core PDF p.343-345): what is fitted to a weapon, and what the character has for it, on the Gear tab. The server decides. */
-export function AttachmentLine({ weapon, entry, builtIn, disabled = false }: AttachmentLineProps) {
+export function AttachmentLine({ campaignId, weapon, entry, builtIn, disabled = false }: AttachmentLineProps) {
   const changeAttachment = useInventoryStore((s) => s.changeAttachment);
   const fitted = useFitted(weapon);
   const loose = useLooseAttachments();
@@ -29,14 +34,22 @@ export function AttachmentLine({ weapon, entry, builtIn, disabled = false }: Att
 
   const choice = loose.find((l) => l.row.id === picked) ?? (loose.length === 1 ? loose[0] : undefined);
   const problem = choice && fitProblem(entry, choice.entry, fitted.map((f) => f.entry));
+  /** #605: what it costs in time. */
+  const takes = (item: unknown): string => (campaignId !== undefined && fittingHours(item) > 0 ? ' (1 hour)' : '');
   const change = async (what: 'attach' | 'detach', itemId: string) => {
     setBusy(true);
     setError(null);
+    let hours = 0;
     try {
-      await changeAttachment(weapon.character_id, weapon.id, what, itemId);
+      hours = await changeAttachment(weapon.character_id, weapon.id, what, itemId);
       setPicked('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The change failed');
+    }
+    if (hours > 0 && campaignId !== undefined) {
+      if (useCampaignStore.getState().activeCampaign?.id === campaignId) await timePassed(campaignId).catch(() => undefined);
+      await characterChanged(campaignId).catch(() => undefined); // what fell due in that hour
+      return setBusy(false);
     }
     const { status, statusFor, refreshFight } = useCombatStore.getState();
     if (statusFor && status?.inventory_character_id === weapon.character_id) await refreshFight(statusFor).catch(() => undefined);
@@ -54,7 +67,7 @@ export function AttachmentLine({ weapon, entry, builtIn, disabled = false }: Att
               variant="outline" size="sm" aria-label={`Take off ${row.item_name}`} disabled={busy || disabled}
               title={isClip(item) ? 'The rounds in it go back to the inventory' : undefined} onClick={() => { void change('detach', row.id); }}
             >
-              Take off
+              Take off{takes(item)}
             </Button>
           )}
         </div>
@@ -69,7 +82,7 @@ export function AttachmentLine({ weapon, entry, builtIn, disabled = false }: Att
             variant="outline" size="sm" disabled={busy || disabled || !choice || problem !== null}
             title={isClip(choice?.entry) ? 'The rounds in the weapon go back to the inventory' : undefined} onClick={() => { void change('attach', choice!.row.id); }}
           >
-            Fit
+            Fit{takes(choice?.entry)}
           </Button>
           {problem && <span className="text-warning">{problem}</span>}
         </div>

@@ -45,20 +45,23 @@ const STATUS = {
   weapons: [{ inventory_id: PISTOL, name: '[EXAMPLE] Pistol', range_names: ['[EXAMPLE] Pistol'], quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', jammed: false, equipped: true }],
 } as unknown as CombatStatus;
 
+/** What the status says about the pistol besides. */
+let more: Partial<CombatStatus['weapons'][number]> = {};
 function Harness() {
   const encounter = useCombatStore((s) => s.encounter);
   return createElement(YourAction, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter,
-    setLastResult: () => undefined, onAttacked: async () => undefined, status: STATUS,
+    setLastResult: () => undefined, onAttacked: async () => undefined, status: { ...STATUS, weapons: [{ ...STATUS.weapons[0], ...more }] },
   });
 }
 
 describe('attackBonusLine', () => {
   it('still says what the distance would add when another bonus already counts', () => {
-    const line = attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: true });
+    const line = attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: true, mode: 'single' });
     expect(line).toContain('Targeting Scope +2');
     expect(line).toContain('TeleOptics: +3 from 30 m/yds');
-    expect(attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: true, distance: 5 })).toBe('Added by cyberware: Targeting Scope +2');
+    expect(attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: true, mode: 'single', distance: 5 })).toBe('Added by gear: Targeting Scope +2');
+    expect(attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: false, mode: 'autofire' })).toBe(''); // no distance asked for a burst
   });
 });
 
@@ -81,6 +84,7 @@ describe('AttackForm with cyberoptics (#551)', () => {
   };
 
   beforeEach(() => {
+    more = {};
     vi.clearAllMocks();
     setCatalogSnapshot({ 'range-table': [PISTOL_RANGE] } as never);
     api.post.mockRejectedValue(new ApiError(409, 'Stub'));
@@ -100,7 +104,7 @@ describe('AttackForm with cyberoptics (#551)', () => {
     expect(container.textContent).not.toContain('TeleOptics');
     await range('41–80');
     expect(field()).toBeNull();
-    expect(container.textContent).toContain('Added by cyberware: TeleOptics +3');
+    expect(container.textContent).toContain('Added by gear: TeleOptics +3');
     await attack();
     expect(api.post).toHaveBeenCalledWith('/api/game/attack', expect.objectContaining({ target_id: FIRST, distance: 41 }));
   });
@@ -114,9 +118,33 @@ describe('AttackForm with cyberoptics (#551)', () => {
     await type('29');
     expect(container.textContent).not.toContain('TeleOptics');
     await type('30');
-    expect(container.textContent).toContain('Added by cyberware: TeleOptics +3');
+    expect(container.textContent).toContain('Added by gear: TeleOptics +3');
     await attack();
     expect(api.post).toHaveBeenCalledWith('/api/game/attack', expect.objectContaining({ target_id: FIRST, distance: 30 }));
+  });
+
+  it('what is on the gun counts like cyberoptics, and says whether a Smartgun is connected (#605)', async () => {
+    more = { smartgun: 'connected', attack_bonuses: [{ name: 'Smartgun Link', kind: 'ranged', value: 1 }, { name: 'Long Glass', kind: 'range', min_range: 30, value: 2 }] };
+    await show([]);
+    expect(container.textContent).toContain('Smartgun Link connected');
+    expect(container.textContent).toContain('Added by gear: Smartgun Link +1');
+    await range('21–40');
+    await type('30');
+    expect(container.textContent).toContain('Added by gear: Long Glass +2, Smartgun Link +1');
+    expect(container.textContent).toContain('(12 - 3)');
+  });
+
+  it('an unconnected link adds nothing; a gun that needs it cannot be fired (#605)', async () => {
+    more = { smartgun: 'unconnected' };
+    await show([]);
+    await range('0–20');
+    expect(container.textContent).toContain('Smartgun Link not connected, so it adds nothing');
+    expect(goButton(container).disabled).toBe(false);
+    more = { smartgun: 'unconnected', connection_problem: '[EXAMPLE] Connect it' };
+    await show([]);
+    expect(container.textContent).toContain('[EXAMPLE] Connect it.');
+    expect(container.textContent).toContain('Smartgun Link not connected');
+    expect(goButton(container).disabled).toBe(true);
   });
 
   it.each(['far', '20', '41', '29.5'])('refuses %s: no whole number in the chosen range', async (text) => {

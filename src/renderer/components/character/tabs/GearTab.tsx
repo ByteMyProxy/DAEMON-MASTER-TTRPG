@@ -302,6 +302,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 // ── Inventory-driven view (DB source of truth) ─────────────────────────────
 
 interface InventoryRowProps {
+  campaignId?: string;
   item: InventoryItem;
   onEquip: (id: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => void;
   onSell: (item: InventoryItem) => void;
@@ -361,7 +362,7 @@ function useCoat(item: InventoryItem, entry: unknown) {
   }, [item, entry, rows]);
 }
 
-function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
+function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
@@ -518,7 +519,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} reload={reload} {...magazine} />
         </div>
       )}
-      {expanded && effectiveCategory(item) === 'weapon' && !onTheGround && <AttachmentLine weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
+      {expanded && effectiveCategory(item) === 'weapon' && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
       {expanded && facts?.own?.needsKey && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <KeyLine characterId={item.character_id} weaponId={item.id} isSet={facts.keyed === true} disabled={gmControlled} />
@@ -555,14 +556,14 @@ export function GearTab({ campaignId, ...props }: GearTabProps) {
   const [selling, setSelling] = useState<{ id: string; name: string } | null>(null);
   return (
     <>
-      <GearList {...props} onSell={(item) => setSelling({ id: item.id, name: item.item_name })} />
+      <GearList {...props} campaignId={campaignId} onSell={(item) => setSelling({ id: item.id, name: item.item_name })} />
       {/* Here, not in the list, whose rows change with the sale (#621) */}
       {selling && props.characterId && <SellDialog key={selling.id} item={selling} characterId={props.characterId} campaignId={campaignId} onClose={() => setSelling(null)} />}
     </>
   );
 }
 
-function GearList({ character, characterId, onNavigate, onSell }: Omit<GearTabProps, 'campaignId'> & { onSell: (item: InventoryItem) => void }) {
+function GearList({ campaignId, character, characterId, onNavigate, onSell }: GearTabProps & { onSell: (item: InventoryItem) => void }) {
   const { items: inventoryItems, balance, fetchInventory, setEquipped } = useInventoryStore();
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
@@ -681,7 +682,7 @@ function GearList({ character, characterId, onNavigate, onSell }: Omit<GearTabPr
                 <p className="text-xs text-[#2a4a5a] px-1 py-2">No items match</p>
               ) : (
                 sortItems(filteredItems).map(item => (
-                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                  <InventoryRow key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                 ))
               )}
             </div>
@@ -696,7 +697,7 @@ function GearList({ character, characterId, onNavigate, onSell }: Omit<GearTabPr
                   <p className="text-xs text-[#2a4a5a] px-1 py-2">Nothing equipped</p>
                 ) : (
                   equippedItems.map(item => (
-                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    <InventoryRow key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))
                 )}
               </div>
@@ -707,7 +708,7 @@ function GearList({ character, characterId, onNavigate, onSell }: Omit<GearTabPr
                 <SectionLabel label="Bag" sub={`${bagItems.length} items`} />
                 <div className="px-2 py-2 space-y-1">
                   {bagItems.map(item => (
-                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    <InventoryRow key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))}
                 </div>
               </ScanPanel>

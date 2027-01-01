@@ -23,7 +23,7 @@ import { lostPartFoundation, lostPartHasSide, type InjuredCyberware, type PartRe
 import { modifierNote } from '@shared/dice/modifiers';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, DODGE_MIN_REF, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
-import { attackBonusTerms, type AttackBonusView } from '@shared/data/attackBonus';
+import { attackBonusTerms, bonusesFor, type AttackBonusView } from '@shared/data/attackBonus';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
 import type { WeaponQuality } from '@shared/combat/derivedStats';
 import { rangeNamesOf } from '@shared/combat/rangeTable';
@@ -423,11 +423,15 @@ export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped' | 'dr
   return [r.ignited && fireText(r.ignited), r.aimed_injury && `Critical Injury: ${injuryTitle(r.aimed_injury)}${r.special_move || r.resist ? '' : ' (Aimed Shot)'}`, r.prone && 'Prone', r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`, fellText(r.dropped_by_injury)].filter(Boolean).join('; ');
 }
 
-/** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
+/** #605 (Core PDF p.345): a weapon with a Smartgun Link that fires all the same. */
+export const smartgunText = (state: NonNullable<InventoryWeaponStatus['smartgun']>): string => (state === 'connected' ? 'Smartgun Link connected'
+  : 'Smartgun Link not connected, so it adds nothing: it takes free Interface Plugs or a Subdermal Grip, and a Neural Link');
+
+/** #551, #605: what cyberoptics and attachments do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
 export function attackBonusLine(bonuses: readonly AttackBonusView[], attack: Parameters<typeof attackBonusTerms>[1]): string {
   const terms = attackBonusTerms(bonuses, attack);
-  const added = terms.length > 0 ? `Added by cyberware: ${terms.map((t) => `${t.label} +${t.value}`).join(', ')}` : '';
-  const far = attack.kind === 'ranged' && attack.distance === undefined ? bonuses.find((b) => b.kind === 'range') : undefined;
+  const added = terms.length > 0 ? `Added by gear: ${terms.map((t) => `${t.label} +${t.value}`).join(', ')}` : '';
+  const far = attack.kind === 'ranged' && attack.distance === undefined ? bonusesFor(bonuses, attack.mode).find((b) => b.kind === 'range') : undefined;
   const hint = far?.kind === 'range' ? `${far.name}: +${far.value} from ${far.min_range} m/yds. Enter the distance to use it.` : '';
   return [added, hint].filter(Boolean).join('. ');
 }

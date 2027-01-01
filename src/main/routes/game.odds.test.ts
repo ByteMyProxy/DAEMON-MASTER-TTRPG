@@ -77,7 +77,7 @@ async function scene() {
     const [attacker, target] = by === 'you' ? [now.you, now.npc] : [now.npc, now.you];
     const own = by === 'you' && a.attackKind === 'ranged';
     const level = attackSkillLevel(a.attackKind, a.skill, skillLookupFromMap(attacker.skills));
-    const shown = attackOdds(attacker, target, { location: 'body', dodge: false, skill: undefined, afraid: isAfraid(now.encounter.fears, attacker.id, [target.id]), ...a, level }, now.encounter.combatants, [], now.facts);
+    const shown = attackOdds(attacker, target, { mode: 'single', location: 'body', dodge: false, skill: undefined, afraid: isAfraid(now.encounter.fears, attacker.id, [target.id]), ...a, level }, now.encounter.combatants, [], now.facts);
     const res = ok(await post('/api/game/attack', {
       campaign_id: id, encounter_id: now.encounter.id, attacker_id: attacker.id, target_id: target.id, attack_kind: a.attackKind, location: a.location ?? 'body', dodge: a.dodge ?? false,
       ...(a.attackKind === 'ranged' ? { weapon_skill: 'Handgun', distance: a.distance } : { in_reach: true }), ...(own ? { weapon_inventory_id: pistol } : {}), ...body,
@@ -150,7 +150,7 @@ describe('the chance and the roll have the same numbers', () => {
       expect((await s.compare(by, shot, more)).defense.mode).toBe('dv');
       const { encounter, facts, you, npc } = await s.read();
       const [a, t] = by === 'you' ? [you, npc] : [npc, you];
-      expect(attackOdds(a, t, { attackKind: 'brawling', location: 'body', dodge: false, skill: undefined, level: 4 }, encounter.combatants, [], facts)).toEqual({ sure: true });
+      expect(attackOdds(a, t, { mode: 'single', attackKind: 'brawling', location: 'body', dodge: false, skill: undefined, level: 4 }, encounter.combatants, [], facts)).toEqual({ sure: true });
     }
   });
 

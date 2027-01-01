@@ -22,7 +22,7 @@ export function roundsText(w: Pick<InventoryWeaponStatus, 'rounds' | 'arrows' | 
 
 /** Why this weapon cannot attack now. */
 export const weaponProblem = (w: InventoryWeaponStatus): string | undefined =>
-  (w.shorted ? 'Shorted out' : w.damage_missing ? 'No damage' : w.jammed ? 'Jammed' : w.empty ? 'Empty' : w.arrows?.length === 0 ? 'No arrows' : w.hands_problem);
+  (w.shorted ? 'Shorted out' : w.damage_missing ? 'No damage' : w.jammed ? 'Jammed' : w.empty ? 'Empty' : w.arrows?.length === 0 ? 'No arrows' : w.hands_problem ?? (w.connection_problem && 'Smartgun Link not connected'));
 
 /** #602: who fires, for a weapon that takes a minimum BODY; `body` null: not known. */
 export interface Shooter { body: number | null; mounted: boolean }
