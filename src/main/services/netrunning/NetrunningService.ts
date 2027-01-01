@@ -74,6 +74,7 @@ import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/tim
 import { notYet } from '../../../shared/combat/ambush.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import type { GroupSpec } from '../../../shared/combat/encounterGroup.js';
+import { wornFrames } from '../../../shared/data/linearFrame.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
   INTERFACE_RANK_MAX, NETRUN_ERRORS, activationProblem, atRest, deactivationProblem, depthDelta, encounteredIce, floorDv, floorLinks, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
@@ -1918,7 +1919,9 @@ ${table}`;
     const { characterId, rank } = this.interfaceSheet(campaignId, state);
     if (characterId === undefined) return { runnerId: undefined, rank, owned: null, seesMeatspace: true };
     const rows = this.deckRows(characterId);
-    const kit = netrunningKit(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
+    const lookup = cachedCyberwareLookup(this.gameDataService.getCyberware());
+    const [frame] = wornFrames(rows, lookup, (r) => this.gameDataService.gearText(r.item_key), 0); // #610
+    const kit = netrunningKit(rows, lookup, frame?.working ? frame.plugs : 0);
     if (kit.error) throw new ConflictError(kit.error);
     return { runnerId: characterId, rank, owned: this.inventoryDeck(rows, characterId, wantedDeck), seesMeatspace: kit.seesMeatspace };
   }

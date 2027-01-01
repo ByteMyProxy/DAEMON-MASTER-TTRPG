@@ -171,6 +171,18 @@ describe('jack-in window deck (#658)', () => {
     expect(container.querySelector('[role=note]')?.textContent).toBe(text);
   });
 
+  it('a worn Linear Frame has the only Interface Plugs (#610)', async () => {
+    const before = useCatalogStore.getState();
+    setCatalogSnapshot({ programs: [SYN_PROGRAM_CYBERDECK], gear: [{ name: 'Tin Suit', category: 'Tools', cost: 50, availability: 'premium', description: "[EXAMPLE] User increases their BODY to 11 while plugged into the frame. This increase in BODY does not increase the user's HP or change their Death Save. Requires 1 installation of Interface Plugs to operate." }] } as never);
+    useCatalogStore.setState({ snapshotVersion: 'frame' });
+    inventory = async () => ({ items: [...KIT, deckRow(NEW), { ...kitRow('gear', 'Tin Suit'), equipped: 1 }] });
+    await mount();
+    await pickArchitecture();
+    expect(button('Start Dive').disabled).toBe(true);
+    expect(container.querySelector('[role=note]')?.textContent).toBe(NETRUN_ERRORS.PLUGS_IN_USE);
+    useCatalogStore.setState({ snapshotVersion: before.snapshotVersion });
+  });
+
   it('no goggles: the dive is allowed with a warning', async () => {
     inventory = async () => ({ items: [LINK, PLUGS, deckRow(NEW)] });
     await mount();

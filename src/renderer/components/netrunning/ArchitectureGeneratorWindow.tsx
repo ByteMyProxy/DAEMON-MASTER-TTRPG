@@ -15,6 +15,7 @@ import { useGmControlled } from '@/components/character/GmControl'
 import { ArchitectureShop } from './ArchitectureShop'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
+import { useFrames } from '@/lib/frames'
 import { catalogIceStatsComplete } from '@shared/data/iceStats'
 
 import { DEFAULT_NET_RATING, ICE_TYPES, NET_RATINGS, type NetRating } from '@shared/types/netrun'
@@ -51,10 +52,11 @@ export function ArchitectureGeneratorWindow() {
   )
   // The same rules the server applies at jack-in; without loaded rows the server decides about the kit.
   const sheet = interfaceRank(character)
+  const [frame] = useFrames(characterId, rows) // #610
   const kit = useMemo(
-    () => (rowsStatus === 'ready' ? netrunningKit(rows, cachedCyberwareLookup(getCyberware())) : null),
+    () => (rowsStatus === 'ready' ? netrunningKit(rows, cachedCyberwareLookup(getCyberware()), frame?.working ? frame.plugs : 0) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-    [rows, rowsStatus, catalogVersion],
+    [rows, rowsStatus, catalogVersion, frame],
   )
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
   const { programRows, usableIce, netRows, ratings } = useMemo(

@@ -24,6 +24,8 @@ import { attachedMelee, endsConcealment, feedWith, fittedOn, underbarrelOf } fro
 import { AttachmentLine } from './AttachmentLine';
 import { WornHostLine } from './WornHostLine';
 import { wornHost } from '@/lib/wornHosts';
+import { useFrames } from '@/lib/frames';
+import { frameLine } from '@shared/data/linearFrame';
 import { characterChanged } from '@/lib/campaignCharacter';
 import { gloveSide } from '@shared/data/wornHosts';
 import { attachmentEntry, useFitted } from '@/lib/attachments';
@@ -306,6 +308,8 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 
 // ── Inventory-driven view (DB source of truth) ─────────────────────────────
 
+const NO_ITEMS: readonly InventoryItem[] = [];
+
 interface InventoryRowProps {
   campaignId?: string;
   item: InventoryItem;
@@ -394,6 +398,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
   const entry = useCatalogEntry(effectiveCategory(item), item);
   const host = useMemo(() => wornHost(item), [item, entry]); // eslint-disable-line react-hooks/exhaustive-deps -- #609; `entry` changes with the catalog
   const glove = gloveSide(item);
+  const frame = useFrames(item.character_id, useInventoryStore((s) => (isEquipped && item.item_category === 'gear' ? s.items : NO_ITEMS))).find((f) => isEquipped && f.id === item.id); // #610
   const magazine = useMagazine(item, entry);
   const packCharge = usePackCharge(item);
   const coat = useCoat(item, entry);
@@ -542,6 +547,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
           <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} reload={reload} {...magazine} />
         </div>
       )}
+      {frame && <p className={`mx-4 py-1 text-xs ${frame.working ? 'text-muted-foreground' : 'text-warning'}`}>{frameLine(frame)}</p>}
       {expanded && <WornHostLine campaignId={campaignId} item={item} stats={stats} disabled={gmControlled} />}
       {expanded && effectiveCategory(item) === 'weapon' && !host && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
       {expanded && facts?.own?.needsKey && !onTheGround && (

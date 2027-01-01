@@ -129,6 +129,18 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(world.character).not.toHaveProperty('cyberware');
   });
 
+  it('a worn Linear Frame: as it is in this campaign now (#610)', async () => {
+    const created = await request(app).post('/api/characters').send({ data: { name: '[EXAMPLE] V', role: 'Solo', ...legalBuild(), cyberware: [], gear: [{ name: '[EXAMPLE] Suit', category: 'Tools', cost: 0, quantity: 1 }], weapons: [] } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const cId = await createCampaign();
+    expect((await request(app).post(`/api/characters/${created.body.id}/assign/${cId}`)).status).toBe(200);
+    const rows = inventoryService.getInventory(campaignManager.getCampaignCharacterId(cId)!);
+    const frames = vi.spyOn(combatService, 'framesOf').mockReturnValue(rows.map((r) => ({ id: r.id, name: r.item_name, body: 11, plugs: 1, working: false, problem: '[EXAMPLE] busy' })));
+    const { world } = await send(cId);
+    expect(frames).toHaveBeenCalledWith(cId, { netrun_state: undefined });
+    expect(JSON.stringify(world)).toContain('"linear_frame":{"body":11,"plugged_in":false,"problem":"[EXAMPLE] busy"}');
+  });
+
   it('own Black ICE: marked in the queue, and its program says what it does (#578)', async () => {
     const cId = await createCampaign();
     await request(app).post('/api/game/encounter').send({ campaign_id: cId });
