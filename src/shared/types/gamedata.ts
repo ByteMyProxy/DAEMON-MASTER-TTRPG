@@ -547,7 +547,7 @@ export interface SpecialMoveRow {
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 /** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
-export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle', 'service'] as const;
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle', 'service', 'weapon-quality'] as const;
 export type EconomyKind = typeof ECONOMY_KINDS[number];
 /** `cost` per month. */
 export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
@@ -580,7 +580,9 @@ export const SERVICE_UNITS = ['hour', 'night', 'month', 'job'] as const;
  * (the last one: or higher); `bed`: a night in a hospital bed (p.226).
  */
 export interface ServiceRow { name: string; kind: 'service'; cost: number; per?: typeof SERVICE_UNITS[number]; treatment_dv?: number; bed?: true; source?: string }
-export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow;
+/** #607: what a weapon of this standard price costs in Poor and in Excellent quality (PDF p.343). */
+export interface WeaponQualityRow { name: string; kind: 'weapon-quality'; cost: number; poor: number; excellent: number; source?: string }
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow | WeaponQualityRow;
 
 /** #537: other ways to get hurt (Core Rulebook PDF p.181-182), by `kind`; `dice` is `<n>d<sides>`, distances in m/yds. */
 export const HAZARD_KINDS = ['fire', 'vacuum', 'electrocution', 'radiation', 'exposure', 'fall', 'poison', 'drug'] as const;

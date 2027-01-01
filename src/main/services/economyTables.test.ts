@@ -67,6 +67,8 @@ const SERVICES = [
   ...Array.from({ length: 29 }, (_, i) => `| Show ${'ab'.repeat(i + 1)} | ${i + 1}eb (Cheap) |`),
 ];
 const BED = '[EXAMPLE] Stay if you like, beds are 95eb (Premium) a night. Bring a book.';
+const QUALITY = ['| Standard Quality Weapon Cost | Poor Quality Weapon Cost | Excellent Quality Weapon Cost |', '|---|---|---|',
+  '| 35eb (Costly) | 15eb (Everyday) | 95eb (Premium) |', '| 95eb (Premium) | 35eb (Costly) | 1,060eb (Very Expensive) |', '| 1,060eb (Very Expensive) | 95eb (Premium) | 7,000eb (Luxury) |'];
 const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
 
 describe('parseEconomyTables', () => {
@@ -84,7 +86,7 @@ describe('parseEconomyTables', () => {
   });
 
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES, QUALITY));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -138,6 +140,21 @@ describe('parseEconomyTables', () => {
   it.each([
     ['a price without a category', '| Rickshaw | 25eb |'], ['a category nobody knows', '| Rickshaw | 25eb (Steep) |'], ['no price', '| Rickshaw | (Costly) |'], ['a service twice', SERVICES[3]], ['a free one', '| Rickshaw | 0eb (Cheap) |'],
   ])('%s: no services list (#623)', (_what, line) => { expect(kinds(md([BED], swap(SERVICES, 2, line)))).toEqual([]); });
+
+  it('reads what weapons cost in another quality, the first whole copy (#607)', () => {
+    expect(parseEconomyTables(md(QUALITY.slice(0, 4), QUALITY, QUALITY))).toEqual([
+      { name: 'Weapon quality at 35eb', kind: 'weapon-quality', cost: 35, poor: 15, excellent: 95 },
+      { name: 'Weapon quality at 95eb', kind: 'weapon-quality', cost: 95, poor: 35, excellent: 1060 },
+      { name: 'Weapon quality at 1060eb', kind: 'weapon-quality', cost: 1060, poor: 95, excellent: 7000 },
+    ]);
+  });
+
+  it.each([
+    ['a price without a category', '| 35eb | 15eb (Everyday) | 95eb (Premium) |'], ['a category nobody knows', '| 35eb (Steep) | 15eb (Everyday) | 95eb (Premium) |'],
+    ['a Poor one that costs more', '| 35eb (Costly) | 45eb (Costly) | 95eb (Premium) |'], ['a cheaper Excellent one', '| 35eb (Costly) | 15eb (Everyday) | 35eb (Costly) |'],
+    ['a standard price twice', QUALITY[3]], ['a cell too few', '| 35eb (Costly) | 15eb (Everyday) |'], ['a cell too many', `${QUALITY[2]} 9eb (Cheap) |`],
+  ])('%s: no prices of weapon quality (#607)', (_what, line) => { expect(kinds(md(swap(QUALITY, 2, line)))).toEqual([]); });
+  it('a table with more rows is another table (#607)', () => { expect(kinds(md([...QUALITY, '| 7,000eb (Luxury) | 1,060eb (Very Expensive) | 20,000eb (Super Luxury) |']))).toEqual([]); });
 
   it("takes a service's price only (#623)", () => {
     const ride = SYN_ECONOMY.find((r) => r.kind === 'service')!;
@@ -266,8 +283,8 @@ describe('economy extraction', () => {
     return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
   };
   async function extract(slug: string, text: string): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const staging = `${EXPANSIONS}/staging/${slug}.md`;
+    const output = `${EXPANSIONS}/${slug}.json`;
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, text, 'utf-8');
     await extractor().extract('12345678-1234-4234-8234-123456789012', staging, ['economy']);
@@ -286,7 +303,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES));
+    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES, QUALITY));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));
@@ -312,8 +329,8 @@ describe('economy extraction', () => {
     const entry = { ...meta, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 23 };
     expect(upgradeCategories({ economy: SYN_ECONOMY.slice(0, 11), extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual(['economy']); // #617
     expect(upgradeCategories({ economy: SYN_ECONOMY, extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual([]);
-    for (const kind of ['operator', 'market-stock', 'job-pay', 'hustle', 'service']) { // #619, #620, #622, #623
-      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 28, 'cyberpunk-red')).toEqual(['economy']);
+    for (const kind of ['operator', 'market-stock', 'job-pay', 'hustle', 'service', 'weapon-quality']) { // #619, #620, #622, #623, #607
+      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 36, 'cyberpunk-red')).toEqual(['economy']);
     }
   });
 });

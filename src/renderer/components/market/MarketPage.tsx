@@ -90,7 +90,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
       {night && <NightMarketShelves market={market} />}
       {market && tradeFor && campaignId !== undefined && (
         <TradeDialog
-          key={`${market.id}|${tradeFor.lineKey}`} want={{ key: tradeFor.itemKey, name: tradeFor.name, cost: tradeFor.cost, ...(tradeFor.ammoType === undefined ? {} : { ammo_type: tradeFor.ammoType }) }}
+          key={`${market.id}|${tradeFor.lineKey}`} want={{ key: tradeFor.itemKey, name: tradeFor.name, cost: tradeFor.cost, ...(tradeFor.ammoType === undefined ? {} : { ammo_type: tradeFor.ammoType }), ...(tradeFor.quality === undefined ? {} : { quality: tradeFor.quality }) }}
           host={market.host} campaignId={campaignId} characterId={characterId} onClose={() => setTrade(null)}
         />
       )}

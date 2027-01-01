@@ -4,6 +4,7 @@ import { coatedWith, fitsHolder, heldIn, holdsCategory, type CyberwareHolds } fr
 import { getAmmunition, getArmor, getGear, getWeapons } from '@shared/data/GameDataLoader';
 import { readLooseArm } from '@shared/data/quickChange';
 import { parseJsonObject } from '@shared/utils/rawObject';
+import { boughtQuality, qualityName } from '@shared/data/weaponQuality';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import type { CyberwareState } from '@shared/data/cyberwareInstall';
 import type { InventoryItem } from '@/state/inventoryStore';
@@ -20,6 +21,9 @@ interface CyberweaponHolderProps {
 }
 
 const ROWS: Record<string, () => readonly { name: string }[]> = { weapons: getWeapons, gear: getGear, ammunition: getAmmunition, armor: getArmor };
+
+/** Two weapons of one kind differ by their quality (#607). */
+const nameOf = (i: InventoryItem): string => qualityName(i.item_name, boughtQuality(parseJsonObject(i.item_data)));
 
 /** What an implant says when it is empty, when nothing owned fits, and on its two buttons. */
 function holderTexts(holds: CyberwareHolds): { empty: string; none: string; putIn: string; takeOut: string } {
@@ -66,17 +70,17 @@ export function CyberweaponHolder({ state, items, disabled, onChange }: Cyberwea
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         <span>
-          {state.name}{sideSuffix(state.side)}: {held ? held.item_name : text.empty}
+          {state.name}{sideSuffix(state.side)}: {held ? nameOf(held) : text.empty}
           {state.working ? '' : ' (not working)'}
         </span>
         {held && vial && (
-          <button type="button" className={LINK} disabled={disabled || !state.working} onClick={() => onChange({ coat: true }, `${held.item_name} applied to ${state.name}.`)}>
+          <button type="button" className={LINK} disabled={disabled || !state.working} onClick={() => onChange({ coat: true }, `${nameOf(held)} applied to ${state.name}.`)}>
             Apply (uses it up)
           </button>
         )}
         {held && builtIn && <span>(built in)</span>}
         {held && !builtIn && (
-          <button type="button" className={LINK} disabled={disabled} onClick={() => onChange({ release: held.id }, `${held.item_name} is out of ${state.name}.`)}>
+          <button type="button" className={LINK} disabled={disabled} onClick={() => onChange({ release: held.id }, `${nameOf(held)} is out of ${state.name}.`)}>
             {text.takeOut}
           </button>
         )}
@@ -99,9 +103,9 @@ export function CyberweaponHolder({ state, items, disabled, onChange }: Cyberwea
             onChange={(e) => setPicked(e.target.value)}
           >
             <option value="">Choose</option>
-            {fitting.map((i) => <option key={i.id} value={i.id}>{i.item_name}</option>)}
+            {fitting.map((i) => <option key={i.id} value={i.id}>{nameOf(i)}</option>)}
           </select>
-          <button type="button" className={LINK} disabled={disabled || !chosen} onClick={() => chosen && onChange({ hold: chosen.id }, `${chosen.item_name} is in ${state.name}.`)}>
+          <button type="button" className={LINK} disabled={disabled || !chosen} onClick={() => chosen && onChange({ hold: chosen.id }, `${nameOf(chosen)} is in ${state.name}.`)}>
             {text.putIn}
           </button>
         </div>

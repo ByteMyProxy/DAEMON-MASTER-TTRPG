@@ -12,6 +12,7 @@ import { repairCost } from '../data/itemRepair.js';
 import { fittedOn } from '../data/attachments.js';
 import { isLoose, type AmmoRow } from '../data/magazine.js';
 import { chipSkillOf } from '../data/skillChip.js';
+import { boughtQuality, qualityName } from '../data/weaponQuality.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
 import { shieldRowHp } from '../data/shields.js';
 import { readFence, withoutFences } from '../utils/chatFence.js';
@@ -61,7 +62,8 @@ export function listPrice(row: SaleRow, catalogItem: Record<string, unknown> | n
 export function saleName(row: Pick<SaleRow, 'item_name' | 'item_data' | 'quantity'>): string {
   const data = parseJsonObject(row.item_data);
   const what = ammoHoldingText(data, row.quantity) ?? chipSkillOf(data);
-  return what ? `${row.item_name} (${what})` : row.quantity > 1 ? `${row.quantity}× ${row.item_name}` : row.item_name;
+  const name = qualityName(row.item_name, boughtQuality(data)); // #607
+  return what ? `${name} (${what})` : row.quantity > 1 ? `${row.quantity}× ${name}` : name;
 }
 /** Ammunition is counted in lots: the rounds of one, null for anything that is counted by the piece. */
 export function lotSize(row: Pick<SaleRow, 'item_category' | 'item_data'>): number | null {

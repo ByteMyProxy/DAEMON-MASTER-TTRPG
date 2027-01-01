@@ -10,7 +10,9 @@ import { KitPanel } from './KitPanel';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { LuxuryTag } from './LuxuryTag';
-import { isLuxuryItem } from '@shared/data/priceCategory';
+import { isLuxuryItem, LUXURY_CAUTION } from '@shared/data/priceCategory';
+import { getEconomy } from '@shared/data/GameDataLoader';
+import { otherQualities, pricedAs, qualityName, type BoughtQuality } from '@shared/data/weaponQuality';
 import {
   computeEquipmentBudget,
   findCatalogByName,
@@ -100,10 +102,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
     (w): w is CharacterWeapon => typeof w !== 'string'
   );
 
-  const handleAddWeapon = (w: Weapon) => {
+  const economy = useMemo(() => getEconomy(), [snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleAddWeapon = (w: Weapon, quality?: BoughtQuality) => {
     dispatch({
       type: 'ADD_WEAPON',
-      weapon: { name: w.name, type: w.type, damage: w.damage ?? '', ammo: w.magazine, equipped: true },
+      weapon: { name: w.name, type: w.type, damage: w.damage ?? '', ammo: w.magazine, equipped: true, ...(quality ? { quality } : {}) },
     });
   };
 
@@ -362,6 +365,20 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                               {w.concealable ? 'Concealable' : 'Not concealable'}
                             </Badge>
                           </div>
+                          {/* #607 */}
+                          <div className="flex flex-wrap gap-1">
+                            {otherQualities(w as unknown as Record<string, unknown>, 'weapons', economy).map(({ quality, item }) => (
+                              <Button
+                                key={quality} type="button" variant="outline" size="sm"
+                                className={`h-6 px-2 text-[11px] ${(item.cost as number) > remaining ? 'border-danger text-danger' : ''}`}
+                                title={isLuxuryItem(item) ? LUXURY_CAUTION : undefined}
+                                aria-label={`Add ${qualityName(w.name, quality)}, ${item.cost}eb`}
+                                onClick={() => handleAddWeapon(w, quality)}
+                              >
+                                + {quality === 'poor' ? 'Poor' : 'Excellent'} {item.cost as number}eb
+                              </Button>
+                            ))}
+                          </div>
                         </CatalogCard>
                       );
                     })}
@@ -378,6 +395,8 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
               </span>
               {selectedWeapons.map((w, i) => {
                 const cat = weaponsCatalog.find((cw) => cw.name === w.name);
+                const cost = pricedAs(w, (cat ?? null) as Record<string, unknown> | null, economy)?.cost;
+                const name = qualityName(w.name, w.quality);
                 return (
                   <div
                     key={`${w.name}-${i}`}
@@ -387,18 +406,18 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       {cat ? (
                         <WeaponTooltip item={cat}>
                           <span className="cursor-help border-b border-dotted border-text-muted/30">
-                            {w.name}
+                            {name}
                           </span>
                         </WeaponTooltip>
                       ) : (
-                        <span>{w.name}</span>
+                        <span>{name}</span>
                       )}
                       <span className="text-xs text-text-muted">
                         DMG {w.damage || '—'}{w.ammo ? ` · Magazine ${w.ammo}` : ''}
                       </span>
-                      {cat && (
+                      {typeof cost === 'number' && (
                         <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
-                          {cat.cost}eb
+                          {cost}eb
                         </Badge>
                       )}
                     </div>

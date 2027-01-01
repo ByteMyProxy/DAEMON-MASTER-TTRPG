@@ -94,12 +94,20 @@ describe('effectiveStat / effectiveStats (#470)', () => {
 });
 
 describe('weaponRowFacts (#470)', () => {
-  it('the catalog row wins per field; average is standard; a ranged skill gives kind ranged', () => {
+  it('the catalog row wins per field; a ranged skill gives kind ranged', () => {
     const facts = weaponRowFacts(
-      { quality: 'excellent' },
-      { name: '[EXAMPLE] Junk Pistol', quality: 'average', skill: 'Handgun', damage: '2d6', type: 'ranged' },
+      { quality: 'excellent', damage: '9d6' },
+      { name: '[EXAMPLE] Junk Pistol', quality: 'poor', skill: 'Handgun', damage: '2d6', type: 'ranged' },
     );
-    expect(facts).toEqual({ quality: 'standard', skill: 'Handgun', damage: '2d6', kind: 'ranged' });
+    expect(facts).toEqual({ quality: 'poor', skill: 'Handgun', damage: '2d6', kind: 'ranged' });
+  });
+
+  it('a melee or ranged weapon bought in another quality keeps it, an exotic does not (#607); average is standard', () => {
+    const row = { name: '[EXAMPLE] Pistol', quality: 'average', skill: 'Handgun', damage: '2d6', type: 'ranged' };
+    expect(weaponRowFacts({ quality: 'excellent' }, row).quality).toBe('excellent');
+    expect(weaponRowFacts({ quality: 'poor' }, { ...row, quality: undefined }).quality).toBe('poor');
+    expect(weaponRowFacts({ quality: 'excellent' }, { ...row, type: 'exotic' }).quality).toBe('standard');
+    expect(weaponRowFacts({}, row).quality).toBe('standard');
   });
 
   it('item_data only: quality, type melee -> melee; skill Melee Weapon -> melee', () => {

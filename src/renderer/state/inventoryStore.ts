@@ -1,6 +1,7 @@
 import type { TransactionType } from '@shared/types/ledger';
 import type { Side } from '@shared/data/cyberwareMounts';
 import { create } from 'zustand';
+import type { BoughtQuality } from '@shared/data/weaponQuality';
 import { apiClient } from '@/lib/api';
 import type { TherapyOrder } from '@shared/rules/therapy';
 import type { SculptOrder } from '@shared/rules/bodysculpt';
@@ -60,6 +61,7 @@ interface CheckoutLineItem {
   quantity: number;
   /** #474: the ammunition type of an ammo line. */
   ammoType?: string;
+  quality?: BoughtQuality;
 }
 
 interface InventoryState {

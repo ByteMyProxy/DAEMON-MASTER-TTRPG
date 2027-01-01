@@ -633,6 +633,23 @@ describe('buildCharacter -> CharacterManager.create', () => {
     expect(inv.getInventory(created.id).some(r => r.item_key === `programs:${SYN_PROGRAM_BOOSTER.name}`)).toBe(true);
   });
 
+  it('#607 parity: weapons in another quality cost the same in the wizard and in the seed; without a price Finish is blocked', async () => {
+    const dir = path.join(root, 'expansions-quality');
+    writeSyntheticCore(dir);
+    const gds = new GameDataService(undefined, { expansionsDir: dir });
+    gds.init();
+    const inv2 = new InventoryService(db, gds);
+    setCatalogSnapshot(SYNTHETIC_CORE as never);
+    let s = makeState();
+    const add = (name: string, quality?: 'poor' | 'excellent') => { s = wizardReducer(s, { type: 'ADD_WEAPON', weapon: { name, type: 'melee', damage: '1d6', equipped: true, ...(quality ? { quality } : {}) } } as never); };
+    add('Practice Baton', 'excellent'); add('Training Sidearm', 'poor'); add('Practice Baton');
+    expect(computeEquipmentBudget(s).spent).toBe(90 + 25 + 40);
+    const created = await new CharacterManager(db, inv2).create({ data: buildCharacter(s) });
+    expect(EQUIPMENT_BUDGET - inv2.getBalance(created.id)).toBe(155);
+    setCatalogSnapshot(SYN_SNAPSHOT); // no economy rows
+    expect(checkCompliance(s)).toContainEqual({ field: 'equipmentBudget', message: CREATION_ERRORS.QUALITY, severity: 'error' });
+  });
+
   it('#474 parity: ammunition lots and an attachment cost 230 in the wizard and in the seed', async () => {
     // Own catalog with the ammunition override (mixed and per-unit rows), on the server and in the snapshot.
     const dir = path.join(root, 'expansions-ammo');
@@ -670,6 +687,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
 
 // ── #477: cyberware prerequisites and placement (the compliance lookup is memoised on the hydrated snapshot) ──
 import { CYBERWARE_PREREQ_ERROR } from './compliance';
+import { CREATION_ERRORS } from '@shared/schemas/moneyLimits';
 
 describe('checkCompliance — cyberware prerequisites (#477)', () => {
   const cyber = (r: Record<string, unknown>) => ({ humanity_loss: '0', cost: 10, install: 'clinic', type: 'cyberlimbs', ...r });

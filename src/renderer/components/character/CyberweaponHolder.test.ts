@@ -67,6 +67,14 @@ it('offers only what fits and is loose, and puts it in', async () => {
   expect(post).toHaveBeenCalledExactlyOnceWith('/api/inventory/c/cyberware/p/hold', { item_id: 'ww' });
 });
 
+it('weapons of one kind are told apart by their quality, here and on the Gear tab (#607)', async () => {
+  const owned = [row('ww', 'weapons', 'Knife', 0, { type: 'melee', quality: 'poor' }), row('www', 'weapons', 'Knife', 0, { type: 'melee', quality: 'excellent' }), row('wwww', 'weapons', 'Knife', 0, { type: 'melee', quality: 'average' })];
+  await show(CyberwareTab, POPUP, ...owned);
+  expect([...container.querySelectorAll('select[aria-label="Put into Popup"] option')].map((o) => o.textContent)).toEqual(['Choose', 'Knife (Poor Quality)', 'Knife (Excellent Quality)', 'Knife']);
+  await show(GearTab, ...owned);
+  for (const name of ['Knife (Poor Quality)', 'Knife (Excellent Quality)']) expect(container.textContent).toContain(name);
+});
+
 it('takes a vial out, applies it, and ends it', async () => {
   await show(CyberwareTab, TEETH, row('vv', 'gear', 'Vial of Poison', 0, { in_cyberware: 't' }));
   expect(container.textContent).toContain('Teeth: Vial of Poison');

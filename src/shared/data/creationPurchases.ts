@@ -27,7 +27,8 @@ import { guidedMethod } from './creationMethods.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { humanityLossAverage } from '../rules/humanity.js';
 import { deckSlots, fitsSuit, isArmDeckOption, slotCostOf, wearsSuit } from '../netrunning/deck.js';
-import type { NetrunnerProgram } from '../types/gamedata.js';
+import type { EconomyRow, NetrunnerProgram } from '../types/gamedata.js';
+import { inQuality, isBoughtQuality, unpricedQuality, type BoughtQuality } from './weaponQuality.js';
 import type { KitItem } from './roleKits.js';
 import type { CharacterArmor, CyberpunkCharacter, GearItem } from '../types/character.js';
 
@@ -63,6 +64,9 @@ export interface ResolvedPurchase {
   onDeck?: number;
   /** #567: a deck built into this Cyberarm. */
   inArm?: Side;
+  /** #607: a weapon of this quality. `notSold`: the catalog has no price for it, so nothing is charged and the seed refuses it. */
+  quality?: BoughtQuality;
+  notSold?: true;
 }
 
 /** The fixed 400 for a wizard shield the catalog does not list (the create is refused, never dropped). */
@@ -131,12 +135,17 @@ function cyberwareInstallFields(cw: object): Record<string, unknown> {
   return out;
 }
 
-function resolveWeapons(data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[]): void {
+function resolveWeapons(data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], economy: readonly EconomyRow[]): void {
   for (const weapon of data.weapons ?? []) {
     if (typeof weapon === 'string') continue;
     const key = `weapons:${weapon.name}`;
     const hit = lookup(key);
-    const match = hit && hit.catalogCategory === 'weapons' ? hit.item : null;
+    const standard = hit && hit.catalogCategory === 'weapons' ? hit.item : null;
+    const wanted = ownField(weapon, 'quality');
+    const quality = standard && isBoughtQuality(wanted) ? wanted : undefined;
+    const sold = standard && quality ? inQuality(standard, 'weapons', quality, economy) : standard;
+    const notSold = typeof sold === 'string';
+    const match = notSold ? unpricedQuality(standard!, quality!) : sold;
     // A catalog match stores the catalog row; otherwise only the name and equip flag, never the client's stats.
     const equipped = weapon.equipped === true;
     const itemJson = match
@@ -146,7 +155,7 @@ function resolveWeapons(data: CyberpunkCharacter, lookup: CreationLookup, out: R
     out.push({
       key: match ? key : unpricedKey('weapons', weapon.name), name: weapon.name, category: 'weapon', itemJson,
       price: match ? priceOf(match) : null, pool: 'equipment', equipped: equipped ? 1 : 0, slot: null, bucket: 'weapons',
-      catalogItem: match, quantity: 1,
+      catalogItem: match, quantity: 1, ...(quality ? { quality } : {}), ...(notSold ? { notSold: true as const } : {}),
     });
   }
 }
@@ -321,10 +330,11 @@ function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase 
  * `kit` (#486): the role's starting kit; the rows it covers cost nothing.
  * `checkPlacement` (#544): cyberware that finds no free Option Slots is seeded uninstalled too.
  * `skills` (#550, server seed only): a Skill Chip keeps the Skill chosen for it when it can be made for it, else it has none yet.
+ * `economy` (#607): the rows that price a weapon of Poor or Excellent quality.
  */
 export function resolveCreationPurchases(
   data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup, kit: readonly KitItem[] = [],
-  opts: { checkPlacement?: boolean; skills?: SkillCatalogMap } = {},
+  opts: { checkPlacement?: boolean; skills?: SkillCatalogMap; economy?: readonly EconomyRow[] } = {},
 ): ResolvedPurchase[] {
   // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
   const lookup: CreationLookup = key => {
@@ -333,7 +343,7 @@ export function resolveCreationPurchases(
     return hit;
   };
   const out: ResolvedPurchase[] = [];
-  resolveWeapons(data, lookup, out);
+  resolveWeapons(data, lookup, out, opts.economy ?? []);
   resolveArmor(data, lookup, out);
   resolveCyberware(data, lookup, out, installRules, opts.checkPlacement, opts.skills);
   for (const entry of data.gear ?? []) {
@@ -379,6 +389,7 @@ function allocateKit(purchases: readonly ResolvedPurchase[], kit: readonly KitIt
       if (free <= 0 || canonicalCyberwareName(p.name) !== name) continue;
       if (item.category === 'gear' ? p.bucket !== 'gear' : p.category !== rowCategory(item.category)) continue;
       if (item.category === 'cyberware' && p.equipped !== 1) continue;
+      if (p.quality) continue; // #607: the kit has standard weapons
       if (item.category === 'ammunition' && parsed(p.itemJson).ammo_type !== item.ammo_type) continue;
       // An unpriced entry is one row whatever its count; the kit grants the printed count.
       const taken = p.catalogItem === null ? left : Math.min(left, free);

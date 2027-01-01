@@ -3,6 +3,7 @@ import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
+import { boughtQuality, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
 import { stripInvisible } from '../../../shared/utils/displayText.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -35,6 +36,8 @@ interface GMInventoryItem {
   held_in?: string;
   /** What is in the magazine of a weapon (#522), e.g. "5 of 12, Basic Ammunition". */
   magazine?: string;
+  /** #607: a weapon that is not of standard quality. */
+  quality?: BoughtQuality;
   /** #598: what is special about an exotic weapon, as the app shows it; once per kind of weapon. */
   rules?: string;
   /** Arrows that were shot and are found again after the fight (#522). */
@@ -134,6 +137,8 @@ export function projectInventoryForGM(
     const coat = coatedWith(item_data);
     if (coat !== null) projected.coated_with = coat; // #600: on a blade
     const isWeapon = item_category === 'weapons' || item_category === 'weapon';
+    const quality = isWeapon ? boughtQuality(parseJsonObject(item_data)) : undefined;
+    if (quality) projected.quality = quality;
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
     const attachments = fitted.get(id) ?? [];

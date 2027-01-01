@@ -436,6 +436,9 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
   { name: '[EXAMPLE] Typical crates', kind: 'job-pay', danger: 'typical', description: '[EXAMPLE] Two dogs.', pay: 620 },
   { name: '[EXAMPLE] Dangerous crates', kind: 'job-pay', danger: 'dangerous', description: '[EXAMPLE] Ten dogs.', pay: 1430 },
   SYN_HUSTLE_SOLO,
+  // #607: the standard prices of the practice weapons above
+  { name: '[EXAMPLE] quality at 40', kind: 'weapon-quality', cost: 40, poor: 15, excellent: 90 },
+  { name: '[EXAMPLE] quality at 80', kind: 'weapon-quality', cost: 80, poor: 25, excellent: 620 },
   { name: '[EXAMPLE] Rickshaw', kind: 'service', cost: 25 },
   { name: '[EXAMPLE] Guide, Per Hour', kind: 'service', cost: 130, per: 'hour' },
   { name: 'Therapy ([EXAMPLE])', kind: 'service', cost: 410 },

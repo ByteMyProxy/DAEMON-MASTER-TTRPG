@@ -1,3 +1,4 @@
+import { qualityName } from '@shared/data/weaponQuality';
 import { patronText } from '@shared/data/patron';
 import type { WizardState } from './wizardState';
 
@@ -13,7 +14,7 @@ function groupsFor(state: WizardState, step: PurchaseStep): Group[] {
   const { character } = state;
   if (step === 3) {
     return [
-      { title: 'Weapons', items: (character.weapons ?? []).map(nameOf) },
+      { title: 'Weapons', items: (character.weapons ?? []).map((w) => (typeof w === 'string' ? w : qualityName(w.name, w.quality))) },
       {
         title: 'Gear',
         items: (character.gear ?? []).map((g) =>

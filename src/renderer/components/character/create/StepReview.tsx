@@ -17,6 +17,7 @@ import {
   blockingErrors,
 } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
+import { qualityName } from '@shared/data/weaponQuality';
 import { ammoTypeText } from '@shared/data/ammoUnit';
 import { creationQty } from '@shared/data/creationPurchases';
 import { patronText } from '@shared/data/patron';
@@ -255,7 +256,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
                 key={`w-${i}`}
                 className="flex items-center justify-between bg-surface rounded-none px-3 py-1 text-sm"
               >
-                <span className="font-medium">{w.name}</span>
+                <span className="font-medium">{qualityName(w.name, w.quality)}</span>
                 <span className="text-text-muted text-xs">
                   DMG {w.damage} &middot; {w.type}
                   {w.ammo ? ` \u00b7 Magazine ${w.ammo}` : ''}
