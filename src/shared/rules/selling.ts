@@ -17,6 +17,7 @@ import { storedSdp } from '../data/vehicleState.js';
 import { craftPrice, roomsName, roomsOf } from '../data/vehicles.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
 import { shieldRowHp } from '../data/shields.js';
+import { isFamily, onVehicle, upgradesOn, type UpgradeItem } from '../data/vehicleUpgrades.js';
 import { keptByWearing } from '../data/wornHosts.js';
 import { deckPlace, deckSide } from '../netrunning/deck.js';
 import { readFence, withoutFences } from '../utils/chatFence.js';
@@ -72,6 +73,15 @@ export function saleName(row: Pick<SaleRow, 'item_name' | 'item_data' | 'quantit
   if (sdp !== null) return `${name} (${sdp} SDP left)`;
   return what ? `${name} (${what})` : row.quantity > 1 ? `${row.quantity}× ${name}` : name;
 }
+/** #592: what leaves with a row: a vehicle goes with its upgrades. */
+const goesAlong = <T extends UpgradeItem>(row: T, rows: readonly T[]): T[] => (row.item_category === 'vehicles' ? upgradesOn(row.id, rows) : []);
+export function saleTitle(row: Parameters<typeof saleName>[0] & UpgradeItem, rows: readonly UpgradeItem[]): string {
+  const n = goesAlong<UpgradeItem>(row, rows).length;
+  return n === 0 ? saleName(row) : `${saleName(row)} with ${n === 1 ? '1 upgrade' : `${n} upgrades`}`;
+}
+/** The price of a row with everything that goes along, each at its own; null: something in it has none. */
+export const salePrice = <T extends UpgradeItem>(row: T, rows: readonly T[], priceOf: (row: T) => number | null): number | null =>
+  [row, ...goesAlong(row, rows)].map(priceOf).reduce((sum, p) => (sum === null || p === null ? null : sum + p), 0);
 /** Ammunition is counted in lots: the rounds of one, null for anything that is counted by the piece. */
 export function lotSize(row: Pick<SaleRow, 'item_category' | 'item_data'>): number | null {
   const rounds = row.item_category === 'ammunition' ? ownValue(parseJsonObject(row.item_data), 'rounds_per_unit') : null;
@@ -87,7 +97,7 @@ export function isBroken(row: Pick<SaleRow, 'item_category' | 'item_data'>): boo
 
 /** Whether a row can leave the inventory as it is: nothing loaded, fitted to a weapon (#604), held by an implant, on the ground, installed or in something worn (#609), no built-in deck. The server checks the rest. */
 export const canLeave = <T extends AmmoRow & { equipped: number; slot?: string | null }>(row: T, rows: readonly T[]): boolean =>
-  keptByWearing(row, rows) === null && deckSide(row) === null && deckPlace(row, rows) === null && isLoose(row, rows) && fittedOn(row, rows) === null && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
+  !isFamily(row.item_data) && onVehicle(row, rows) === null && keptByWearing(row, rows) === null && deckSide(row) === null && deckPlace(row, rows) === null && isLoose(row, rows) && fittedOn(row, rows) === null && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
 
 /** The least and the most a Fixer of this rank takes when they win, in percent: what the Haggle rows of the ranks reached say. */
 export function cutRange(rank: number, rows: readonly EconomyRow[]): [number, number] | null {

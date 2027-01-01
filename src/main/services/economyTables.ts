@@ -8,6 +8,7 @@ import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type {
   CorporateHomeRow, EconomyRow, HousingRow, HustleRow, JobPayRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, ServiceRow, StartingLivingRow, WeaponQualityRow,
 } from '../../shared/types/gamedata.js';
+import { MOTORPOOL_COUNT, VEHICLE_UPGRADE_COUNT, motorpoolRows, vehicleUpgradeTableRows } from './vehicleUpgradeTables.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
 const letters = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -65,8 +66,8 @@ const SERVICE_COUNT = 34;
 /** The standard prices weapons of another quality are priced from (#607). */
 const QUALITY_COUNT = 3;
 
-/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay, a hustle table per Role, the services and the prices of weapon quality. */
-export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length + SERVICE_COUNT + QUALITY_COUNT);
+/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay, a hustle table per Role, the services, the prices of weapon quality, and the Nomad's motorpool and vehicle upgrades (#592). */
+export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length + SERVICE_COUNT + QUALITY_COUNT + MOTORPOOL_COUNT + VEHICLE_UPGRADE_COUNT);
 
 const MAX_TABLE_LINES = 16;
 
@@ -353,5 +354,5 @@ export function parseEconomyTables(markdown: string): EconomyRow[] {
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
   const rows = [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
-  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings), ...serviceRows(lines, tables), ...qualityRows(tables)];
+  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings), ...serviceRows(lines, tables), ...qualityRows(tables), ...motorpoolRows(tables), ...vehicleUpgradeTableRows(lines, tables, headings)];
 }

@@ -42,7 +42,7 @@ describe('synthetic catalog fixture (#255)', () => {
     for (const location of ['body', 'head'] as const) {
       expect(injuries.filter(r => r.location === location).map(r => r.roll).sort((a, b) => a - b)).toEqual(rolls);
     }
-    for (const cat of CATALOG_CATEGORIES) expect(svc.getAll()[cat], cat).toHaveLength(SYNTHETIC_CORE[cat].length);
+    for (const cat of CATALOG_CATEGORIES) expect(svc.getAll()[cat], cat).toHaveLength(SYNTHETIC_CORE[cat].length + (cat === 'gear' ? SYNTHETIC_CORE.economy.filter((r) => r.kind === 'vehicle-upgrade').length : 0)); // #592: upgrades are sold as gear
   });
 
   it('every injury quick_fix/treatment cell parses, and the required cell shapes are present', () => {

@@ -2,6 +2,7 @@ import { readShorted } from '../../../shared/data/cyberwareCondition.js';
 import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { deckPlace } from '../../../shared/netrunning/deck.js';
+import { MAX_PER_VEHICLE, countedNames, isFamily, onVehicle, upgradesByVehicle } from '../../../shared/data/vehicleUpgrades.js';
 import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import type { FrameView } from '../../../shared/data/linearFrame.js';
@@ -28,6 +29,9 @@ interface GMInventoryItem {
   inactive?: true;
   /** Why it is not working; enum value only, set with `inactive` (issue #293). */
   inactive_reason?: InactiveReason;
+  /** #592: what is fitted to a vehicle, and that the Nomad Family lends it. */
+  upgrades?: string[];
+  family_owned?: true;
   /** #610: a worn Linear Frame: BODY while plugged in, never for HP or the Death Save. */
   linear_frame?: { body: number; plugged_in: boolean; problem?: string };
   /** #609, #865: the glove or glasses this cyberware, or the cyberdeck in it, is in; it works while that is worn. */
@@ -113,6 +117,7 @@ export function projectInventoryForGM(
       cyberwareLookup,
     ).map(s => [s.id, s]),
   );
+  const onVehicles = upgradesByVehicle(ammunition); // #592
   const told = new Set<string>();
   let room = EXOTIC_TEXT_TOTAL;
   const rulesOf = (item_key: string): string | undefined => {
@@ -171,6 +176,13 @@ export function projectInventoryForGM(
       projected.sdp = `${ride.sdp.current}/${ride.sdp.max}`;
       if (ride.destroyed) projected.condition = 'destroyed';
     }
+    if (item_category === 'vehicles') { // #592
+      const upgrades = onVehicles.get(id) ?? [];
+      if (upgrades.length > 0) projected.upgrades = countedNames(upgrades.map((u) => stripInvisible(u.item_name).slice(0, 100))).slice(0, MAX_PER_VEHICLE);
+      if (isFamily(item_data)) projected.family_owned = true;
+    }
+    const rideOn = onVehicle({ item_category, item_data }, ammunition);
+    if (rideOn) projected.held_in = stripInvisible(rideOn.item_name).slice(0, 100);
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
     const frame = frames.find((f) => f.id === id);

@@ -21,7 +21,10 @@ export interface VehicleState {
   destroyed: boolean;
 }
 /** `GET /api/game/combat-status` `vehicles`. */
-export interface VehicleView extends VehicleState { inventory_id: string; name: string; /** #589: in combat; null when nobody knows it. */ move: number | null }
+export interface VehicleView extends VehicleState {
+  inventory_id: string; name: string;
+  /** #589: in combat; null when nobody knows it. */ move: number | null;
+  /** #592: what is on it, and that the Family lends it. */ upgrades: { id: string; name: string }[]; family?: true }
 /** What one loss of SDP did. */
 export interface VehicleHit { inventory_id: string; name: string; before: number; after: number; max: number; damage: VehicleDamage | null; destroyed: boolean; repair_ended: boolean }
 

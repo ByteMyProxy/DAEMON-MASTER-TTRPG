@@ -4704,6 +4704,18 @@ export class CombatService {
     });
   }
 
+  /** #592: an upgrade onto a vehicle, or a vehicle from the Family Motorpool: outside a fight and a run; the book names no time for either. */
+  async workOnVehicles(characterId: string, work: () => { items: InventoryItem[] }): Promise<{ items: InventoryItem[] }> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (campaignId === null) return work();
+    return this.spendTime(campaignId, (state, own) => {
+      if (own !== characterId) throw new NotFoundError('Character');
+      this.assertPlayerControls(characterId, state);
+      this.assertTimeCanPass(campaignId, state);
+      return { result: work(), next: state };
+    });
+  }
+
   /**
    * #604, #605: an attachment goes onto a weapon or comes off it, outside a fight and a run. In a campaign an hour passes for one that takes an
    * hour (a Smartgun Link, Core PDF p.345); the character does nothing else in it.

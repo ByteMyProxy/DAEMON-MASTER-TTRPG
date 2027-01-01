@@ -1,0 +1,130 @@
+import { useMemo, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
+import { apiClient } from '@/lib/api';
+import { useCatalogStore } from '@/state/catalogStore';
+import { useCombatStore } from '@/state/combatStore';
+import { refreshInventoryOf, useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
+import { getEconomy, getVehicles } from '@shared/data/GameDataLoader';
+import {
+  UPGRADE_ERRORS, classText, countedNames, familyPicks, familyProblem, isFamily, isUpgradeRow, motoRank, motorpool, onVehicle, upgradeOf, upgradeProblem, upgradesOn, vehicleClass,
+} from '@shared/data/vehicleUpgrades';
+import type { CyberpunkCharacter } from '@shared/types/character';
+import type { Vehicle } from '@shared/types/gamedata';
+import { useGmControlledSheet } from '../GmControl';
+
+const SELECT = 'bg-transparent border border-border py-1 pl-2 pr-8 text-xs';
+
+/** Sends one change, then reads the inventory and an open fight window again. */
+function useChange(characterId: string) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (path: string, body: object): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/${path}`, body);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The change failed');
+    }
+    await refreshInventoryOf(characterId).catch(() => undefined);
+    const { status, statusFor, fetchStatus } = useCombatStore.getState();
+    if (statusFor && status?.inventory_character_id === characterId) await fetchStatus(statusFor).catch(() => undefined);
+    setBusy(false);
+  };
+  return { busy, error, send };
+}
+
+interface VehicleUpgradeLineProps { vehicle: InventoryItem; entry: Vehicle | undefined; character: CyberpunkCharacter; disabled?: boolean }
+
+/** #592 (Core PDF p.164-166): what is fitted to a vehicle and what can go onto it, on the Gear tab. The server decides. */
+export function VehicleUpgradeLine({ vehicle, entry, character, disabled = false }: VehicleUpgradeLineProps) {
+  const rows = useInventoryStore((s) => s.items);
+  const snapshot = useCatalogStore((s) => s.snapshotVersion);
+  const economy = useMemo(() => getEconomy(), [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { busy, error, send } = useChange(vehicle.character_id);
+  const [picked, setPicked] = useState('');
+  const [sure, setSure] = useState(false);
+  const kind = vehicleClass(vehicle.item_name, vehicle.item_data, entry ?? null);
+  const family = isFamily(vehicle.item_data);
+  const fitted = upgradesOn(vehicle.id, rows).map((r) => upgradeOf(r, economy)?.name ?? r.item_name);
+  const target = { name: entry?.name ?? vehicle.item_name, kind };
+
+  const own = rows.flatMap((row) => {
+    const upgrade = onVehicle(row, rows) ? undefined : upgradeOf(row, economy);
+    return upgrade ? [{ value: row.id, label: `${row.item_name}${row.quantity > 1 ? ` (${row.quantity})` : ''}`, body: { item_id: row.id }, problem: isFamily(row.item_data) && !family ? UPGRADE_ERRORS.NOT_FAMILY : upgradeProblem(upgrade, target, fitted) }] : [];
+  });
+  const lent = family && motoRank(character) !== null ? economy.filter(isUpgradeRow).map((u) => ({
+    value: `family:${u.name}`, label: `${u.name} (Moto Rank ${u.rank})`, body: { family: u.name }, problem: familyProblem(character, u.rank, rows) ?? upgradeProblem(u, target, fitted),
+  })) : [];
+  const choice = [...own, ...lent].find((c) => c.value === picked);
+  const pick = (value: string) => { setPicked(value); setSure(false); };
+
+  return (
+    <div className="mt-0.5 mx-1 px-3 py-1.5 space-y-1 text-xs">
+      <p className="text-muted-foreground">{`${classText(kind)}${family ? ', lent by the Nomad Family' : ''}. Upgrades: ${fitted.length === 0 ? 'none' : countedNames(fitted).join(', ')}`}</p>
+      {own.length + lent.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Upgrade to fit" className={SELECT} value={choice?.value ?? ''} disabled={busy || disabled} onChange={(e) => pick(e.target.value)}>
+            <option value="">Choose an upgrade</option>
+            {own.length > 0 && <optgroup label="Owned">{own.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>}
+            {lent.length > 0 && <optgroup label="From the Family">{lent.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>}
+          </select>
+          {choice && choice.problem === null && !sure && <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => setSure(true)}>Fit</Button>}
+          {choice?.problem && <span className="text-warning">{choice.problem}</span>}
+        </div>
+      )}
+      {choice && choice.problem === null && sure && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-warning">{`It stays on this vehicle for good${'family' in choice.body ? ' and uses up one Moto pick' : family ? ', and what is on a vehicle of the Family is never sold' : ''}.`}</span>
+          <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => { void send(`vehicles/${encodeURIComponent(vehicle.id)}/upgrade`, choice.body).then(() => pick('')); }}>Fit it</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => setSure(false)}>Cancel</Button>
+        </div>
+      )}
+      {error && <span role="alert" className="text-danger">{error}</span>}
+    </div>
+  );
+}
+
+/** #592 (Core PDF p.162-163): the vehicles a Nomad's Family lends, by Moto rank. Nothing for any other Role. */
+export function MotorpoolPanel({ character, characterId }: { character: CyberpunkCharacter; characterId: string }) {
+  const loaded = useInventoryStore((s) => s.characterId === characterId);
+  const rows = useInventoryStore((s) => s.items);
+  const snapshot = useCatalogStore((s) => s.snapshotVersion);
+  const pool = useMemo(() => motorpool(getEconomy(), getVehicles()), [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gmControlled = useGmControlledSheet(); // #557
+  const { busy, error, send } = useChange(characterId);
+  const [picked, setPicked] = useState<string | null>(null);
+  const rank = motoRank(character);
+  if (rank === null || !loaded) return null;
+  const { used, left } = familyPicks(rank, rows);
+  const off = busy || gmControlled || left === 0;
+  return (
+    <ScanPanel>
+      <SectionLabel label="Family Motorpool" sub={`${left} of ${rank} picks left`} />
+      <div className="px-3 py-2 space-y-2 text-xs">
+        <p className="text-[#5a8a9a]">{`Each Moto rank brings a vehicle or an upgrade for one of them; ${used} had so far. Upgrades are picked on the vehicle, in the list above.`}</p>
+        {pool.length === 0 ? <p className="text-[#5a8a9a]">{UPGRADE_ERRORS.NO_TABLE}</p> : (
+          <ul className="space-y-1">
+            {pool.map(({ printed, from, vehicle }) => (
+              <li key={printed} className="flex flex-wrap items-center gap-2">
+                <span className={from > rank ? 'text-[#5a8a9a]' : 'text-[#a8c4d4]'}>{vehicle?.name ?? printed}</span>
+                {from > rank ? <span className="text-[#5a8a9a]">{`from Moto Rank ${from}`}</span>
+                  : vehicle === null ? <span className="text-warning">{UPGRADE_ERRORS.NO_VEHICLE}</span>
+                    : picked !== printed ? <Button size="sm" variant="outline" className="h-7 px-2 text-xs rounded-none" aria-label={`Take ${vehicle.name}`} disabled={off} onClick={() => setPicked(printed)}>Take</Button>
+                      : (
+                        <>
+                          <span className="text-warning">It uses up one pick and cannot be given back.</span>
+                          <Button size="sm" variant="outline" className="h-7 px-2 text-xs rounded-none" disabled={off} onClick={() => { void send('motorpool', { vehicle: printed }).then(() => setPicked(null)); }}>Take it</Button>
+                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs rounded-none" disabled={busy} onClick={() => setPicked(null)}>Cancel</Button>
+                        </>
+                      )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {error && <p role="alert" className="text-danger">{error}</p>}
+      </div>
+    </ScanPanel>
+  );
+}

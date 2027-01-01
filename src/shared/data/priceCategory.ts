@@ -11,6 +11,10 @@ const PRICE_CATEGORY_FLOORS: readonly (readonly [number, PriceCategory])[] = [
   [50, 'costly'],
   [20, 'everyday'],
 ];
+const CHEAP_PRICE = 10;
+
+/** What an item of this category costs when only its category is printed. Cheap has no price of its own above the floors. */
+export const marketPriceOf = (category: PriceCategory): number => PRICE_CATEGORY_FLOORS.find(([, c]) => c === category)?.[0] ?? CHEAP_PRICE;
 
 /** The highest category whose Market Price is <= cost (below 20eb: Cheap); null for an invalid cost (#293). */
 export function priceCategoryForCost(cost: unknown): PriceCategory | null {
