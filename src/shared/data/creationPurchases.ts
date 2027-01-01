@@ -18,7 +18,7 @@ import { hasNoPlace, readChosenCyberware, seededInstallColumns, type CyberwareLo
 import { statMinimumsMet } from './bodyEffects.js';
 import { unpricedKey } from './unpricedKey.js';
 import { ammoRoundsPerPurchase } from './ammoUnit.js';
-import { assertPurchasable } from './vehicles.js';
+import { isPerRoomVehicle, VEHICLE_ERRORS } from './vehicles.js';
 import { CHECKOUT_MAX_QUANTITY } from '../schemas/checkoutLimits.js';
 import { allowedArmorSlots, type ArmorSlot } from '../combat/armorSources.js';
 import { EQUIPMENT_BUDGET, FASHION_BUDGET, GUIDED_CASH, PATRON_CYBERWARE_BUDGET } from '../schemas/moneyLimits.js';
@@ -336,10 +336,10 @@ export function resolveCreationPurchases(
   data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup, kit: readonly KitItem[] = [],
   opts: { checkPlacement?: boolean; skills?: SkillCatalogMap; economy?: readonly EconomyRow[] } = {},
 ): ResolvedPurchase[] {
-  // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
+  // #476 R-S2 (C4), #587: wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
   const lookup: CreationLookup = key => {
     const hit = catalogLookup(key);
-    if (hit) assertPurchasable(hit);
+    if (hit && isPerRoomVehicle(hit)) throw new ValidationError(VEHICLE_ERRORS.CREATION);
     return hit;
   };
   const out: ResolvedPurchase[] = [];

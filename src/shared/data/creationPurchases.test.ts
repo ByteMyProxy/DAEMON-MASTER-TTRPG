@@ -362,18 +362,17 @@ describe('#476 R-S2: a per-room vehicle is never a creation purchase (C4)', () =
   it('a gear entry or a programs-bucket entry that resolves to a per-room vehicle throws the fixed text', () => {
     for (const entry of [gear(BARGE.name), prog(BARGE.name)]) {
       expect(() => resolve({ gear: [entry] })).toThrow(ValidationError);
-      expect(() => resolve({ gear: [entry] })).toThrow(VEHICLE_ERRORS.PER_ROOM);
+      expect(() => resolve({ gear: [entry] })).toThrow(VEHICLE_ERRORS.CREATION);
     }
     // a stub lookup that returns the per-room vehicle for any key: every bucket goes through the one wrapper
     const always: CreationLookup = () => ({ item: BARGE, catalogCategory: 'vehicles' });
-    expect(() => resolveCreationPurchases(char({ fashion: [{ name: 'x', cost: 0 }] as never }), always)).toThrow(VEHICLE_ERRORS.PER_ROOM);
+    expect(() => resolveCreationPurchases(char({ fashion: [{ name: 'x', cost: 0 }] as never }), always)).toThrow(VEHICLE_ERRORS.CREATION);
   });
 
   it('a vehicle without per_room still resolves; assertPurchasable passes other categories', () => {
     expect(resolve({ gear: [gear(VAN.name)] })[0]).toMatchObject({ category: 'vehicles', price: 30000 });
     expect(() => assertPurchasable({ item: { per_room: true }, catalogCategory: 'gear' })).not.toThrow();
     expect(() => assertPurchasable({ item: Object.create({ per_room: true }), catalogCategory: 'vehicles' })).not.toThrow();
-    expect(VEHICLE_ERRORS.PER_ROOM).toBe('This vehicle is priced per room and cannot be bought yet');
   });
 });
 

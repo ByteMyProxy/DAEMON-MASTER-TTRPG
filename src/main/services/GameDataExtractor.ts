@@ -82,7 +82,7 @@ import {
   parseCombatMoveCell,
   parseNarrativeSpeedCell,
   parseSeatsCell,
-  costCellPerRoom,
+  costCellPerRoom, parseMinRooms,
   vehicleTierCell,
   MAX_METADATA_NAMES,
   MAX_METADATA_NAME_CHARS,
@@ -400,7 +400,7 @@ function programTableWins(merged: Record<string, unknown>, table: Record<string,
 }
 
 /** #476 (Core PDF p.191-192): the printed vehicle columns a table row parsed replace the LLM's; the LLM keeps prose. */
-const VEHICLE_TABLE_WIN_FIELDS = ['seats', 'per_room', 'sdp', 'combat_move', 'narrative_mph', 'narrative_kph'] as const;
+const VEHICLE_TABLE_WIN_FIELDS = ['seats', 'per_room', 'min_rooms', 'sdp', 'combat_move', 'narrative_mph', 'narrative_kph'] as const;
 function vehicleTableWins(merged: Record<string, unknown>, table: Record<string, unknown>): void {
   for (const k of VEHICLE_TABLE_WIN_FIELDS) if (Object.hasOwn(table, k)) merged[k] = table[k];
 }
@@ -557,6 +557,7 @@ function buildTableItem(
       const sdp = parseSdpCell(exact('sdp'));
       const move = parseCombatMoveCell(exact('speed (combat)'));
       const speed = parseNarrativeSpeedCell(exact('speed (narrative)'));
+      const min = parseMinRooms(costCell);
       return {
         name, cost, availability: tierFromCostCell(vehicleTierCell(costCell)) ?? costToAvailability(cost),
         ...(desc && desc.length <= 2000 ? { description: desc } : {}),
@@ -565,6 +566,7 @@ function buildTableItem(
         ...(move !== undefined ? { combat_move: move } : {}),
         ...(speed ? { narrative_mph: speed.mph, narrative_kph: speed.kph } : {}),
         ...(seats.per_room || costCellPerRoom(costCell) ? { per_room: true } : {}),
+        ...(min !== undefined ? { min_rooms: min } : {}),
       };
     }
     default: return null;
@@ -614,7 +616,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 37;  // 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 38;  // 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1394,6 +1396,7 @@ export const VEHICLES_SCHEMA = {
     narrative_mph: limit(VEHICLE_LIMITS.narrative_mph),
     narrative_kph: limit(VEHICLE_LIMITS.narrative_kph),
     per_room: { const: true },
+    min_rooms: limit(VEHICLE_LIMITS.rooms),
   },
   additionalProperties: false,
 };

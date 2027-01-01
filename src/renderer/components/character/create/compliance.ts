@@ -365,7 +365,7 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   }
 
   // h2b) #669: a vehicle priced per room: the server refuses that create with the same text.
-  if (budget.perRoom) warnings.push({ field: 'vehiclePurchase', message: VEHICLE_ERRORS.PER_ROOM, severity: 'error' });
+  if (budget.perRoom) warnings.push({ field: 'vehiclePurchase', message: VEHICLE_ERRORS.CREATION, severity: 'error' });
 
   // h3) #477: unmet cyberware prerequisites (STAT minimums, other cyberware), a natural limb with more than one piece,
   // and a cyberlimb whose options cost more than its slots. Fixed text, one entry per problem.

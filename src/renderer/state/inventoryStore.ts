@@ -65,6 +65,8 @@ interface CheckoutLineItem {
   /** #474: the ammunition type of an ammo line. */
   ammoType?: string;
   quality?: BoughtQuality;
+  /** #587: the rooms of a craft. */
+  rooms?: number;
 }
 
 interface InventoryState {

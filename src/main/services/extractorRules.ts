@@ -792,7 +792,7 @@ export function stripLlmWeaponFacts<T>(row: T): T {
 }
 
 /** #476 (Core PDF p.191-192): vehicle fields only a printed vehicle table cell may set; never the LLM (AS9). */
-export const VEHICLE_TABLE_FIELDS = ['sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room'] as const;
+export const VEHICLE_TABLE_FIELDS = ['sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room', 'min_rooms'] as const;
 /** #476 (Core PDF p.373): program fields only a printed Demon table may set. */
 const PROGRAM_TABLE_FIELDS = ['demon_stats'] as const;
 
@@ -860,6 +860,17 @@ export function parseSeatsCell(cell: string): { seats?: number; per_room?: true 
 /** True when the (capped) cost cell prices the vehicle per room. */
 export function costCellPerRoom(cell: string): boolean {
   return PER_ROOM_RE.test(capVehicleCell(cell));
+}
+
+const ROOM_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const MIN_ROOMS_RE = /\(\s{0,3}minimum\s{1,3}(\d{1,2}|[a-z]{3,6})\s{1,3}rooms?\s{0,3}\)/i;
+
+/** #587: the smallest number of rooms a per-room cost cell prints in brackets, as a word or a number; else undefined. */
+export function parseMinRooms(cell: string): number | undefined {
+  const v = capVehicleCell(cell);
+  const word = PER_ROOM_RE.test(v) ? MIN_ROOMS_RE.exec(v)?.[1].toLowerCase() : undefined;
+  if (word === undefined) return undefined;
+  return inLimit(/^\d/.test(word) ? Number(word) : ROOM_WORDS.indexOf(word) + 1, VEHICLE_LIMITS.rooms);
 }
 
 /**

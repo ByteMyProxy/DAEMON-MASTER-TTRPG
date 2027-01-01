@@ -343,7 +343,7 @@ function ItemTable({ cat, items }: { cat: Category; items: unknown[] }) {
   if (cat === 'cyberware') return <CyberwareTable items={items} />;
   if (cat === 'gear') return <GearTable items={items} />;
   if (cat === 'fashion') return <FashionTable items={items} />;
-  // programs, vehicles: generic name/category/cost/availability table
+  // programs: generic name/category/cost/availability table
   return <GearTable items={items} />;
 }
 

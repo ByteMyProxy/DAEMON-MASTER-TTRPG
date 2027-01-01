@@ -47,7 +47,17 @@ describe('recordColumns', () => {
     expect(isRecordCategory('ammunition')).toBe(true);
     expect(isRecordCategory('weapon-attachments')).toBe(true);
     expect(isRecordCategory('weapons')).toBe(false);
-    expect(isRecordCategory('vehicles')).toBe(false);
+    expect(isRecordCategory('vehicles')).toBe(true);
+    expect(isRecordCategory('programs')).toBe(false);
+  });
+
+  it('vehicles: the printed numbers; rooms only where there are some (#587)', () => {
+    const cols = recordColumns('vehicles');
+    expect(cols.map((c) => c.header)).toEqual(['Name', 'Category', 'SDP', 'Seats', 'MOVE', 'Speed', 'Cost', 'Availability']);
+    const sled = { name: '[EXAMPLE] Sled', category: 'Sled', sdp: 40, seats: 2, combat_move: 12, narrative_mph: 80, narrative_kph: 129, cost: 300, availability: 'premium' };
+    expect(recordRow(sled, cols)).toEqual(['[EXAMPLE] Sled', 'Sled', '40', '2', '12', '80 MPH / 129 KPH', '300', 'premium']);
+    expect(recordRow({ name: 'x', seats: 3, cost: 30, per_room: true, min_rooms: 2 }, cols)).toEqual(['x', '—', '—', '3 per room', '—', '—', '30 per room, at least 2', '—']);
+    expect(recordRow({ name: 'x', cost: 30, per_room: true }, cols)[6]).toBe('30 per room');
   });
 });
 

@@ -6,7 +6,7 @@ import { groupText } from '@shared/combat/encounters';
 import type { CatalogCategory, EncounterRow, NpcStatBlockRow, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards' | 'npc-stat-blocks' | 'encounters';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards' | 'npc-stat-blocks' | 'encounters' | 'vehicles';
 
 /** Whether anybody of a printed name is in the catalog (#637). */
 export type KnownName = (printed: string) => boolean;
@@ -120,6 +120,16 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'Entry', field: 'name', tone: 'name' },
     { header: 'Who', field: 'groups', tone: 'text', text: (rec, known) => (Array.isArray(rec.groups) ? `${(rec.groups as NonNullable<EncounterRow['groups']>).map((g) => groupText(g, known)).join(', ')}${rec.sides === 2 ? ' (on both sides)' : ''}` : EMPTY) },
     { header: 'Second roll', field: 'follow_up', tone: 'text', text: rec => { const f = rec.follow_up as EncounterRow['follow_up']; return f ? `1d10${f.each_side ? ' for each side' : ''}` : EMPTY; } },
+  ]],
+  ['vehicles', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Category', field: 'category', tone: 'text' },
+    { header: 'SDP', field: 'sdp', tone: 'mono' },
+    { header: 'Seats', field: 'seats', tone: 'mono', text: rec => (typeof rec.seats === 'number' ? `${rec.seats}${rec.per_room === true ? ' per room' : ''}` : EMPTY) },
+    { header: 'MOVE', field: 'combat_move', tone: 'mono' },
+    { header: 'Speed', field: 'narrative_mph', tone: 'mono', text: rec => (typeof rec.narrative_mph === 'number' && typeof rec.narrative_kph === 'number' ? `${rec.narrative_mph} MPH / ${rec.narrative_kph} KPH` : EMPTY) },
+    { header: 'Cost', field: 'cost', tone: 'cost', text: rec => `${cellText(rec.cost)}${rec.per_room === true ? ` per room${typeof rec.min_rooms === 'number' ? `, at least ${rec.min_rooms}` : ''}` : ''}` },
+    { header: 'Availability', field: 'availability', tone: 'text' },
   ]],
   ['economy', [
     { header: 'Name', field: 'name', tone: 'name' },

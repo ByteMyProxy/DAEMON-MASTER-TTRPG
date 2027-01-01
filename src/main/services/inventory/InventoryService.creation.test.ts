@@ -118,7 +118,7 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     const before = ['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count);
     const err = await cm.create({ data: makeChar({ gear: [tool(BARGE.name)] }) }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
-    expect((err as Error).message).toBe(VEHICLE_ERRORS.PER_ROOM);
+    expect((err as Error).message).toBe(VEHICLE_ERRORS.CREATION);
     expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
   });
 

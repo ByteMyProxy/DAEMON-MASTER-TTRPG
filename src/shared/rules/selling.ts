@@ -13,6 +13,7 @@ import { fittedOn } from '../data/attachments.js';
 import { isLoose, type AmmoRow } from '../data/magazine.js';
 import { chipSkillOf } from '../data/skillChip.js';
 import { boughtQuality, qualityName } from '../data/weaponQuality.js';
+import { craftPrice, roomsName, roomsOf } from '../data/vehicles.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
 import { shieldRowHp } from '../data/shields.js';
 import { keptByWearing } from '../data/wornHosts.js';
@@ -50,7 +51,8 @@ export interface SaleRow { item_name: string; item_category: string; item_data: 
 export function listPrice(row: SaleRow, catalogItem: Record<string, unknown> | null): number | null {
   const data = parseJsonObject(row.item_data);
   if (row.item_category !== 'ammunition') {
-    const each = repairCost({ ...row, item_data: data }, catalogItem);
+    const craft = row.item_category === 'vehicles' ? craftPrice(data, catalogItem) : undefined; // #587
+    const each = craft !== undefined ? craft : repairCost({ ...row, item_data: data }, catalogItem);
     return each === null ? null : each * row.quantity;
   }
   // #553: an opened lot is worth the rounds that are left
@@ -64,7 +66,7 @@ export function listPrice(row: SaleRow, catalogItem: Record<string, unknown> | n
 export function saleName(row: Pick<SaleRow, 'item_name' | 'item_data' | 'quantity'>): string {
   const data = parseJsonObject(row.item_data);
   const what = ammoHoldingText(data, row.quantity) ?? chipSkillOf(data);
-  const name = qualityName(row.item_name, boughtQuality(data)); // #607
+  const name = roomsName(qualityName(row.item_name, boughtQuality(data)), roomsOf(data)); // #607, #587
   return what ? `${name} (${what})` : row.quantity > 1 ? `${row.quantity}× ${name}` : name;
 }
 /** Ammunition is counted in lots: the rounds of one, null for anything that is counted by the piece. */

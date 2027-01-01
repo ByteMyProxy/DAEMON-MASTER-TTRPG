@@ -39,6 +39,7 @@ import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
+import { roomsName, roomsOf } from '@shared/data/vehicles';
 import { boughtQuality, qualityName } from '@shared/data/weaponQuality';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import { classifyDeckRow } from './deckView';
@@ -61,6 +62,7 @@ const CATEGORY_STYLE: Record<string, { label: string; className: string }> = {
   programs:  { label: 'Program',   className: 'text-neon-green border-neon-green/40 bg-neon-green/10' },
   gear:      { label: 'Gear',      className: 'text-text-muted border-border    bg-surface-elevated' },
   attachment:{ label: 'Attach',    className: 'text-warning  border-warning/40  bg-warning/10'  },
+  vehicles:  { label: 'Vehicle',   className: 'text-neon-cyan border-neon-cyan/40 bg-neon-cyan/10' },
 };
 
 // ── Category normalisation ─────────────────────────────────────────────────
@@ -76,6 +78,7 @@ const FILTER_CATEGORIES = [
   { label: 'GEAR',     value: 'gear'     },
   { label: 'FASHION',  value: 'fashion'  },
   { label: 'PROGRAMS', value: 'programs' },
+  { label: 'VEHICLES', value: 'vehicles' },
 ] as const;
 
 // Priority index derived from chip order (skipping 'all')
@@ -417,7 +420,7 @@ function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onTo
       >
         <CategoryBadge category={effectiveCategory(item)} />
         <span className="flex-1 text-sm text-text truncate min-w-0">
-          {effectiveCategory(item) === 'weapon' ? qualityName(item.item_name, boughtQuality(parsed)) : item.item_name}
+          {effectiveCategory(item) === 'weapon' ? qualityName(item.item_name, boughtQuality(parsed)) : roomsName(item.item_name, effectiveCategory(item) === 'vehicles' ? roomsOf(parsed) : null)}
           {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
           {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
           {fired && <span className="ml-1.5 text-[10px] text-warning font-mono">(shot: found again after the fight)</span>}

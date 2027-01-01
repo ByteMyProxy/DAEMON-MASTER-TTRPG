@@ -117,7 +117,7 @@ describe('POST /api/game/grant-items', () => {
     [{ value: 'Pocket Lamp', category: 'gear', delta: 11 }, GRANT_ERRORS.QUANTITY],
     [{ value: 'Pocket Lamp', category: 'gear', delta: 1.5 }, GRANT_ERRORS.QUANTITY],
     [{ value: 'Pocket Lamp', category: 'gear', delta: '2' }, GRANT_ERRORS.QUANTITY],
-    [{ value: '[EXAMPLE] Liner', category: 'vehicles' }, VEHICLE_ERRORS.PER_ROOM],
+    [{ value: '[EXAMPLE] Liner', category: 'vehicles' }, VEHICLE_ERRORS.NO_MINIMUM],
   ])('%j is refused by itself, the good entry beside it goes in', async (bad, reason) => {
     const c = await played();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

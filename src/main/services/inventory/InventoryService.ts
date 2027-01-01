@@ -43,7 +43,7 @@ import {
   REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
   type RepairHelper, type RepairJob, type RepairKind, type RepairRule, type RepairView,
 } from '../../../shared/data/itemRepair.js';
-import { assertPurchasable } from '../../../shared/data/vehicles.js';
+import { assertPurchasable, isPerRoomVehicle, minRooms, roomsName, roomsOf, VEHICLE_ERRORS, withRooms, type SoldHit } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
   REPLACEMENT_ERRORS, SHORTED_ERRORS, SHORTED_KEY, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition, readShorted, settledShorted, type Shorted,
@@ -209,7 +209,7 @@ interface ItemLine {
 }
 
 const storedPerUnit = (category: string, item: Record<string, unknown>): boolean =>
-  category === 'cyberware' || category === 'weapon-attachments' || (category === 'armor' && isShield(item));
+  category === 'cyberware' || category === 'weapon-attachments' || category === 'vehicles' || (category === 'armor' && isShield(item));
 
 /** #597: new ammunition is bought or given for one calibre; a plain `bullet` exists only in data from before. */
 function assertSoldAs(hit: { item: Record<string, unknown>; catalogCategory: string }, ammoType: string | undefined): void {
@@ -218,9 +218,9 @@ function assertSoldAs(hit: { item: Record<string, unknown>; catalogCategory: str
 
 /** The line of a catalog item, as the Market and the GM's gifts store it. Throws the fixed 400s. */
 function catalogLine(
-  key: string, hit: { item: Record<string, unknown>; catalogCategory: string }, quantity: number, ammoType?: string, gmGranted = false,
+  key: string, hit: SoldHit, quantity: number, ammoType?: string, gmGranted = false,
 ): ItemLine {
-  // #476 R-S2: a per-room vehicle is never bought at its flat price (fixed text).
+  // #476, #587: a per-room vehicle is sold with its rooms only (fixed text).
   assertPurchasable(hit);
   // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
   // current_hp is stripped so a shield always starts at full HP (#286).
@@ -233,6 +233,7 @@ function catalogLine(
   } else if (ammoType !== undefined) {
     throw new ValidationError(AMMO_ERRORS.TYPE);
   }
+  if (hit.rooms !== undefined) itemJson = JSON.stringify({ ...JSON.parse(itemJson), rooms: hit.rooms });
   if (gmGranted) itemJson = JSON.stringify({ ...JSON.parse(itemJson), [GM_GRANTED_KEY]: true });
   assertItemDataCap(itemJson);
   return {
@@ -371,6 +372,8 @@ interface CheckoutRequestItem {
   ammoType?: string;
   /** #607: a weapon of this quality; absent = standard. */
   quality?: BoughtQuality;
+  /** #587: the rooms of a craft that is priced per room. */
+  rooms?: number;
 }
 
 /** #608: the gear that adds to Skills, by `dedupNameKey`; read once per catalog, since every check asks for it. */
@@ -440,9 +443,10 @@ export class InventoryService {
     return marketAccess(fixer ?? parseJsonObject(row?.data) ?? {}, this.economy());
   }
 
-  /** The catalog's item with this key, a weapon as it is sold in that quality (#607), or the fixed text why it is not. */
-  private hitFor(key: string, quality?: BoughtQuality): { item: Record<string, unknown>; catalogCategory: string } | string | undefined {
+  /** The catalog's item with this key, a weapon as it is sold in that quality (#607) and a craft with that many rooms (#587), or the fixed text why it is not. */
+  private hitFor(key: string, quality?: BoughtQuality, rooms?: number): SoldHit | string | undefined {
     const hit = this.gameDataService.getItemByKey(key);
+    if (hit && (isPerRoomVehicle(hit) ? quality === undefined : rooms !== undefined)) return withRooms(hit, rooms);
     if (!hit || quality === undefined) return hit;
     const item = inQuality(hit.item, hit.catalogCategory, quality, this.economy());
     return typeof item === 'string' ? item : { item, catalogCategory: hit.catalogCategory };
@@ -504,7 +508,7 @@ export class InventoryService {
       let total = 0;
       const resolved: ItemLine[] = [];
       for (const req of items) {
-        const result = this.hitFor(req.itemKey, req.quality);
+        const result = this.hitFor(req.itemKey, req.quality, req.rooms);
         // SEC (#474 S3): fixed texts, the key is never echoed.
         if (!result) throw new ValidationError('Item not found');
         if (typeof result === 'string') throw new ValidationError(result);
@@ -550,7 +554,7 @@ export class InventoryService {
   /**
    * One row per line. Cyberware is always inserted as individual quantity=1 rows so each unit can be independently slotted
    * (e.g. left/right cybereye) and equipped. Shields likewise get one row per unit so each has its own HP (#286), and so do
-   * weapon attachments (#474). Runs inside the caller's transaction.
+   * weapon attachments (#474) and vehicles (#587). Runs inside the caller's transaction.
    */
   private insertLines(characterId: string, lines: readonly ItemLine[], now: string): InventoryItem[] {
     const insert = this.db.getDatabase().prepare(`
@@ -585,7 +589,7 @@ export class InventoryService {
           const data = parseJsonObject(line.itemJson);
           const rounds = data?.rounds_per_unit;
           return {
-            status: 'granted', name: line.name, category: line.category, quantity: line.quantity, in_catalog: !isUnpricedKey(line.key),
+            status: 'granted', name: roomsName(line.name, roomsOf(data)), category: line.category, quantity: line.quantity, in_catalog: !isUnpricedKey(line.key),
             ...(typeof rounds === 'number' ? { rounds: rounds * line.quantity, ammo_type: String(data?.ammo_type) } : {}),
           };
         } catch (err) {
@@ -617,7 +621,10 @@ export class InventoryService {
       // The key comes from the row found, never from the GM's spelling
       const key = `${category}:${String(hit.item.name).toLowerCase()}`;
       assertSoldAs(hit, req.ammoType);
-      return catalogLine(key, hit, req.quantity, category === 'ammunition' ? req.ammoType : undefined, true);
+      // #587: a gift that is built from rooms has the fewest there are
+      const sold = isPerRoomVehicle(hit) ? withRooms(hit, minRooms(hit.item) ?? undefined) : hit;
+      if (typeof sold === 'string') throw new ValidationError(sold);
+      return catalogLine(key, sold, req.quantity, category === 'ammunition' ? req.ammoType : undefined, true);
     }
     if (req.isKey) throw new ValidationError(GRANT_ERRORS.UNKNOWN);
     if (req.category === undefined) throw new ValidationError(GRANT_ERRORS.CATEGORY);
@@ -826,6 +833,7 @@ export class InventoryService {
     if (item.item_category === 'weapon-attachments') {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
+    if (equipped && item.item_category === 'vehicles') throw new ValidationError(VEHICLE_ERRORS.EQUIP);
     const host = this.wornHostOf(item);
     if (host || gloveSide(item) !== null) return this.wear(characterId, item, host?.kind ?? 'arm', equipped, forcedSlot, run?.deck);
     if (isSide(forcedSlot)) throw new ValidationError(WORN_ERRORS.NO_ARM);

@@ -7,6 +7,7 @@ import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import type { FrameView } from '../../../shared/data/linearFrame.js';
 import { gloveSide } from '../../../shared/data/wornHosts.js';
 import { boughtQuality, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
+import { roomsOf } from '../../../shared/data/vehicles.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
 import { stripInvisible } from '../../../shared/utils/displayText.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -45,6 +46,8 @@ interface GMInventoryItem {
   magazine?: string;
   /** #607: a weapon that is not of standard quality. */
   quality?: BoughtQuality;
+  /** #587: the rooms of a craft that is built from them. */
+  rooms?: number;
   /** #598: what is special about an exotic weapon, as the app shows it; once per kind of weapon. */
   rules?: string;
   /** Arrows that were shot and are found again after the fight (#522). */
@@ -156,6 +159,8 @@ export function projectInventoryForGM(
     const isWeapon = item_category === 'weapons' || item_category === 'weapon';
     const quality = isWeapon ? boughtQuality(parseJsonObject(item_data)) : undefined;
     if (quality) projected.quality = quality;
+    const rooms = item_category === 'vehicles' ? roomsOf(item_data) : null;
+    if (rooms !== null) projected.rooms = rooms;
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
     const frame = frames.find((f) => f.id === id);

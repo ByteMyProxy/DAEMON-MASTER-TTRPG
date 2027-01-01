@@ -924,7 +924,7 @@ export class VectorizationService {
           const num = (k: string) => typeof r[k] === 'number';
           const stats = [
             num('sdp') ? `SDP: ${r['sdp']}` : '',
-            num('seats') ? `Seats: ${r['seats']}${r['per_room'] === true ? ' per room' : ''}` : '',
+            num('seats') ? `Seats: ${r['seats']}${r['per_room'] === true ? ` per room${num('min_rooms') ? `, at least ${r['min_rooms']} rooms` : ''}` : ''}` : '',
             num('combat_move') ? `MOVE: ${r['combat_move']}` : '',
             num('narrative_mph') && num('narrative_kph') ? `Speed: ${r['narrative_mph']} MPH / ${r['narrative_kph']} KPH` : '',
           ].filter(Boolean).join(' | ');

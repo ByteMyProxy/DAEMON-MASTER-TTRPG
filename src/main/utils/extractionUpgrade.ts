@@ -82,6 +82,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `weapon-attachments` (Core Rulebook only) when no row has the sizes of the Clip Chart (#604, UPGRADE_VERSION 35).
  * - `gear` (Core Rulebook only) when a row gives a bonus to Skills its text does not name (#608, UPGRADE_VERSION 37). No LLM call
  *   (`gearNeedsTextsOnly`).
+ * - `vehicles` (Core Rulebook only) when a craft priced per room has no smallest number of rooms (#587, UPGRADE_VERSION 38).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -167,7 +168,7 @@ export function upgradeCategories(
       return list.length > 0 && !list.some(r => Object.hasOwn(r, field));
     };
     if (lacks('fashion', 'style_descriptors')) needs.add('fashion');
-    if (lacks('vehicles', 'sdp')) needs.add('vehicles');
+    if (lacks('vehicles', 'sdp') || rows('vehicles').some(r => isRecord(r) && own(r, 'per_room') === true && !Object.hasOwn(r, 'min_rooms'))) needs.add('vehicles'); // #587
     if (lacks('weapon-attachments', 'clip_sizes')) needs.add('weapon-attachments'); // #604
     const programs = rows('programs').filter(isRecord);
     if (programs.some(r => own(r, 'type') === 'demon') && !programs.some(r => Object.hasOwn(r, 'demon_stats'))) {

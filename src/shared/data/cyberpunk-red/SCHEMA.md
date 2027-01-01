@@ -288,12 +288,13 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 | `sdp` | integer? | Structural Damage Points, 1-1000 |
 | `combat_move` | integer? | Combat speed in MOVE, 0-100 |
 | `narrative_mph`, `narrative_kph` | integer? | Narrative speed, 0-10000 each (both or neither) |
-| `per_room` | `true`? | Seats and cost are per room; the minimum room count stays in `description`. Such a row cannot be bought (`VEHICLE_ERRORS.PER_ROOM`, Market checkout and creation seed) |
+| `per_room` | `true`? | Seats and cost are per room; such a row is sold only with a number of rooms (`withRooms`, `vehicles.ts`), never at character creation |
+| `min_rooms` | integer? | The smallest number of rooms of a `per_room` vehicle, 1-50 (#587); without it the craft cannot be bought |
 | `description` | string? | Prose (<=2000) |
 | `notes` | string? | Special rules (<=1000) |
 | `source` | string? | Sourcebook slug, set by the loader (not the extractor); Core Rulebook rows carry `source: cyberpunk-red` |
 
-- **Table only (#476, Core Rulebook PDF p.191-192)**: `seats`, `per_room`, `sdp`, `combat_move` and `narrative_*` come only from the printed vehicle table (exact `SDP`, `Seats`, `Speed (Combat)`, `Speed (Narrative)` headers; anchored, length-capped cell parsers). LLM values are stripped and a cell that does not parse (e.g. `see text`) leaves the field out. Caps are invented. Example row ([EXAMPLE] values): `{ "name": "[EXAMPLE] Hover Sled", "cost": 30000, "availability": "super_luxury", "seats": 2, "sdp": 40, "combat_move": 12, "narrative_mph": 80, "narrative_kph": 129 }`.
+- **Table only (#476, Core Rulebook PDF p.191-192)**: `seats`, `per_room`, `min_rooms`, `sdp`, `combat_move` and `narrative_*` come only from the printed vehicle table (exact `SDP`, `Seats`, `Speed (Combat)`, `Speed (Narrative)` headers; anchored, length-capped cell parsers). LLM values are stripped and a cell that does not parse (e.g. `see text`) leaves the field out. Caps are invented. Example row ([EXAMPLE] values): `{ "name": "[EXAMPLE] Hover Sled", "cost": 30000, "availability": "super_luxury", "seats": 2, "sdp": 40, "combat_move": 12, "narrative_mph": 80, "narrative_kph": 129 }`.
 
 ---
 

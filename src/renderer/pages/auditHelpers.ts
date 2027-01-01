@@ -116,7 +116,7 @@ export const KNOWN_FIELD_NAMES: readonly string[] = [
   // Programs
   'slot_cost', 'stats',
   // Vehicles
-  'seats', 'move', 'bod', 'struct', 'passengers', 'sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room',
+  'seats', 'move', 'bod', 'struct', 'passengers', 'sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room', 'min_rooms',
   // Skills
   'stat', 'cost_multiplier',
   // Critical injuries

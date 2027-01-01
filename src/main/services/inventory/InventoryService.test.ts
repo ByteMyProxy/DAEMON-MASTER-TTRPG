@@ -156,7 +156,7 @@ describe('InventoryService', () => {
     });
 
     it('#476 R-S2: a per-room vehicle is refused with the fixed 400; no row or money change; a plain vehicle checks out', () => {
-      const barge = { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true };
+      const barge = { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true, min_rooms: 2 };
       writeSyntheticCore(path.join(TEST_DIR, 'expansions'), { vehicles: [SYN_VEHICLE, barge] });
       gameDataService.reloadGameData();
       const id = uuidv4();

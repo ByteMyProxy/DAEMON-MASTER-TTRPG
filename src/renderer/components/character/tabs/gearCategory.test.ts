@@ -23,6 +23,7 @@ describe('gearCategory', () => {
   it('attachments and ammunition are not equippable', () => {
     expect(isEquippableCategory('attachment')).toBe(false);
     expect(isEquippableCategory('ammo')).toBe(false);
+    expect(isEquippableCategory('vehicles')).toBe(false);
     expect(isEquippableCategory('weapon')).toBe(true);
     expect(isEquippableCategory('armor')).toBe(true);
   });

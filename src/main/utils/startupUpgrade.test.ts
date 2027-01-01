@@ -217,6 +217,15 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(v6([inherited]), 7, CORE)).toEqual(['weapons']);
   });
 
+  it('(#587) vehicles: a Core craft without its smallest number of rooms, once', () => {
+    const file = (rows: object[], meta: Record<string, unknown> = {}) => cleanFile({ upgrade_version: 37, ...meta }, { vehicles: [{ name: '[EXAMPLE] Sled', sdp: 4 }, ...rows] });
+    const craft = { name: '[EXAMPLE] Barge', sdp: 9, per_room: true };
+    expect(upgradeCategories(file([craft]), 38, CORE)).toEqual(['vehicles']);
+    expect(upgradeCategories(file([{ ...craft, min_rooms: 2 }]), 38, CORE)).toEqual([]);
+    expect(upgradeCategories(file([craft]), 38, 'black-chrome')).toEqual([]);
+    expect(upgradeCategories(file([craft], { upgrade_version: 38 }), 38, CORE)).toEqual([]); // read, and the cell said nothing
+  });
+
   describe('(#476) Core fashion descriptors, vehicle stats and Demon stats (UPGRADE_VERSION 8)', () => {
     const v7 = (extra: Record<string, unknown>, meta: Record<string, unknown> = {}) =>
       cleanFile({ upgrade_version: 7, ...meta }, extra);

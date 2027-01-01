@@ -161,3 +161,19 @@ it('an owned mount raises the limit of the arms or eyes it carries (#554)', asyn
   expect(ownedLimit({ ...eye, name: 'Cyberarm' }, [mount], lookup)).toBe(2);
   expect(ownedLimit({ ...eye, max_per_character: undefined }, [mount], lookup)).toBeUndefined();
 });
+
+describe('a wished-for vehicle (#587)', () => {
+  it('is read from the live catalog: a craft with its fewest rooms, or why it is not sold', async () => {
+    const ship = (name: string, more: object) => ({ name, cost: 30, availability: 'everyday', category: 'Ship', ...more });
+    await load({ vehicles: [ship('Raft House', { per_room: true, min_rooms: 2 }), ship('Old House', { per_room: true }), ship('Scrap Bike', {})] });
+    const { wishlistCartLine, checkoutLines } = await import('./marketCatalog');
+    const { VEHICLE_ERRORS } = await import('@shared/data/vehicles');
+    const wish = (name: string, data: object = {}) => wishlistCartLine({ item_key: `vehicles:${name.toLowerCase()}`, item_name: name, item_data: JSON.stringify(data) });
+    const raft = wish('Raft House', { per_room: true, cost: 30 }) as { line: never };
+    expect(raft).toMatchObject({ line: { cost: 60, category: 'vehicles', craft: { rooms: 2 } } });
+    expect(checkoutLines([{ ...(raft.line as object), quantity: 1 } as never])).toEqual([{ itemKey: 'vehicles:raft house', quantity: 1, rooms: 2 }]);
+    expect(wish('Old House')).toEqual({ refused: VEHICLE_ERRORS.NO_MINIMUM });
+    expect(wish('Scrap Bike')).toEqual({ line: { itemKey: 'vehicles:scrap bike', lineKey: 'vehicles:scrap bike', name: 'Scrap Bike', cost: 30, category: 'vehicles', availability: 'everyday' } });
+    expect(wish('Gone', { cost: 7 })).toMatchObject({ line: { cost: 7 } });
+  });
+});

@@ -447,6 +447,7 @@ export interface Vehicle {
   narrative_mph?: number;
   narrative_kph?: number;
   per_room?: true;            // seats and cost are per room
+  min_rooms?: number;         // #587: the smallest number of rooms, with per_room
   description?: string;
   notes?: string;
   source?: string;            // Expansion slug; undefined for Core Rulebook items
