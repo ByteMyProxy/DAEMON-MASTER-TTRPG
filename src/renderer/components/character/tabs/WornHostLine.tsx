@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { characterChanged } from '@/lib/campaignCharacter';
-import { useWornContent } from '@/lib/wornHosts';
+import { deckIn, useWornContent } from '@/lib/wornHosts';
 import { optionSlotCost } from '@shared/data/cyberwareInstall';
 import { usedIn } from '@shared/data/wornHosts';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -21,6 +21,8 @@ interface WornHostLineProps {
 export function WornHostLine({ item, campaignId, stats, disabled = false }: WornHostLineProps) {
   const hostOption = useInventoryStore((s) => s.hostOption);
   const { host, inside, choices } = useWornContent(item, stats);
+  const rows = useInventoryStore((s) => s.items);
+  const [leaving, setLeaving] = useState<string | null>(null);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +32,7 @@ export function WornHostLine({ item, campaignId, stats, disabled = false }: Worn
   const change = async (id: string, on: boolean) => {
     setBusy(true);
     setError(null);
+    setLeaving(null);
     try {
       await hostOption(item.character_id, item.id, id, on);
       setPicked('');
@@ -47,13 +50,20 @@ export function WornHostLine({ item, campaignId, stats, disabled = false }: Worn
       <p className="text-muted-foreground">
         {host ? `Cyberware options: ${usedIn(inside)} of ${host.slots} slots. They work while this is worn and cost no Humanity` : 'The catalog does not know this item: its options can only be taken out'}
       </p>
-      {inside.map((s) => (
-        <div key={s.id} className="flex flex-wrap items-center gap-2">
-          <span>{s.name}{optionSlotCost(s.rules) > 1 ? ` (${optionSlotCost(s.rules)} slots)` : ''}</span>
+      {inside.map((s) => {
+        const deck = deckIn(s.id, rows);
+        return <div key={s.id} className="flex flex-wrap items-center gap-2">
+          <span>{s.name}{optionSlotCost(s.rules) > 1 ? ` (${optionSlotCost(s.rules)} slots)` : ''}{deck ? `: ${deck}` : ''}</span>
           {!s.working && <span className="text-warning">{inactiveLabel(s)}</span>}
-          <Button variant="outline" size="sm" aria-label={`Take out ${s.name}`} disabled={busy || disabled} onClick={() => { void change(s.id, false); }}>Take out</Button>
-        </div>
-      ))}
+          {leaving === s.id && deck ? (
+            <>
+              <span role="alert" className="text-warning">The {deck} breaks for good; its programs and hardware go back to the inventory.</span>
+              <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => { void change(s.id, false); }}>Take out and break it</Button>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => setLeaving(null)}>Keep it</Button>
+            </>
+          ) : <Button variant="outline" size="sm" aria-label={`Take out ${s.name}`} disabled={busy || disabled} onClick={() => { if (deck) setLeaving(s.id); else void change(s.id, false); }}>Take out</Button>}
+        </div>;
+      })}
       {choices.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Cyberware to put in" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.id ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
@@ -66,6 +76,7 @@ export function WornHostLine({ item, campaignId, stats, disabled = false }: Worn
           >
             Put in{choice?.fee ? ` (${choice.fee}eb)` : ''}
           </Button>
+          {choice?.deck && !choice.problem && <span className="text-muted-foreground">It takes in the {choice.deck} for good</span>}
           {choice?.problem && <span className="text-warning">{choice.problem}</span>}
         </div>
       )}

@@ -15,7 +15,7 @@ export function exceedsItemDataCap(json: string): boolean {
 /**
  * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4),
  * `destroyed` and `medical_grade` (#293), `current_sp` and the legacy snapshot keys `head_sp`/`body_sp` (#270), and what
- * is installed on which cyberdeck (`installed_on`, `deck_job`, `in_cyberarm`, #567; `saved_on`, `locked_to`, #571), and an open repair (`repair_job`, #495),
+ * is installed on which cyberdeck (`installed_on`, `deck_job`, `in_cyberarm`, #567; `in_option`, #865; `saved_on`, `locked_to`, #571), and an open repair (`repair_job`, #495),
  * that the GM gave it (`gm_granted`, #498), and what was paid for or is in a Cyberarm that is off (`hl_paid`, `active`, `loose_arm`, #546),
  * and the Skill a chip was made for (`chip_skill`, #550), and which implant an item is in and what is on the fangs
  * (`in_cyberware`, `coated_with`, #552), and that an option has brought its own shield (`came_with`, #553), and that a piece
@@ -33,7 +33,7 @@ export function catalogItemJson(item: Record<string, unknown>): string {
   const {
     current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
     current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp,
-    installed_on: _deck, deck_job: _job, in_cyberarm: _arm, saved_on: _saved, locked_to: _owner,
+    installed_on: _deck, deck_job: _job, in_cyberarm: _arm, in_option: _option, saved_on: _saved, locked_to: _owner,
     repair_job: _repair, gm_granted: _granted, hl_paid: _paid, active: _active, loose_arm: _loose, chip_skill: _chip,
     in_cyberware: _holder, coated_with: _coat, came_with: _came, shorted: _shorted, dropped: _dropped, taken_by: _taker, in_weapon: _weapon, fired: _fired, stasis_charges: _charges, stasis_broken: _wreck, jammed: _jam, rounds_per_unit: _rounds, exotic_rules: _rules,
     biometric_key: _key, reload_started: _reload, battery_used: _battery, attached_to: _gun, worn_in: _host, clip_sizes: _clip, ...clean

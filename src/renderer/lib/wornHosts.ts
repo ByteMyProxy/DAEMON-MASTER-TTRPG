@@ -3,9 +3,12 @@ import { useMemo } from 'react';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { findCatalogByName } from '@/components/character/create/compliance';
-import { getCyberware, getGear, getMedicalServices, getWeapons } from '@shared/data/GameDataLoader';
+import { programOfRow, toDeckRows } from '@/components/character/tabs/deckView';
+import { getCyberware, getGear, getMedicalServices, getProgramByName, getWeapons } from '@shared/data/GameDataLoader';
 import { cachedCyberwareLookup, readCyberware, wornInstallError, type CyberwareState } from '@shared/data/cyberwareInstall';
 import { hostOf, hostProblem, type WornHost } from '@shared/data/wornHosts';
+import { foreignLocks } from '@shared/netrunning/hardware';
+import { DECK_ERRORS, deckPlace, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
 import { raisedStats, inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { SURGERY_ERRORS, installRow, paidBefore, venueOf } from '@shared/rules/surgery';
@@ -24,7 +27,8 @@ export function wornHost(row: Row): WornHost | null {
 export const ownsGlasses = (rows: readonly Row[]): boolean => rows.some((r) => wornHost(r)?.kind === 'eye');
 
 /** An owned option that could go in, or why not, and what it costs. */
-export interface WornChoice { id: string; name: string; fee: number; problem: string | null }
+/** `deck`: the cyberdeck a Cyberdeck option takes in (#865). */
+export interface WornChoice { id: string; name: string; fee: number; problem: string | null; deck?: string }
 export interface WornContent { host: WornHost | null; inside: CyberwareState[]; choices: WornChoice[] }
 
 /** What is in this item, and the owned pieces of its kind. */
@@ -42,12 +46,16 @@ export function wornContent(host: InventoryItem, rows: readonly InventoryItem[],
     const venue = paidBefore(row.item_data) ? venueOf(findCatalogByName(getCyberware(), s.name), row.item_data) : undefined;
     const price = venue ? installRow(getMedicalServices(), venue)?.cost : undefined;
     const asked = wornInstallError(states, s, raised as Record<string, number> | undefined);
-    const problem = hostProblem(holds, s, inside, lookup) ?? (asked ? requirementInstallTitle(asked) : null)
+    const deck = isArmDeckOption(s.name) ? pickDeckForArm(ownedDecks(toDeckRows(rows), programOfRow(getProgramByName), lookup)) : undefined;
+    const problem = hostProblem(holds, s, inside, lookup) ?? (asked ? requirementInstallTitle(asked) : null) ?? (!deck ? null : 'error' in deck ? deck.error : foreignLocks(toDeckRows(rows), deck.row.id, host.character_id, programOfRow(getProgramByName)).length > 0 ? DECK_ERRORS.DECK_LOCKED : null)
       ?? (venue === null ? SURGERY_ERRORS.NO_VENUE : venue !== undefined && price === undefined ? SURGERY_ERRORS.NO_TABLE : null);
-    return { id: s.id, name: s.name, fee: price ?? 0, problem };
+    return { id: s.id, name: s.name, fee: price ?? 0, problem, ...(deck && 'row' in deck ? { deck: deck.row.item_name } : {}) };
   });
   return { host: holds, inside, choices };
 }
+
+/** #865: the cyberdeck that is built into this option and breaks when it is taken out. */
+export const deckIn = (optionId: string, rows: readonly InventoryItem[]): string | undefined => rows.find((r) => deckPlace(r, rows)?.option.id === optionId)?.item_name;
 
 export function useWornContent(host: InventoryItem, stats: CyberpunkCharacter['stats'] | undefined): WornContent {
   const rows = useInventoryStore((s) => s.items);

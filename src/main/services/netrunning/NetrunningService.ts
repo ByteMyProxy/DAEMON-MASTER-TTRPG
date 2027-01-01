@@ -3926,7 +3926,7 @@ ${table}`;
     }
     const rows = this.deckRows(characterId);
     const programOf = catalogProgramOf(this.gameDataService);
-    const decks = this.decksOf(rows).filter((d) => readLooseArm(d.row.item_data) === null && (!run || (run.runner_id === characterId && run.deck === d.row.id)) && foreignLocks(rows, d.row.id, characterId, programOf).length === 0);
+    const decks = this.decksOf(rows).filter((d) => readLooseArm(d.row.item_data) === null && (run || d.glove === undefined || d.usable) && (!run || (run.runner_id === characterId && run.deck === d.row.id)) && foreignLocks(rows, d.row.id, characterId, programOf).length === 0);
     let held = 0;
     const places = MAX_PROGRAMS - (run?.programs.filter((p) => p.status !== 'destroyed').length ?? 0); // the run's list is bounded
     const put = decks.flatMap((deck) => {

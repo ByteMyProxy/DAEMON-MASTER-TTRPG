@@ -117,7 +117,7 @@ describe('hostProblem', () => {
   });
   it.each([
     ['arm', row('x', 'Lens'), 'NO_OPTION'], ['eye', row('x', 'Tool'), 'NO_OPTION'], ['arm', row('x', 'Toe'), 'NO_OPTION'], ['arm', row('x', '!Cyberarm'), 'NO_OPTION'], ['arm', row('x', '!Standard Hand'), 'NO_OPTION'],
-    ['arm', row('x', '!Quick Change Mount'), 'NO_OPTION'], ['arm', row('x', '!Cyberdeck'), 'DECK'], ['arm', row('x', 'Tool', { data: { destroyed: true } }), 'DESTROYED'],
+    ['arm', row('x', '!Quick Change Mount'), 'NO_OPTION'], ['arm', row('x', 'Tool', { data: { destroyed: true } }), 'DESTROYED'],
     ['arm', row('x', 'Claw', { on: 'left' }), 'IN_BODY'], ['arm', inside('x', 'Tool', 'g'), 'IN_ANOTHER'],
   ] as const)('%s refuses %j', (kind, piece, error) => expect(problem(kind, 9, piece)).toBe(WORN_ERRORS[error]));
   it('never a chip, whatever its row says it goes into: its Humanity Loss would count as paid', () => {

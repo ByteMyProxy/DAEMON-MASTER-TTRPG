@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import type { CyberpunkCharacter } from '@shared/types/character'
 import { getCyberware, getProgramByName, getNetrunnerPrograms } from '@shared/data/GameDataLoader'
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
-import { DECK_ERRORS, deckJobs, installOf, installProblem, isSaved, ownedDecks, pickDeck, savedIn, slotsUsed, wearsSuit, type DeckRow } from '@shared/netrunning/deck'
+import { DECK_ERRORS, deckJobs, deckUnusable, installOf, installProblem, isSaved, ownedDecks, pickDeck, savedIn, slotsUsed, wearsSuit, type DeckRow } from '@shared/netrunning/deck'
 import { foreignLocks, savedOnDeck } from '@shared/netrunning/hardware'
 import { apiClient } from '@/lib/api'
 import { nightMarketChanged } from '@/lib/nightMarket'
@@ -300,7 +300,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
             {deck.slots === null
               ? <p role="alert" className="text-xs text-danger font-mono">{DECK_ERRORS.NO_SLOT_DATA}</p>
               : <SlotBar used={slotsUsed(rows, deck.row.id, programOf)} total={deck.slots} />}
-            {!deck.usable && <p role="alert" className="text-xs text-danger font-mono">{DECK_ERRORS.DECK_UNUSABLE}</p>}
+            {!deck.usable && <p role="alert" className="text-xs text-danger font-mono">{deckUnusable(deck)}</p>}
             {wearsSuit(rows) && <p className="text-xs text-text-muted font-mono">Your Bodyweight Suit has room for one 1-slot piece of hardware. It takes no slot here.</p>}
             {locked && (
               <div className="flex flex-wrap items-center gap-2">

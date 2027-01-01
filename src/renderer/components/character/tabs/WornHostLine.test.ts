@@ -12,6 +12,7 @@ import { ownsGlasses, wornContent } from '@/lib/wornHosts';
 import { empTargets } from '@/lib/emp';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { WORN_ERRORS } from '@shared/data/wornHosts';
+import { DECK_ERRORS } from '@shared/netrunning/deck';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,8 +27,9 @@ beforeEach(() => setCatalogSnapshot({
   gear: [{ name: 'Specs', category: 'Gear', cost: 10, availability: 'cheap', description: 'Contains two option slots for Cybereye options.' }],
   cyberware: [
     option('Cyberarm', { requires: undefined, foundational: true, slots_provided: 4 }), option('Cybereye', { requires: undefined, type: 'cyberoptics', foundational: true, slots_provided: 3, limb_type: undefined }),
-    option('Hook', {}), option('Wide Hook', { slot_cost: 2 }), option('Strong Hook', { requires: 'Cyberarm and BODY 9' }), option('Twin Lens', { type: 'cyberoptics', requires: 'two Cybereyes', paired: true, limb_type: undefined }), option('Lens', { type: 'cyberoptics', requires: 'Cybereye', limb_type: undefined }),
+    option('Hook', {}), option('Cyberdeck', {}), option('Wide Hook', { slot_cost: 2 }), option('Strong Hook', { requires: 'Cyberarm and BODY 9' }), option('Twin Lens', { type: 'cyberoptics', requires: 'two Cybereyes', paired: true, limb_type: undefined }), option('Lens', { type: 'cyberoptics', requires: 'Cybereye', limb_type: undefined }),
   ],
+  programs: [{ name: 'Slab', type: 'cyberdeck', class: 'Cyberdeck', cost: 10, availability: 'cheap', slots: 4, effect: '[EXAMPLE]' }, { name: 'Pad', type: 'hardware', class: 'Hardware', cost: 10, availability: 'cheap', effect: 'Locked to one user. Others need a DV 14 Electronics/Security Tech Check.' }],
   'medical-services': [{ name: '[EXAMPLE] clinic', kind: 'install', venue: 'clinic', cost: 123, dv: 9 }],
 } as never));
 
@@ -102,4 +104,28 @@ it('the Market sells one copy of a paired eye option to whoever has glasses', as
   };
   expect(await shop([])).toEqual(['Add a pair (one per side) to cart']);
   expect(await shop([row('s', 'gear', 'Specs')])).toEqual(['Add one to cart: enough for glasses, your own eyes need two']);
+});
+
+it('a cyberdeck option says what it takes in or what is missing, and asks before its deck breaks (#865)', async () => {
+  const hostOption = vi.fn(async () => undefined);
+  const open = async () => { await act(async () => { [...container.querySelectorAll('span')].find((s) => s.textContent === 'Mitt')!.click(); }); };
+  await show([row('m', 'weapons', 'Mitt'), row('o', 'cyberware', 'Cyberdeck')], { hostOption });
+  await open();
+  expect(container.textContent).toContain(DECK_ERRORS.ARM_NEEDS_DECK);
+  expect(button('Put in').disabled).toBe(true);
+  await show([row('m', 'weapons', 'Mitt'), row('o', 'cyberware', 'Cyberdeck'), row('d', 'programs', 'Slab')], { hostOption });
+  expect(container.textContent).toContain('It takes in the Slab for good');
+  expect(button('Put in').disabled).toBe(false);
+  await show([row('m', 'weapons', 'Mitt'), row('o', 'cyberware', 'Cyberdeck'), row('d', 'programs', 'Slab'), row('p', 'programs', 'Pad', { on: true, data: { installed_on: 'd', locked_to: 'x' } })], { hostOption });
+  expect(container.textContent).toContain(DECK_ERRORS.DECK_LOCKED);
+  expect(button('Put in').disabled).toBe(true);
+  await show([row('m', 'weapons', 'Mitt'), row('o', 'cyberware', 'Cyberdeck', { data: { worn_in: 'm' } }), row('d', 'programs', 'Slab', { data: { in_option: 'o' } })], { hostOption });
+  expect(container.textContent).toContain('Cyberdeck: Slab');
+  await act(async () => { button('Take out').click(); });
+  expect(hostOption).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('The Slab breaks for good');
+  await act(async () => { button('Keep it').click(); });
+  await act(async () => { button('Take out').click(); });
+  await act(async () => { button('Take out and break it').click(); });
+  expect(hostOption).toHaveBeenCalledWith('c', 'm', 'o', false);
 });

@@ -54,8 +54,8 @@ export const programOfRow = (lookup: ProgramLookup): ProgramOf => (row) => catal
 export const toDeckRows = (rows: readonly (Omit<InventoryRow, 'quantity' | 'slot'> & { slot?: string | null })[]): DeckRow[] =>
   rows.map((r) => ({ ...r, slot: r.slot ?? null, acquired_at: r.acquired_at ?? '' }));
 
-/** Deck labels, in the given order: the arm it is in, and `#N` when two would read the same. */
-export function deckLabels(decks: readonly Pick<OwnedDeck, 'row' | 'side'>[]): string[] {
+/** Deck labels, in the given order: the arm or glove it is in, and `#N` when two would read the same. */
+export function deckLabels(decks: readonly Pick<OwnedDeck, 'row' | 'side' | 'glove'>[]): string[] {
   const labels = decks.map(deckLabel);
   return labels.map((label, i) => (labels.indexOf(label) === labels.lastIndexOf(label)
     ? label : `${label} #${labels.slice(0, i + 1).filter((l) => l === label).length}`));
