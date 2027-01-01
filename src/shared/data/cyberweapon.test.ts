@@ -1,7 +1,7 @@
 // #552: reading cyberweapons and what an implant holds (Core PDF p.116, p.355, p.364-368). Invented [EXAMPLE] texts and dice.
 import { describe, it, expect } from 'vitest';
 import type { Weapon } from '../types/gamedata.js';
-import { classWeapon, coatedWith, fitsHolder, heldIn, loadsOf, readCyberweapon, readHolds } from './cyberweapon.js';
+import { classWeapon, coatedWith, fitsHolder, heldIn, loadsOf, readCyberweapon, readHolds, readTakes } from './cyberweapon.js';
 import { makeCyberwareLookup } from './cyberwareInstall.js';
 
 const POPUP = 'Cyberarm Option A One-Handed Light, Medium, or Heavy Melee Weapon (any at all) is installed in the arm and folds away.';
@@ -55,6 +55,15 @@ describe('what an implant holds', () => {
     for (const text of ['A Blinker with two shots in the clip.', 'You see a single shot in the clip.', 'It hides a Ranged Weapon.', 'A Tin Shield is sold apart.']) {
       expect([readCyberweapon(text), readHolds(text)], text).toEqual([undefined, undefined]);
     }
+  });
+
+  it('the one attachment a built-in gun takes (#872)', () => {
+    const gun = 'A One-Handed Mud Thrower with only a single grenade in its magazine';
+    const only = (rest: string) => `${gun} that is incompatible with all Weapon Attachments except ${rest}`;
+    expect(['Dream Link is installed in the arm.', 'a Dream Link.', 'the Dream-Link, always.'].map((t) => readTakes(only(t)))).toEqual(['Dream Link', 'Dream Link', 'Dream-Link']);
+    for (const text of [undefined, 4, '', gun, only('Dream Link and Scope.'), only('Dream Link or Scope is installed.'), only('Dream Link'), only('.'), only(`${'x'.repeat(80)}.`), 'It is compatible with all Weapon Attachments except Dream Link.']) expect(readTakes(text), String(text)).toBeUndefined();
+    const rules = (description: string) => makeCyberwareLookup([{ name: 'Arm Gun', requires: 'Cyberarm', description }])('Arm Gun')?.takes;
+    expect([rules(only('Dream Link.')), rules(`${gun}.`), rules('A blade. Heavy Melee Weapon. It is incompatible with all Weapon Attachments except Dream Link.')]).toEqual(['Dream Link', undefined, undefined]);
   });
 
   it('a gun takes what its own text says it fires, a sleeve a one-handed gun, a shield option its shield', () => {

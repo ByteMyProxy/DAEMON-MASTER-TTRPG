@@ -10,6 +10,9 @@ import { atDv, SYN_RANGE_TABLE, SYNTHETIC_CORE, writeSyntheticCore } from '../..
 import { EXOTIC_ERRORS } from '../../shared/combat/exoticRules.js';
 import { FIT_ERRORS } from '../../shared/data/attachments.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
+import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
+import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
+import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { DECK_ERRORS } from '../../shared/netrunning/deck.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
 import type { CombatStatus, EncounterView } from '../../shared/types/combat.js';
@@ -20,13 +23,14 @@ import { sumModifiers } from '../../shared/dice/modifiers.js';
 const cw = (name: string, more: object = {}) => ({ name, type: 'neuralware', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
 const gun = (name: string, more: object = {}) => ({ name, type: 'ranged', damage: '3d6', rof: 1, cost: 90, skill: 'Handgun', hands: 1, concealable: true, availability: 'premium', description: '[EXAMPLE]', ...more });
 const fit = (name: string, effect: string, more: object = {}) => ({ name, cost: 50, availability: 'premium', slot_cost: 1, eligible_weapons: ['All Non-Exotic Ranged Weapons'], prevents_concealment: false, effect, ...more });
-const LINK = '[EXAMPLE]. Installing or uninstalling a Smartgun Link takes an hour. It must be connected to you with Interface Plugs or a Subdermal Grip in order to operate. Because when making Ranged Attacks with one, you add a +2 to your Check.';
+const LINK = '[EXAMPLE]. Installing or uninstalling it takes an hour. It must be connected to you with Interface Plugs or a Subdermal Grip in order to operate. Because when making Ranged Attacks with one, you add a +2 to your Check.';
 const SCOPE = "[EXAMPLE] Glass. When attacking a target 23m/yards or further away with either a weapon's single shot firing mode or an Aimed Shot, you can add a +3 to your Check.";
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
     weapons: [
       ...SYNTHETIC_CORE.weapons, gun('Pistol', { counterpart: 'Rifle', alt_fire: { autofire: 3, suppressive_fire: true } }), gun('Shotgun', { skill: 'Shoulder Arms', alt_fire: { shotgun_shell: true }, ammo_type: undefined }),
       gun('Grenade Launcher', { skill: 'Heavy Weapons', damage: '4d6' }), gun('Hand Cannon', { type: 'exotic', counterpart: 'Pistol', quality: 'excellent', exotic_rules: { built_in: 'Smartgun Link', needs_connection: true } }),
+      gun('Mud Thrower', { counterpart: 'Grenade Launcher', skill: 'Heavy Weapons', damage: '4d6', ammo_type: 'grenade', magazine: 2 }), { name: 'Mitt', type: 'exotic', cost: 50, availability: 'premium', description: '[EXAMPLE]', exotic_rules: { option_slots: 3 } },
       gun('Odd Cannon', { type: 'exotic', exotic_rules: { built_in: 'Dream Link', needs_connection: true } }),
     ],
     cyberware: [
@@ -35,10 +39,13 @@ beforeAll(() => {
       cw('Subdermal Grip', { type: 'cyberlimbs', requires: 'Neural Link', meat_limb: true, limb_type: 'arm', description: '[EXAMPLE] A plate. Allows user to make use of Smartguns.' }),
       cw('Gun Sleeve', { type: 'cyberlimbs', requires: 'Cyberarm', slot_cost: 1, description: 'Cyberarm Option. A One-Handed Ranged Weapon (any at all) you bring is permanently installed into the arm.' }),
       cw('Lid Arm', { type: 'cyberlimbs', requires: 'Cyberarm', slot_cost: 1, description: 'Cyberarm Option. A Tin Shield which is concealed while it is folded in the arm.' }),
+      cw('Mud Arm', { type: 'cyberlimbs', requires: 'Cyberarm', slot_cost: 1, description: 'Cyberarm Option. A One-Handed Mud Thrower with only a single grenade in its magazine. It is incompatible with all Weapon Attachments except Smartgun Link.' }),
+      cw('Plain Mud Arm', { type: 'cyberlimbs', requires: 'Cyberarm', slot_cost: 1, description: 'Cyberarm Option. A One-Handed Mud Thrower with only a single grenade in its magazine.' }),
       cw('Cybereye', { type: 'cyberoptics', foundational: true, slots_provided: 3 }),
       cw('TeleOptics', { type: 'cyberoptics', requires: 'Cybereye', description: '[EXAMPLE] Zoom. When attacking a target 23m/yds or farther: single shot and Aimed Shot, +1 to your Check.' }),
     ],
     'range-table': [...SYN_RANGE_TABLE, { name: '[EXAMPLE] launcher range', mode: 'single', weapon: 'Grenade Launcher', bands: [{ from: 0, to: 9, dv: 8 }] }],
+    ammunition: [...SYNTHETIC_CORE.ammunition, { name: 'Mud', cost: 10, cost_unit: 'per_unit', availability: 'premium', compatible_ammo_types: ['grenade'], effect: 'It has no special features.' }],
     armor: [...SYNTHETIC_CORE.armor, { name: 'Tin Shield', hp: 6, penalty: 0, covers: ['body'], cost: 80, availability: 'premium', description: '[EXAMPLE]' }],
     'weapon-attachments': [fit('Smartgun Link', LINK, { slot_cost: 2 }), fit('Sniping Scope', SCOPE, { does_not_stack_with: ['TeleOptics Cyberware'] }), fit('Glass', '[EXAMPLE] It shows things.')],
   } as never);
@@ -337,6 +344,123 @@ describe('the hour a Smartgun Link takes (Core PDF p.345)', () => {
     const pistol = s.held('Pistol');
     await s.attach(pistol, 'Smartgun Link');
     expect((await s.seen(pistol)).smartgun).toBe('connected');
+  });
+});
+
+// #872 (Core PDF p.366)
+describe('a gun in the arm whose text allows a Smartgun Link', () => {
+  const ARM: [string, string?][] = [...PLUGS, ['Cyberarm', 'left'], ['Mud Arm', 'left']];
+  const load = async (s: Scene, arm: string) => {
+    const mud = inventoryService.checkout(s.c, [{ itemKey: 'ammunition:mud', quantity: 1, ammoType: 'grenade' }], 'street').items.at(-1)!.id;
+    ok(await post(`/api/inventory/${s.c}/cyberware/${arm}/hold`, { item_id: mud }));
+  };
+
+  it('takes it in an hour, and its grenades are connected by free plugs', async () => {
+    const s = await scene(...ARM);
+    const arm = s.rows['Mud Arm'];
+    const link = s.part('Smartgun Link');
+    expect(await s.seen(arm)).not.toHaveProperty('smartgun');
+    const before = s.now();
+    expect(ok(await s.act('attach', arm, link)).body.hours).toBe(1);
+    expect([s.fittedTo(link), s.now() === before]).toEqual([arm, false]);
+    const seen = await s.seen(arm);
+    expect(seen).toMatchObject({ smartgun: 'connected', attack_bonuses: [{ name: 'Smartgun Link', value: 2 }] });
+    expect(seen).not.toHaveProperty('untracked');
+    await load(s, arm);
+    const f = await fight(s);
+    expect(ok(await f.area(arm, 'blast', { distance: 5 })).body.attack.applied_modifiers).toEqual([LINKED]);
+  });
+
+  it('a grip does not reach it, nor plugs that a run has; the grenade flies all the same', async () => {
+    const s = await scene(...GRIP, ['Cyberarm', 'left'], ['Mud Arm', 'left']);
+    const arm = s.rows['Mud Arm'];
+    await s.attach(arm, 'Smartgun Link');
+    expect((await s.seen(arm)).smartgun).toBe('unconnected');
+    await load(s, arm);
+    const f = await fight(s);
+    expect(ok(await f.area(arm, 'blast', { distance: 5 })).body.attack.applied_modifiers).toEqual([]);
+    const t = await scene(...ARM);
+    await t.attach(t.rows['Mud Arm'], 'Smartgun Link');
+    await t.world((w) => { w.netrun_state = { active: true, runner_id: t.c, programs: [] } as never; });
+    expect((await t.seen(t.rows['Mud Arm'])).smartgun).toBe('unconnected');
+  });
+
+  it('nothing else goes on it, no second one, and nothing on a gun whose text says nothing', async () => {
+    const s = await scene(...ARM, ['Plain Mud Arm', 'left']);
+    const arm = s.rows['Mud Arm'];
+    const at = s.now();
+    expect(await said(s.act('attach', arm, s.part('Sniping Scope')))).toEqual([409, FIT_ERRORS.ONLY_ONE]);
+    expect(await said(s.act('attach', s.rows['Plain Mud Arm'], s.part('Smartgun Link')))).toEqual([404, 'Inventory item not found']);
+    expect((await s.act('attach', s.rows['Cyberarm'], s.part('Smartgun Link'))).status).toBe(404);
+    expect(s.now()).toBe(at);
+    const first = await s.attach(arm, 'Smartgun Link');
+    db.getDatabase().prepare("UPDATE character_inventory SET item_key = 'weapon-attachments:lost' WHERE id = ?").run(first);
+    expect(await said(s.act('attach', arm, s.part('Smartgun Link')))).toEqual([409, FIT_ERRORS.TWICE]);
+  });
+
+  it('out of the body, destroyed or under a glove: what stays on, what goes on', async () => {
+    const s = await scene(...ARM);
+    const arm = s.rows['Mud Arm'];
+    const link = await s.attach(arm, 'Smartgun Link');
+    const glove = s.buy('weapons:mitt');
+    const wear = (equipped: boolean) => request(app).patch(`/api/inventory/${s.c}/items/${glove}`).send({ equipped, ...(equipped ? { slot: 'left' } : {}) });
+    ok(await wear(true));
+    expect(await said(s.act('detach', arm, link))).toEqual([409, WORN_ERRORS.COVERED]);
+    // also while it is out of order under the glove, and no hour passes
+    const clock = () => (db.getDatabase().prepare('SELECT game_time FROM campaigns WHERE id = ?').get(s.id) as { game_time: string | null }).game_time;
+    const before = clock();
+    expect(before).not.toBeNull(); // the fitting took its hour
+    ok(await post(`/api/inventory/${s.c}/cyberware/${arm}/shorted`, { on: true }));
+    expect(await said(s.act('detach', arm, link))).toEqual([409, WORN_ERRORS.COVERED]);
+    expect(await said(s.act('attach', arm, link))).toEqual([409, WORN_ERRORS.COVERED]);
+    ok(await post(`/api/inventory/${s.c}/cyberware/${arm}/shorted`, { on: false }));
+    expect(clock()).toBe(before);
+    ok(await wear(false));
+    ok(await post(`/api/inventory/${s.c}/cyberware/${arm}/uninstall`));
+    expect(s.fittedTo(link)).toBe(arm);
+    const discard = (inventoryId: string) => post(`/api/inventory/${s.c}/sell`, { inventoryId, route: 'discard' });
+    expect(await said(discard(arm))).toEqual([400, FIT_ERRORS.HOUR_FIRST]);
+    expect(await said(discard(link))).toEqual([400, FIT_ERRORS.FITTED]);
+    inventoryService.markCyberwareDestroyed(s.c, arm);
+    ok(await s.act('detach', arm, link));
+    expect(await said(s.act('attach', arm, link))).toEqual([409, CYBERWEAPON_ERRORS.BROKEN]);
+    ok(await discard(arm));
+  });
+
+  it('comes off also when the catalog no longer knows the gun', async () => {
+    const s = await scene(...ARM);
+    const arm = s.rows['Mud Arm'];
+    const link = await s.attach(arm, 'Smartgun Link');
+    db.getDatabase().prepare("UPDATE character_inventory SET item_key = 'cyberware:lost', item_name = 'Lost Arm', item_data = '{}' WHERE id = ?").run(arm);
+    ok(await s.act('detach', arm, link));
+    expect((await s.act('attach', arm, link)).status).toBe(404);
+  });
+
+  it('one in a glove takes it too; a copy keeps it; the GM reads it', async () => {
+    const s = await scene(...PLUGS);
+    const [glove, arm] = [s.buy('weapons:mitt'), s.buy('cyberware:mud arm')];
+    ok(await post(`/api/inventory/${s.c}/worn/${glove}/option`, { item_id: arm, on: true }));
+    await s.attach(arm, 'Smartgun Link');
+    ok(await request(app).patch(`/api/inventory/${s.c}/items/${glove}`).send({ equipped: true, slot: 'left' }));
+    expect((await s.seen(arm)).smartgun).toBe('connected');
+    const copy = (await scene()).c;
+    inventoryService.cloneInventory(s.c, copy);
+    const rows = inventoryService.getInventory(copy);
+    const named = (name: string) => rows.find((r) => r.item_name === name)!;
+    expect(JSON.parse(named('Smartgun Link').item_data).attached_to).toBe(named('Mud Arm').id);
+    const gm = projectInventoryForGM(rows, cachedCyberwareLookup(gameDataService.getCyberware()));
+    expect(gm.find((i) => i.item_name === 'Mud Arm')).toMatchObject({ attachments: ['Smartgun Link'] });
+    expect(gm.find((i) => i.item_name === 'Smartgun Link')).toMatchObject({ held_in: 'Mud Arm' });
+  });
+
+  it('not in a fight; a library character has no clock', async () => {
+    const s = await scene(...ARM);
+    const link = s.part('Smartgun Link');
+    await fight(s);
+    expect((await s.act('attach', s.rows['Mud Arm'], link)).status).toBe(409);
+    ok(await post(`/api/game/encounter/${s.id}/end`));
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = NULL WHERE id = ?').run(s.c);
+    expect(ok(await s.act('attach', s.rows['Mud Arm'], link)).body).not.toHaveProperty('hours');
   });
 });
 

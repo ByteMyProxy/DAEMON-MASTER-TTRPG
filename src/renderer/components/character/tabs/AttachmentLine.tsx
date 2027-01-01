@@ -5,7 +5,7 @@ import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { characterChanged, timePassed } from '@/lib/campaignCharacter';
 import { useFitted, useLooseAttachments } from '@/lib/attachments';
-import { fitProblem, isClip, slotCost, slotsOf, usedSlots } from '@shared/data/attachments';
+import { fitProblem, implantFitProblem, isClip, slotCost, slotsOf, usedSlots } from '@shared/data/attachments';
 import { fittingHours } from '@shared/data/attackBonus';
 import type { Weapon } from '@shared/types/gamedata';
 
@@ -17,23 +17,28 @@ interface AttachmentLineProps {
   entry: Weapon | undefined;
   /** It is in an implant: what is on it stays on it. */
   builtIn: boolean;
+  /** #872: the row is cyberware with a gun in it. `takes`: the one attachment it takes; `noFit`, `noChange`: why nothing goes on, or nothing is changed now. */
+  implant?: { takes?: string; noFit?: string; noChange?: string };
   /** #557: the GM plays the character. */
   disabled?: boolean;
 }
 
 /** #604 (Core PDF p.343-345): what is fitted to a weapon, and what the character has for it, on the Gear tab. The server decides. */
-export function AttachmentLine({ campaignId, weapon, entry, builtIn, disabled = false }: AttachmentLineProps) {
+export function AttachmentLine({ campaignId, weapon, entry, builtIn, implant, disabled = false }: AttachmentLineProps) {
   const changeAttachment = useInventoryStore((s) => s.changeAttachment);
   const fitted = useFitted(weapon);
-  const loose = useLooseAttachments();
+  const owned = useLooseAttachments();
+  const loose = implant ? owned.filter((l) => implantFitProblem(implant.takes, l.entry, 0) === null) : owned;
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const slots = entry ? slotsOf(entry) : 0;
-  if (fitted.length === 0 && slots === 0) return null;
+  const canFit = implant ? implant.takes !== undefined && fitted.length === 0 : slots > 0;
+  if (fitted.length === 0 && !canFit) return null;
+  const off = busy || disabled || implant?.noChange !== undefined;
 
   const choice = loose.find((l) => l.row.id === picked) ?? (loose.length === 1 ? loose[0] : undefined);
-  const problem = choice && fitProblem(entry, choice.entry, fitted.map((f) => f.entry));
+  const problem = choice && (implant ? implant.noChange ?? implant.noFit ?? implantFitProblem(implant.takes, choice.entry, fitted.length) : fitProblem(entry, choice.entry, fitted.map((f) => f.entry)));
   /** #605: what it costs in time. */
   const takes = (item: unknown): string => (campaignId !== undefined && fittingHours(item) > 0 ? ' (1 hour)' : '');
   const change = async (what: 'attach' | 'detach', itemId: string) => {
@@ -58,13 +63,14 @@ export function AttachmentLine({ campaignId, weapon, entry, builtIn, disabled = 
 
   return (
     <div className="mt-0.5 mx-1 px-3 py-1.5 space-y-1 text-xs">
-      <p className="text-muted-foreground">Attachments: {usedSlots(fitted.map((f) => f.entry))} of {slots} slots{builtIn ? '. The weapon is in an implant, so nothing is changed on it' : ''}</p>
+      {implant ? <p className="text-muted-foreground">{fitted.length > 0 ? 'On its gun:' : `Its gun takes one attachment: ${implant.takes}${loose.length === 0 ? '. You own no loose one' : ''}`}{fitted.length > 0 && implant.noChange ? ` (${implant.noChange})` : ''}</p>
+        : <p className="text-muted-foreground">Attachments: {usedSlots(fitted.map((f) => f.entry))} of {slots} slots{builtIn ? '. The weapon is in an implant, so nothing is changed on it' : ''}</p>}
       {fitted.map(({ row, entry: item }) => (
         <div key={row.id} className="flex flex-wrap items-center gap-2">
           <span>{row.item_name}{(slotCost(item) ?? 1) > 1 ? ` (${slotCost(item)} slots)` : ''}</span>
           {!builtIn && (
             <Button
-              variant="outline" size="sm" aria-label={`Take off ${row.item_name}`} disabled={busy || disabled}
+              variant="outline" size="sm" aria-label={`Take off ${row.item_name}`} disabled={off}
               title={isClip(item) ? 'The rounds in it go back to the inventory' : undefined} onClick={() => { void change('detach', row.id); }}
             >
               Take off{takes(item)}
@@ -72,14 +78,14 @@ export function AttachmentLine({ campaignId, weapon, entry, builtIn, disabled = 
           )}
         </div>
       ))}
-      {!builtIn && slots > 0 && loose.length > 0 && (
+      {!builtIn && canFit && loose.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Attachment to fit" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.row.id ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
             {!choice && <option value="" disabled>Choose the attachment</option>}
             {loose.map(({ row }) => <option key={row.id} value={row.id}>{row.item_name}{row.quantity > 1 ? ` (${row.quantity})` : ''}</option>)}
           </select>
           <Button
-            variant="outline" size="sm" disabled={busy || disabled || !choice || problem !== null}
+            variant="outline" size="sm" disabled={off || !choice || problem !== null}
             title={isClip(choice?.entry) ? 'The rounds in the weapon go back to the inventory' : undefined} onClick={() => { void change('attach', choice!.row.id); }}
           >
             Fit{takes(choice?.entry)}
