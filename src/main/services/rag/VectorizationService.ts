@@ -1201,10 +1201,11 @@ export class VectorizationService {
             case 'fall': return `${r.name}: DV${r.edge_dv} Athletics to catch an edge; from ${r.from} m/yds on ${r.dice} for every ${r.per} m/yds, DV${r.landing_dv} Athletics against a Broken Leg; two Cyberlegs help up to ${r.cyberleg_limit} m/yds`;
             case 'poison': return `${r.name}: Resist Torture/Drugs DV${r.dv}, else ${r.dice} damage direct to HP`;
             case 'drug': return `${r.name}: Resist Torture/Drugs DV${r.dv}, else ${r.effect}`;
+            case 'ram': return `${r.name}: ${r.dice} damage to the vehicle and to what it hits, and everybody in the crash suffers ${r.injury}; on foot DEX + Evasion DV${r.dodge_dv} dodges it`;
           }
         };
         const lines = (real('hazards') as unknown as HazardRow[]).map(line);
-        const name = 'Hazards: fire, vacuum, electrocution, radiation, exposure, falling, poisons and drugs';
+        const name = 'Hazards: fire, vacuum, electrocution, radiation, exposure, falling, poisons, drugs and ramming';
         cats.push({ name: 'hazards', items: lines.length === 0 ? [] : [{ id: 'gamedata:hazards:all', text: [name, ...lines].join('\n'), name }] });
       }
 

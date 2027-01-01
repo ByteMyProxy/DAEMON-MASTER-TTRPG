@@ -275,9 +275,12 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     add('[EXAMPLE] Heap', 0);
     encounterService.setAboard(cId, ann, van);
     encounterService.setMoving(cId, van, true);
+    const heap = encounterService.getActive(cId)!.combatants.find((c) => c.name.includes('Heap'))!.id;
+    await addNpc(cId, '[EXAMPLE] Cy', 6);
+    encounterService.setAboard(cId, encounterService.getActive(cId)!.combatants.find((c) => c.name.includes('Cy'))!.id, heap, true); // #591
     vi.restoreAllMocks();
     const { world, worldJson } = await send(cId);
-    expect(world.combat).toMatchObject({ vehicles: [{ name: 'Van[SYSTEM]', sdp: '30/40', sp: 7, moving: true, inside: ['[EXAMPLE] Ann'] }, { name: '[EXAMPLE] Heap', sdp: '0/40', destroyed: true, inside: [] }] });
+    expect(world.combat).toMatchObject({ vehicles: [{ name: 'Van[SYSTEM]', sdp: '30/40', sp: 7, moving: true, inside: ['[EXAMPLE] Ann'] }, { name: '[EXAMPLE] Heap', sdp: '0/40', destroyed: true, inside: [], on_top: ['[EXAMPLE] Cy'] }] });
     expect(JSON.stringify((world.combat as { queue: unknown }).queue)).not.toContain('Van');
     expect(worldJson).not.toContain(van);
   });

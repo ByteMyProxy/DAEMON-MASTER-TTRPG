@@ -1,13 +1,13 @@
 /**
  * #537: reads what the "Other Ways to Get Hurt" pages say with a number (Core Rulebook PDF p.181-182): fire, vacuum, electrocution,
- * radiation, exposure, falling, poisons and drugs. No LLM and no book data here: a table or sentence that is not whole gives no row (#252).
+ * radiation, exposure, falling, poisons and drugs, and what ramming does (p.193, #591). No LLM and no book data here: a table or sentence that is not whole gives no row (#252).
  */
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { HAZARD_INTENSITIES, HAZARD_KINDS, type HazardIntensity, type HazardKind, type HazardRow } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
-/** What a whole Core Rulebook gives: 3 fires, vacuum, electrocution, 2 radiation zones, exposure, falling, 3 poisons, 3 drugs. */
-export const CORE_HAZARD_ROW_COUNT = 15;
+/** What a whole Core Rulebook gives: 3 fires, vacuum, electrocution, 2 radiation zones, exposure, falling, 3 poisons, 3 drugs, ramming. */
+export const CORE_HAZARD_ROW_COUNT = 16;
 
 const HEADING_RE = /^#{1,6} (.{1,200})$/;
 const PAGE_RE = /^Page \d{1,5}$/i;
@@ -24,6 +24,9 @@ const EXPOSURE_RE = /\bextreme elements will deal (\d{1,2}d\d{1,2}) damage direc
 const EDGE_RE = /\bedge or ledge is nearby\b[^.]{0,120} DV ?(\d{1,2}) Athletics Check\b/i;
 const LANDING_RE = /\bfall (\d{1,3}) ?m\/yds or more take (\d{1,2}d\d{1,2}) damage for every (\d{1,3}) ?m\/yds\b[^.]{0,120} DV ?(\d{1,2}) Athletics Check\b/i;
 const CYBERLEG_RE = /\bCyberlegs do nothing\b[^.]{0,120} greater than (\d{1,3}) ?m\/yds\b/i;
+
+const CRASH_RE = /\bboth your vehicle and the pedestrian\b[^.]{0,80} take (\d{1,2}d\d{1,2}) damage, and everyone involved in the crash\b[^.]{0,120} suffers the ([A-Za-z][A-Za-z' -]{1,60}) Critical Injury\b/i;
+const JUMP_RE = /\bramming vehicle on foot\b[^.]{0,80} DV ?(\d{1,2}) Check to dodge with DEX \+ Evasion\b/i;
 
 const INTENSITY_BY_ADVERB: ReadonlyMap<string, HazardIntensity> = new Map([['mildly', 'mild'], ['strongly', 'strong'], ['deadly', 'deadly']]);
 const title = (s: string): string => s[0].toUpperCase() + s.slice(1);
@@ -74,6 +77,13 @@ function fallRow(lines: readonly string[]): HazardRow[] {
   return [{ name: 'Falling', kind: 'fall', edge_dv: Number(edge[1]), from: Number(landing[1]), dice: landing[2], per: Number(landing[3]), landing_dv: Number(landing[4]), cyberleg_limit: Number(legs[1]) }];
 }
 
+/** Ramming takes two paragraphs as well: the crash, then the dodge. */
+function ramRow(lines: readonly string[]): HazardRow[] {
+  const find = (re: RegExp) => lines.map((l) => re.exec(l)).find((m) => m !== null);
+  const [crash, jump] = [find(CRASH_RE), find(JUMP_RE)];
+  return crash && jump ? [{ name: 'Ramming', kind: 'ram', dice: crash[1], dodge_dv: Number(jump[1]), injury: crash[2].trim() }] : [];
+}
+
 /** Every row once, from the first place that has it whole. */
 export function parseHazards(markdown: string): HazardRow[] {
   const lines = markdown.split('\n');
@@ -83,6 +93,7 @@ export function parseHazards(markdown: string): HazardRow[] {
     if (first && !found.has(first.kind) && rows.every((r) => CATALOG_VALIDATORS.hazards(r))) found.set(first.kind, [...rows]);
   };
   const falls: string[] = [];
+  const crashes: string[] = [];
   let under: 'fire' | 'poison' | 'drug' | null = null;
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].length > MAX_EVIDENCE_LINE_CHARS) continue;
@@ -96,6 +107,12 @@ export function parseHazards(markdown: string): HazardRow[] {
       while (end < lines.length && lines[end].startsWith('|')) end++;
       if (under) take(tableRows(lines.slice(i, end), under));
       i = end - 1;
+      continue;
+    }
+    if (/\b(?:involved in the crash|ramming vehicle on foot)\b/i.test(lines[i])) {
+      crashes.push(lines[i].replace(/\s+/g, ' '));
+      if (crashes.length > 2) crashes.shift();
+      take(ramRow(crashes));
       continue;
     }
     if (!/hot zone|extreme elements|electrocuted|Asphyxiating|ledge|m\/yds/i.test(lines[i])) continue;

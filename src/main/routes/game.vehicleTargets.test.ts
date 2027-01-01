@@ -49,7 +49,7 @@ async function scene(round: number | null = null) {
   const [ann, bo] = [await npc('Ann'), await npc('Bo')];
   const sql = db.getDatabase();
   if (round !== null) {
-    for (const [who, n] of [[ann, 20], [bo, 15], [you, 5]] as const) sql.prepare('UPDATE encounter_combatants SET initiative = ? WHERE id = ?').run(n, who);
+    for (const [who, n] of [[ann, 80], [bo, 70], [you, -50]] as const) sql.prepare('UPDATE encounter_combatants SET initiative = ? WHERE id = ?').run(n, who);
     sql.prepare('UPDATE encounters SET round = ?, active_combatant_id = ? WHERE id = ?').run(round, ann, e.id);
   }
   const view = async () => ok(await request(app).get(url)).body.encounter as EncounterView;

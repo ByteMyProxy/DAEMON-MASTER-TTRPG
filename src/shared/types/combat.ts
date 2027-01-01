@@ -344,6 +344,8 @@ export interface CombatantView {
   vehicle?: VehicleMark;
   /** #590: the row of the vehicle they are in, which is no cover. */
   aboard?: string;
+  /** #591: on top of it, not in it. Only with `aboard`. */
+  outside?: true;
   /** #589: the vehicle they drive: its MOVE is theirs. */
   driving?: Driving;
   /** #589: placed on top of the Initiative Queue. */
@@ -473,6 +475,39 @@ export interface FallResult {
   dropped_by_injury?: string[];
   stabilization_lost?: true;
 }
+/** #591: what a crash did to one of them. `sdp`: a vehicle, whose HP are its SDP; `left`: afterwards. */
+export interface RamHit {
+  id: string;
+  name: string;
+  left: number;
+  sdp?: true;
+  /** Absent for somebody in a vehicle: they only suffer the injury. */
+  damage?: DamageBreakdown;
+  injury?: ActiveCriticalInjury;
+  /** Why the injury did not come. */
+  spared?: 'has_it' | 'stasis';
+  /** #540: what they are in took it. */
+  device?: ShieldInterposeResult;
+  dropped_by_injury?: string[];
+  stabilization_lost?: true;
+}
+
+/** #591: `POST /api/game/ram`. After a dodge that worked nothing is rolled and nobody is hit. */
+export interface RamResult {
+  vehicle: { id: string; name: string };
+  driver?: string;
+  lost_control?: true;
+  target: { id: string | null; name: string; kind: 'person' | 'vehicle' | 'defense' | 'cover' };
+  dodge?: FallCheck;
+  /** The one roll of the damage, for both sides. */
+  rolled?: number;
+  hits: RamHit[];
+  cover?: { hp: number; left: number };
+  goes_on: boolean;
+  /** Somebody on foot with HP left may be on top of the vehicle now. */
+  may_be_on_top?: true;
+}
+
 /** #540: a Cryopump or Cryotank of the character's. */
 export interface StasisGearView {
   item_id: string;

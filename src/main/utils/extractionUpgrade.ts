@@ -70,7 +70,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `special-moves` (Core Rulebook only) when the metadata has no own entry for it (#527, UPGRADE_VERSION 21). No LLM call.
  * - `economy` (Core Rulebook only) when the metadata has no own entry for it (#616, UPGRADE_VERSION 23), or when it has rows but
  *   none of kind `corporate-home` (#617, 24) `operator` (#619, 25), `market-stock` (#620, 26), `job-pay` or `hustle` (#622, 27), `service` (#623, 28), `weapon-quality` (#607, 36). No LLM call.
- * - `hazards` (Core Rulebook only) when the metadata has no own entry for it (#537, UPGRADE_VERSION 29). No LLM call.
+ * - `hazards` (Core Rulebook only) when the metadata has no own entry for it (#537, UPGRADE_VERSION 29), or when it has rows but none of
+ *   kind `ram` (#591, 40). No LLM call.
  * - `npc-stat-blocks` (Core Rulebook only) when the metadata has no own entry for it (#634, UPGRADE_VERSION 31), or when its pages
  *   could not be read and there are no rows. No LLM call.
  * - `encounters` (Core Rulebook only) when the metadata has no own entry for it (#637, UPGRADE_VERSION 32). No LLM call.
@@ -134,7 +135,8 @@ export function upgradeCategories(
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'medical-services') || (medical.length > 0 && !medical.some(r => isRecord(r) && own(r, 'kind') === 'team')))) needs.add('medical-services');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'range-table')) needs.add('range-table');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'special-moves')) needs.add('special-moves');
-  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'hazards')) needs.add('hazards');
+  const hazards = rows('hazards');
+  if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'hazards') || (hazards.length > 0 && !hazards.some(r => isRecord(r) && own(r, 'kind') === 'ram')))) needs.add('hazards');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'encounters')) needs.add('encounters');
   const blocks = own(m, 'npc-stat-blocks');
   if (sourceName === CORE_SLUG && (blocks === undefined

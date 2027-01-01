@@ -123,7 +123,8 @@ function turnSummary(
     // #590: what stands in the fight without a Turn, by its SDP, and who is in it
     const vehicles = view.combatants.filter((c) => c.vehicle && c.hp && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({
       name: combatName(c.name), sdp: `${c.hp!.current}/${c.hp!.max}`, ...(c.armor.body.max > 0 ? { sp: c.armor.body.current } : {}), ...(isWreck(c) ? { destroyed: true as const } : { moving: c.vehicle!.moving === true }),
-      inside: named(ridersOf(c.id, view.combatants)),
+      inside: named(ridersOf(c.id, view.combatants).filter((r) => !r.outside)),
+      ...((on) => (on.length > 0 ? { on_top: on } : {}))(named(ridersOf(c.id, view.combatants).filter((r) => r.outside))), // #591
     }));
     const asleep = named(view.combatants.filter((c) => c.asleep));
     const emp = view.combatants.filter((c) => c.outage && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), [c.kind === 'player' ? 'pieces_for_you_to_pick' : 'pieces_out_of_order']: c.outage!.reduce((n, o) => n + o.pieces, 0) }));
@@ -520,8 +521,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       .then((state) => ({ ...jobsForGM(state, openMission), openGig: readingForGM(state, openMission) })).catch(() => ({ jobs: [], ended: [], openGig: null }));
     if (openGig) gmContextSlice = { ...gmContextSlice, missions: openGig };
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
-    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls, doses } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
-      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined, doses: undefined }));
+    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls, crashes, doses } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined, crashes: undefined, doses: undefined }));
     const facedown = facedownForGM(svc.encounterService.facedowns.read(campaignId), lastSpoke); // #626
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
@@ -703,6 +704,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(therapy                       ? { therapy }                        : {}),
       ...(treatments                    ? { treatments }                     : {}),
       ...(falls                         ? { falls }                          : {}), // #538
+      ...(crashes                       ? { vehicle_crashes: crashes }       : {}), // #591
       ...(doses                         ? { doses }                          : {}), // #539
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),

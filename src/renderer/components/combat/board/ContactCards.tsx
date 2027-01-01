@@ -50,8 +50,8 @@ const spText = ({ head, body }: CombatantView['armor']) => (
 function notes(row: QueueRow, c: CombatantView, { ambush, fears, combatants }: { ambush: boolean } & Pick<EncounterView, 'fears' | 'combatants'>): string[] {
   const inside = vehicleOf(c, combatants); // #590
   if (c.vehicle) {
-    const riders = ridersOf(c.id, combatants).map((r) => `${r.name}${r.driving ? ' (drives)' : ''}`);
-    return [...(isWreck(c) ? [] : [c.vehicle.moving ? 'Moving' : 'Standing still']), ...(riders.length > 0 ? [`Inside: ${riders.join(', ')}`] : []), ...(row.condition ? [row.condition] : [])];
+    const [riders, top] = [false, true].map((on) => ridersOf(c.id, combatants).filter((r) => (r.outside === true) === on).map((r) => `${r.name}${r.driving ? ' (drives)' : ''}`));
+    return [...(isWreck(c) ? [] : [c.vehicle.moving ? 'Moving' : 'Standing still']), ...(riders.length > 0 ? [`Inside: ${riders.join(', ')}`] : []), ...(top.length > 0 ? [`On top: ${top.join(', ')}`] : []), ...(row.condition ? [row.condition] : [])];
   }
   const { shield } = c;
   const injuries = c.critical_injuries.filter(isSuffered);
@@ -59,7 +59,7 @@ function notes(row: QueueRow, c: CombatantView, { ambush, fears, combatants }: {
     .filter((k) => c.weapons && has(c.weapons[k])).map((k) => `${k} weapon ${word}`);
   return [
     ...(fears?.some((f) => f.of === c.id) ? ['You fear them: -2'] : []), ...(fears?.some((f) => f.by === c.id) ? ['Fears you: -2'] : []), // #626
-    ...(inside && !c.driving ? [`In ${inside.name}`] : []), ...(ambush ? ['Attack from the ambush'] : []), ...(row.refMissing ? ['REF needed'] : []), ...(row.condition ? [row.condition] : []), ...(row.mustTakeCover ? ['Has to get to cover'] : []),
+    ...(inside && !c.driving ? [`${c.outside ? 'On top of' : 'In'} ${inside.name}`] : []), ...(ambush ? ['Attack from the ambush'] : []), ...(row.refMissing ? ['REF needed'] : []), ...(row.condition ? [row.condition] : []), ...(row.mustTakeCover ? ['Has to get to cover'] : []),
     ...(shield && !shield.kind ? [shield.current === 0 ? `${shield.name} destroyed` : `${shield.name} HP ${shield.current}/${shield.max} ${shield.in_hand ? 'in hand' : 'not in hand'}`] : []),
     ...(injuries.length > 0 ? [`Injured: ${injuryNames(injuries)}`] : []), ...weapon('jammed', (w) => w.jammed), ...weapon('not in hand', (w) => w.dropped),
   ];
