@@ -18,6 +18,7 @@ import { derivedVitals } from '@shared/rules/derived';
 import { complianceCyberwareLookup } from '../create/compliance';
 import { LifepathPanel } from './LifepathPanel';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { streetDrugText } from '@shared/rules/streetDrugs';
 import { GameDatePanel } from './GameDatePanel';
 import { LivingPanel } from './LivingPanel';
 import { TraumaTeamPanel } from './TraumaTeamPanel';
@@ -77,6 +78,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
           {death && <p className="pt-1 text-sm font-semibold text-danger" role="status">Dead. {DEATH_TEXT[death]}</p>}
           {!death && stasis && <p className="pt-1 text-sm text-[#ffb627]" role="status">{stasisLine(stasis)}</p>}
           {!death && !stasis && played?.character?.unconscious && <p className="pt-1 text-sm text-[#ffb627]" role="status">Unconscious for a minute</p>}
+          {!death && played?.streetDrugs.map((d) => <p key={d.name} className="pt-1 text-sm text-[#ffb627]" role="status">On {streetDrugText(d)}</p>)}
         </div>
       </ScanPanel>
 

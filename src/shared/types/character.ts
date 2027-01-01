@@ -5,6 +5,7 @@ import type { CulturalOrigin } from '../data/culturalOrigin.js';
 import type { Drugged } from '../combat/doses.js';
 import type { Exposure } from '../combat/exposure.js';
 import type { Stasis } from '../combat/stasis.js';
+import type { ActiveDrug } from '../rules/streetDrugs.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { CampaignTone } from './campaign.js';
 import type { AmmoType } from '../data/ammoUnit.js';
@@ -146,6 +147,8 @@ export interface CyberpunkCharacter extends SheetFields {
   exposed?: Exposure;
   /** #539: drugs not resisted; read through `readDrugged`. */
   drugged?: Drugged[];
+  /** #611: the street drugs in them; server-owned, on the world-state character only, read through `readActiveDrugs`. */
+  street_drugs?: ActiveDrug[];
   /** #540: server-owned, on the world-state character only. */
   stasis?: Stasis;
   /** A year clean after an addiction therapy, per drug (#556); server-owned. */

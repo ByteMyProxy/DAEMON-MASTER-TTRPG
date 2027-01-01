@@ -20,6 +20,8 @@ import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
 import { FACEDOWN_ERRORS } from '@shared/combat/facedown';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
+import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
+import { DRUG_ERRORS } from '@shared/rules/streetDrugs';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import type { CombatStatus, CombatantView, EncounterView } from '@shared/types/combat';
 import type { DefenseView } from '@shared/types/netrun';
@@ -509,5 +511,67 @@ describe('sleep and coated blades (#600)', () => {
     expect(logText()).toContain('coats [EXAMPLE] k with a Vial of Biotoxin');
     await show(status({ weapons: [knife('k', { coatable: undefined, coated_with: 'Vial of Poison' })], vials: VIALS }), [YOU, NPC]);
     expect(why()).toBe('Poison on it already.');
+  });
+});
+
+describe('street drugs (#611)', () => {
+  const FIZZ = { inventory_id: 'd1', name: '[EXAMPLE] Fizz', quantity: 2, hours: 4, dv: 13 };
+  const ZAP = { inventory_id: 'd2', name: '[EXAMPLE] Zap', quantity: 1, hours: 24, dv: 15 };
+  const owns = (more: object = {}) => status({ drug_doses: [FIZZ, ZAP], airhypo: { inventory_id: 'h' }, critical_injuries: [], hurt_hand: false, ...more });
+  const checks = () => [...container.querySelectorAll<HTMLElement>('[role="checkbox"]')];
+  const post = (url: string) => api.post.mock.calls.filter((c) => c[0] === url).map((c) => c[1]);
+
+  it('is there while the character owns a dose; without an Airhypo it says so', async () => {
+    await show(status(), [YOU, NPC]);
+    expect(cardsNow()).not.toContain('Street drug');
+    await show(owns({ airhypo: null }), [YOU, NPC]);
+    await more('Street drug');
+    await choose('dose', FIZZ.name);
+    expect(why()).toBe('It takes a working Airhypo.');
+    await show(owns({ airhypo: { inventory_id: 'h', problem: CLOSE_ERRORS.HANDS } }), [YOU, NPC]);
+    expect(why()).toBe(`${CLOSE_ERRORS.HANDS}.`);
+  });
+
+  it('for oneself and for somebody who wants it: an Action without a roll', async () => {
+    await show(owns(), [YOU, NPC]);
+    await more('Street drug');
+    expect(why()).toBe('Choose the dose.');
+    await choose('dose', FIZZ.name);
+    expect(container.querySelector('[data-odds]')).toBeNull();
+    api.post.mockResolvedValue({ dosed: { name: 'V', drug: FIZZ.name, hours_left: 4 } });
+    await go();
+    expect(post('/api/game/street-drug')).toEqual([{ campaign_id: CAMPAIGN, item_id: 'd1' }]);
+    expect(logText()).toContain('the Primary Effect lasts 4 hours');
+    await choose('who', '[EXAMPLE] npcwants');
+    await click(checks()[0]);
+    expect(why()).toContain('reach');
+    await click(checks()[0]);
+    await go();
+    expect(post('/api/game/street-drug')[1]).toEqual({ campaign_id: CAMPAIGN, item_id: 'd1', patient_id: 'npc' });
+  });
+
+  it('forced on somebody: the attack of the Airhypo with the dose, its chance, and their shield in the way', async () => {
+    await show(owns(), [YOU, row('npc', { shield: { name: 'Shield', current: 10, max: 10, in_hand: true } })], 2);
+    await more('Street drug');
+    await choose('dose', ZAP.name);
+    await choose('who', '[EXAMPLE] npcdoes not');
+    expect(container.querySelector('[data-odds]')!.textContent).toMatch(/\d+%/);
+    await click(checks()[1]);
+    api.post.mockResolvedValue({ attack: { hit: true, rollResult: { total: 15 }, dv: 9 }, defense: { mode: 'none' }, dose_wasted: ZAP.name, hp_before: 20, hp_after: 20 });
+    await go();
+    expect(post('/api/game/attack')).toEqual([{
+      campaign_id: CAMPAIGN, encounter_id: 'e', attacker_id: 'you', target_id: 'npc', attack_kind: 'melee', in_reach: true, weapon_inventory_id: 'h', drug_inventory_id: 'd2', interpose: true,
+    }]);
+    expect(logText()).toContain('Zap is used up and does nothing');
+  });
+
+  it('who cannot get it, and a used Action', async () => {
+    await show(owns(), [YOU, row('npc', { machine: true })], 2);
+    await more('Street drug');
+    await choose('dose', FIZZ.name);
+    await choose('who', '[EXAMPLE] npcwants');
+    expect(why()).toBe(`${DRUG_ERRORS.MACHINE}.`);
+    await show(owns(), [row('you', { kind: 'player', weapons: null, turn_action: USED }), NPC], 2);
+    expect(why()).toBe(`${ATTACK_ERRORS.USED}.`);
   });
 });

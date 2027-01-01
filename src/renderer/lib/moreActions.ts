@@ -7,7 +7,7 @@ import { readLiving } from '@shared/rules/living';
 import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
@@ -85,6 +85,10 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const vials = status?.vials ?? [];
   if (player && vials.length > 0 && weapons.some((w) => w.coatable || w.coated_with)) { // #600
     add('coat', 'Coat a blade', count(vials.reduce((n, v) => n + v.quantity, 0), 'vial', 'vials'), coatable(weapons).length > 0 ? undefined : 'Poison on it already');
+  }
+  const doses = status?.drug_doses ?? [];
+  if (player && doses.length > 0) { // #611
+    add('drug', 'Street drug', count(doses.reduce((n, d) => n + d.quantity, 0), 'dose', 'doses'), status!.airhypo ? status!.airhypo.problem : 'You own no Airhypo');
   }
   if (facts.fire.suppressive) add('suppressive', 'Suppressive Fire', facts.fire.suppressive.name, facts.fire.suppressive.problem);
   if (facts.fire.shell) add('shell', 'Shotgun shell', facts.fire.shell.name, facts.fire.shell.problem);

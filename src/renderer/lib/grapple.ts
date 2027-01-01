@@ -23,10 +23,10 @@ export function outageText({ outage, kind }: Partial<Pick<CombatantView, 'outage
 }
 
 /** What is the matter with a combatant, as one line; '' for nothing. */
-export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'asleep' | 'machine' | 'burning' | 'hot_zone' | 'breath' | 'electric' | 'drugged' | 'stasis' | 'death_save_due' | 'no_action' | 'no_move' | 'outage' | 'kind'>>, nameOf: (id: string) => string): string {
+export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'asleep' | 'machine' | 'burning' | 'hot_zone' | 'breath' | 'electric' | 'drugged' | 'street_drugs' | 'stasis' | 'death_save_due' | 'no_action' | 'no_move' | 'outage' | 'kind'>>, nameOf: (id: string) => string): string {
   const g = c.grapple;
   const held = g && (g.role === 'attacker' ? `${g.human_shield ? 'Holds as a Human Shield:' : 'Holds'} ${nameOf(g.other)}` : `${g.human_shield ? 'Human Shield of' : 'Held by'} ${nameOf(g.other)}`);
-  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, ...activeHazards(c).map((h) => h.text), druggedText(c.drugged), c.prone && 'Prone', c.stasis ? stasisLine(c.stasis) : c.asleep ? 'Asleep' : c.unconscious && 'Unconscious', c.machine && 'Machine', outageText(c), c.no_action && 'Action lost to an injury', c.no_move ? 'no Move Action because of an injury' : c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
+  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, ...activeHazards(c).map((h) => h.text), druggedText(c.drugged), c.street_drugs?.length ? `On ${c.street_drugs.map((d) => d.name).join(', ')}` : '', c.prone && 'Prone', c.stasis ? stasisLine(c.stasis) : c.asleep ? 'Asleep' : c.unconscious && 'Unconscious', c.machine && 'Machine', outageText(c), c.no_action && 'Action lost to an injury', c.no_move ? 'no Move Action because of an injury' : c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
 }
 
 /** What the attacker can go for: what the target has in hand, then what the target took from them. */

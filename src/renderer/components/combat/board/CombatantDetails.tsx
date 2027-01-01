@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { StreetDrugs } from '@/components/combat/StreetDrugs';
 import { DoseForm } from '@/components/combat/Doses';
 import { InStasis } from '@/components/combat/Stasis';
 import { FallForm } from '@/components/combat/Falling';
@@ -315,6 +316,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
       {!row.defense && !row.defeated && <Hazards campaignId={campaignId} combatant={combatant} />}
       {!row.defense && !row.defeated && <FallForm campaignId={campaignId} name={name} combatantId={id} npc={!isPlayer} />}
       {!row.defense && !row.defeated && !(combatant.machine && !combatant.drugged?.length) && <DoseForm campaignId={campaignId} name={name} combatantId={id} drugged={combatant.drugged} />}
+      {!row.defense && !row.defeated && <StreetDrugs campaignId={campaignId} name={name} combatantId={id} drugs={combatant.street_drugs} given={isPlayer} />}
 
       {row.shield && !row.shield.kind && (
         <div className="flex flex-wrap items-center justify-between gap-2">

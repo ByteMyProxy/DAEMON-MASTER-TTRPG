@@ -9,6 +9,7 @@ import { useSessionStore } from '@/state/sessionStore';
 import type { AttackBonusView } from '@shared/data/attackBonus';
 import type { SkillBonusView } from '@shared/data/skillBonus';
 import type { SkillChipView } from '@shared/data/skillChip';
+import type { StreetDrugView } from '@shared/rules/streetDrugs';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 /** One campaign's own character. `characterId` is the row its inventory hangs on; only `campaignCharacterId` can pay. */
@@ -22,6 +23,8 @@ export interface CampaignCharacter {
   skillChips: SkillChipView[];
   /** What their working cyberoptics add to attacks (#551). */
   attackBonuses: AttackBonusView[];
+  /** #611: the street drugs in them. */
+  streetDrugs: StreetDrugView[];
   /** The in-game day of the campaign (#618), `YYYY-MM-DD`. */
   gameDate: string | null;
 }
@@ -56,13 +59,13 @@ export function readCampaignCharacter(campaignId: string): Promise<CampaignChara
 }
 
 async function readNow(campaignId: string): Promise<CampaignCharacter> {
-  const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null; skill_bonuses?: SkillBonusView[]; skill_chips?: SkillChipView[]; attack_bonuses?: AttackBonusView[]; game_date?: string } | undefined>(
+  const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null; skill_bonuses?: SkillBonusView[]; skill_chips?: SkillChipView[]; attack_bonuses?: AttackBonusView[]; game_date?: string; street_drugs?: StreetDrugView[] } | undefined>(
     `/api/game/character/${encodeURIComponent(campaignId)}`,
   );
   const campaignCharacterId = a?.campaign_character_id ?? null;
   return {
     character: a?.character ?? null, campaignCharacterId, characterId: campaignCharacterId ?? a?.source_character_id ?? null,
-    skillBonuses: a?.skill_bonuses ?? [], skillChips: a?.skill_chips ?? [], attackBonuses: a?.attack_bonuses ?? [], gameDate: a?.game_date ?? null,
+    skillBonuses: a?.skill_bonuses ?? [], skillChips: a?.skill_chips ?? [], attackBonuses: a?.attack_bonuses ?? [], gameDate: a?.game_date ?? null, streetDrugs: a?.street_drugs ?? [],
   };
 }
 
