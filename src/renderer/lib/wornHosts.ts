@@ -27,8 +27,11 @@ export function wornHost(row: Row): WornHost | null {
 export const ownsGlasses = (rows: readonly Row[]): boolean => rows.some((r) => wornHost(r)?.kind === 'eye');
 
 /** An owned option that could go in, or why not, and what it costs. */
-/** `deck`: the cyberdeck a Cyberdeck option takes in (#865). */
-export interface WornChoice { id: string; name: string; fee: number; problem: string | null; deck?: string }
+export interface WornChoice {
+  id: string; name: string; fee: number; problem: string | null;
+  /** The cyberdeck a Cyberdeck option takes in (#865). */
+  deck?: string;
+}
 export interface WornContent { host: WornHost | null; inside: CyberwareState[]; choices: WornChoice[] }
 
 /** What is in this item, and the owned pieces of its kind. */

@@ -143,12 +143,12 @@ export function projectInventoryForGM(
       return projected;
     }
     const holder = states.get(heldIn(item_data) ?? '');
-    if (holder) projected.held_in = holder.name;
+    if (holder) projected.held_in = stripInvisible(holder.name).slice(0, 100);
     const on = fittedOn({ id, item_category, item_data }, items);
-    if (on) projected.held_in = on.item_name;
+    if (on) projected.held_in = stripInvisible(on.item_name).slice(0, 100);
     if (item_category === 'ammunition') {
       const weapon = items.find((i) => i.id === inWeapon(item_data));
-      if (weapon) projected.held_in = weapon.item_name;
+      if (weapon) projected.held_in = stripInvisible(weapon.item_name).slice(0, 100);
       if (isFired(item_data)) projected.fired = true;
     }
     const coat = coatedWith(item_data);

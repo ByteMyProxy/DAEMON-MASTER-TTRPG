@@ -1,7 +1,7 @@
 // #621: the rules of a sale. Invented [EXAMPLE] rows.
 import { SYN_ECONOMY } from '../data/__fixtures__/syntheticCatalog.js';
 import type { EconomyRow } from '../types/gamedata.js';
-import { consignmentFee, consignmentRates, cutRange, isBroken, lessCut, listPrice, readSaleOffer, readSaleOrder, saleText, sellingForGM, withoutSaleOffers } from './selling.js';
+import { canLeave, consignmentFee, consignmentRates, cutRange, isBroken, lessCut, listPrice, readSaleOffer, readSaleOrder, saleText, sellingForGM, withoutSaleOffers } from './selling.js';
 
 const HOUR = { name: 'Professional Services, [EXAMPLE] Fair', kind: 'service', cost: 60, per: 'hour' } as EconomyRow;
 const rows = [...SYN_ECONOMY, { ...HOUR, name: 'Professional Services, [EXAMPLE] Fine', cost: 90 } as EconomyRow, HOUR];
@@ -79,4 +79,12 @@ it('says what came of it', () => {
   const side = { name: 'a', total: 17, d10: 5, stat: 6, skill: 6, operator: 0, modifier: 0 };
   expect(saleText('Thing', 'Vex', { base: 100, eb: 93, cut: 7, haggle: { won: false, player: side, fixer: side } })).toBe('Thing to Vex for 93 eb (COOL + Trading 17 against 17: 7% below the price of 100 eb)');
   expect(saleText('Thing', 'Vex', { base: 100, eb: 70, fee: 30 })).toBe('Thing through Vex for 100 eb, less a fee of 30 eb');
+});
+
+it('offers no cyberdeck that is built into an arm or a glove (#865)', () => {
+  const owned = (id: string, item_category: string, item_name: string, data: object = {}) =>
+    ({ id, item_category, item_name, item_key: `${item_category}:x`, item_data: JSON.stringify(data), quantity: 1, equipped: 0 });
+  const rows = [owned('g', 'weapons', 'Mitt'), owned('o', 'cyberware', 'Cyberdeck', { worn_in: 'g' }), owned('in-glove', 'programs', 'Tin Deck', { in_option: 'o' }),
+    owned('in-arm', 'programs', 'Tin Deck', { in_cyberarm: 'left' }), owned('loose', 'programs', 'Tin Deck'), owned('left-over', 'programs', 'Tin Deck', { in_option: 'gone' })];
+  expect(rows.filter((r) => r.item_category === 'programs' && canLeave(r, rows)).map((r) => r.id)).toEqual(['loose', 'left-over']);
 });
