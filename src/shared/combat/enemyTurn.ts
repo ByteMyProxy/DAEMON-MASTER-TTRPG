@@ -302,11 +302,13 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   else if (r.resist?.disables && r.resist.passed === false) out.push(`it hit: an EMP puts ${r.resist.disables} of ${target}'s pieces out of order for a minute`);
   else if (r.resist && r.resist.passed) out.push(`it hit, and ${target} resisted what it does`);
   else if (r.gm_effect) out.push('it hit; this weapon deals no damage, so what it does is still to be said');
+  else if (r.damage?.armor_lowered) out.push(`it hit: nobody is hurt, and the armor goes from SP ${r.damage.armor_sp} to SP ${r.damage.sp_after_ablation}`); // #603
   else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt${r.damage.armor_ignored ? ', straight through the armor' : ''}: ${r.hp_before} HP to ${r.hp_after} HP`);
   else out.push('it hit, and the armor stopped it');
   if (r.critical_injuries) out.push(`Critical Injury: ${injuryNames(r.critical_injuries)}`);
   if (r.aimed_injury) out.push(`Critical Injury: ${injuryNames([r.aimed_injury])}`);
   if (r.ignited) out.push(`${target} is on fire`);
+  if (r.unconscious) out.push(`${target} is Unconscious at 1 HP`); // #603
   if (r.dropped_by_injury) out.push(fellText(r.dropped_by_injury));
   if (r.attack.hit && r.hp_before > 0 && r.hp_after <= 0) out.push(`${target} is Mortally Wounded at 0 HP, but not dead`);
   if (r.weapon_jammed) out.push('the weapon jammed');
@@ -323,4 +325,4 @@ export function turnFacts(turn: EnemyTurn, me: string, target: string): string {
 
 /** Whether a second attack of the same Action follows: at somebody still up, with an Action that has one left. */
 export const goesOn = (turn: EnemyTurn, result: CombatResult, me: CombatantView): boolean =>
-  turn.intent.attacks === 2 && turn.shot === 1 && result.hp_after > 0 && result.weapon_jammed !== true && actionNow(me.turn_action, turn.round)?.more === true;
+  turn.intent.attacks === 2 && turn.shot === 1 && result.hp_after > 0 && !result.unconscious && result.weapon_jammed !== true && actionNow(me.turn_action, turn.round)?.more === true;

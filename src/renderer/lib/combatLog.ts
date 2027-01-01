@@ -28,6 +28,8 @@ const attackTag = (r: CombatResult): string => {
   if (!r.attack.hit) return 'MISS';
   if (r.shield) return 'SHIELD';
   if (r.human_shield) return `${lost(r.human_shield.hp_before, r.human_shield.hp_after) ?? 'NO DAMAGE'}, IN THE WAY`;
+  if (r.unconscious) return 'UNCONSCIOUS'; // #603
+  if (r.damage?.armor_lowered && r.damage.armor_sp > 0) return `ARMOR -${r.damage.armor_sp - r.damage.sp_after_ablation} SP`;
   return lost(r.hp_before, r.hp_after) ?? atZero(r) ?? asleep(r) ?? shorted(r) ?? (r.damage && !r.resist ? 'ARMOR HELD' : 'NO DAMAGE');
 };
 const areaTag = (r: AreaAttackResult): string => {

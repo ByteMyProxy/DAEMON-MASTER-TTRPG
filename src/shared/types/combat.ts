@@ -62,6 +62,7 @@ export interface DamageBreakdown {
   location?: 'head' | 'body';
   /** #472: `attack` (SP, ablation, head x2, crits, Mortally Wounded), `direct` or `brain` (HP only). */
   kind?: HitKind;
+  armor_lowered?: true;         // #603: no damage; the hit only takes SP off the armor (`ablated`, `sp_after_ablation`)
   armor_ignored?: true;         // #602: the weapon ignores armor this weak; it keeps its SP
   effective_sp?: number;        // SP used for this hit (half, rounded up, for melee / Martial Arts)
   multiplier?: number;          // 1, or 2 / 3 for an Aimed Shot to the head
@@ -133,6 +134,8 @@ export interface CombatResult {
   ignited?: number;
   /** #598: the weapon deals no damage, so the GM says what the hit does. */
   gm_effect?: true;
+  /** #603: a stun weapon left the target Unconscious at 1 HP. */
+  unconscious?: true;
   /** #601: what the hit does cannot reach a Defense. */
   no_effect?: true;
   /** #601: what the shot did to the shooter. `protected`: their ears or eyes are; `open`: nobody knows, the GM's. Else `hp_after`, and `suffered` unless both sides are hurt already. */
@@ -152,7 +155,7 @@ export interface CombatResult {
 }
 
 /** #271: what an area attack did to one combatant. */
-export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'no_effect' | 'ignited' | 'critical_injuries' | 'aimed_injury' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'unconscious' | 'resist' | 'no_effect' | 'ignited' | 'critical_injuries' | 'aimed_injury' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
   target_id: string;
   target_kind: CombatantKind;
   name: string;
@@ -480,7 +483,7 @@ export interface DoseResult {
 export interface DrugEndResult { combatant_id: string | null; name: string; ended: Drugged[] }
 export interface FallCheck { total: number; dv: number; passed: boolean; applied_modifiers?: RollModifier[] }
 
-export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'dropped_by_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
+export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'dropped_by_injury' | 'resist' | 'ignited' | 'stabilization_lost' | 'unconscious'> {
   id: string;
   name: string;
 }
@@ -591,6 +594,8 @@ export interface InventoryWeaponStatus {
   second?: { by: number; adds: number };
   /** #522: the magazine; absent for a built-in gun with its one round. `size` null: rounds left in a weapon that has none in the catalog any more. */
   rounds?: { count: number; size: number | null };
+  /** #603: `rounds` are the shots in its battery pack, `loads` a spare pack that holds more. */
+  battery?: true;
   /** #522: a bow: the owned arrows, one entry per kind. */
   arrows?: { item_id: string; name: string; rounds: number; second?: { by: number; adds: number } }[];
   /** #522: a ranged weapon whose ammunition the app does not track, since the catalog does not say it (exotics, #598). */
@@ -603,6 +608,8 @@ export interface InventoryWeaponStatus {
   /** #598: an exotic that fires nothing but shells; one that deals no damage. */
   shell_only?: true;
   no_damage?: true;
+  /** #603: what it can be filled with (acid), said with each shot. */
+  filling?: string;
   /** #523: can lay down Suppressive Fire. */
   suppressive?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */

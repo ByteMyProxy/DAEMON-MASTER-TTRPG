@@ -21,7 +21,8 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import { BIOMETRIC_KEY, EXOTIC_ERRORS, exoticRuleLines } from '../../../shared/combat/exoticRules.js';
+import { BATTERY_ERRORS, BATTERY_KEY, batteryOf, batteryStatus, packBattery, shotsLeft, sparePacks, usedAfterHours, usedAfterShots, type Battery } from '../../../shared/data/battery.js';
+import { BIOMETRIC_KEY, EXOTIC_LIMITS, EXOTIC_ERRORS, exoticRuleLines } from '../../../shared/combat/exoticRules.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
@@ -2590,7 +2591,7 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean; /** #532 */ hurtHand: boolean } {
+  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean; /** #532 */ hurtHand: boolean; /** #603: shots left in its battery pack. */ charges?: number } {
     const grip = this.grip(characterId, hold);
     const held = (facts: WeaponRowFacts, by?: CyberwareState) => {
       const problem = InventoryService.gripProblem(grip, facts, by);
@@ -2621,7 +2622,8 @@ export class InventoryService {
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
     if (isShorted(row)) throw new ConflictError(WEAPON_ERRORS.SHORTED); // #601
     const facts = held(this.weaponFacts(row), by);
-    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries) };
+    const battery = facts.kind === 'ranged' ? this.batteryOfRow(row) : undefined;
+    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries), ...(battery ? { charges: shotsLeft(row.item_data, battery) } : {}) };
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
@@ -2729,6 +2731,66 @@ export class InventoryService {
     return this.feedOfRow(row)?.size ?? null;
   }
 
+  // ── Battery packs (#603, Core PDF p.349-350) ──
+
+  private batteryOfRow(row: Pick<InventoryItem, 'item_key'>): Battery | undefined {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === 'weapons' ? batteryOf(hit.item) : undefined;
+  }
+
+  private catalogName = (row: Pick<InventoryItem, 'item_key'>): string => String(this.gameDataService.getItemByKey(row.item_key)?.item.name);
+
+  /** The battery pack in an owned weapon: its shots and what is left of them; null for every other weapon. */
+  batteryLeft(row: Pick<InventoryItem, 'item_key' | 'item_data'>): { left: number; shots: number } | null {
+    const battery = this.batteryOfRow(row);
+    return battery ? { left: shotsLeft(row.item_data, battery), shots: battery.shots } : null;
+  }
+
+  private static withCharge(itemData: string, used: number | undefined): string {
+    const { [BATTERY_KEY]: _used, ...data } = parseJsonObject(itemData) ?? {};
+    return JSON.stringify(used === undefined ? data : { ...data, [BATTERY_KEY]: used });
+  }
+
+  /** Whether a shot, and a jam on top of it, can be written: asked before any die. */
+  chargeFits(row: Pick<InventoryItem, 'item_data'>): boolean {
+    return this.jamFits({ item_data: InventoryService.withCharge(row.item_data, EXOTIC_LIMITS.shots[1]) });
+  }
+
+  /** Shots fired out of the pack, hit or miss; one weapon of a stack. The row as it is now. Inside the attack unit. */
+  spendCharge(characterId: string, row: InventoryItem, count: number): InventoryItem {
+    const battery = this.batteryOfRow(row);
+    if (!battery || shotsLeft(row.item_data, battery) < count) throw new ConflictError(WEAPON_ERRORS.CHANGED);
+    this.splitStack(characterId, row, row.equipped);
+    this.setItemData(characterId, row.id, InventoryService.withCharge(row.item_data, usedAfterShots(row.item_data, battery, count)));
+    return this.ownRow(characterId, row.id);
+  }
+
+  /** The Reload Action of a weapon that runs on a battery: the pack in it changes places with this one. Inside `reloadWeapon`'s transaction. */
+  private swapPack(characterId: string, weapon: InventoryItem, packId: string, battery: Battery): void {
+    const pack = sparePacks(this.getInventory(characterId), this.catalogName(weapon), battery).find((p) => p.row.id === packId);
+    if (!pack) throw new ValidationError(BATTERY_ERRORS.NOT_A_PACK);
+    if (pack.left <= shotsLeft(weapon.item_data, battery)) throw new ConflictError(BATTERY_ERRORS.NO_BETTER);
+    const [inside, spare] = [weapon, pack.row].map((r) => usedAfterHours(r.item_data, battery, 0));
+    const [weaponJson, packJson] = [InventoryService.withCharge(weapon.item_data, spare), InventoryService.withCharge(pack.row.item_data, inside)];
+    assertItemDataCap(InventoryService.jammedItemJson({ item_data: weaponJson }));
+    assertItemDataCap(packJson);
+    this.splitStack(characterId, weapon, weapon.equipped);
+    this.splitStack(characterId, pack.row);
+    this.setItemData(characterId, weapon.id, weaponJson);
+    this.setItemData(characterId, pack.row.id, packJson);
+  }
+
+  /** Every pack recharges while time passes, in its weapon or not. Inside the caller's transaction. */
+  rechargePacks(characterId: string, hours: number): void {
+    const used = this.getInventory(characterId).filter((r) => (isWeapon(r) || r.item_category === 'gear') && ownValue(parseJsonObject(r.item_data), BATTERY_KEY) !== undefined);
+    if (used.length === 0) return;
+    const weapons = this.gameDataService.getAll().weapons as Weapon[];
+    for (const row of used) {
+      const battery = isWeapon(row) ? this.batteryOfRow(row) : packBattery(row, weapons);
+      if (battery) this.setItemData(characterId, row.id, InventoryService.withCharge(row.item_data, usedAfterHours(row.item_data, battery, hours)));
+    }
+  }
+
   /** #598: what is special about an exotic, in plain words. */
   exoticLines(row: Pick<InventoryItem, 'item_key'>): string[] {
     const hit = this.gameDataService.getItemByKey(row.item_key);
@@ -2738,6 +2800,8 @@ export class InventoryService {
   /** Rounds left in the magazine; undefined for a weapon without one that is tracked. */
   roundsLeft(characterId: string, row: InventoryItem): number | undefined {
     if (row.item_category === 'cyberware') return this.roundIn(characterId, row.id) ? 1 : 0;
+    const battery = this.batteryLeft(row);
+    if (battery) return battery.left;
     return this.magazineSize(row) === null ? undefined : loadedRows(this.getInventory(characterId), row.id).reduce((sum, r) => sum + roundsOf(r), 0);
   }
 
@@ -2818,6 +2882,12 @@ export class InventoryService {
       const weapon = this.ownRow(characterId, weaponId);
       if (!isWeapon(weapon)) throw new NotFoundError('Inventory item');
       if (isDropped(parseJsonObject(weapon.item_data))) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+      const battery = this.batteryOfRow(weapon);
+      if (battery && itemId !== null) {
+        this.swapPack(characterId, weapon, itemId, battery);
+        return { items: this.getInventory(characterId), loaded: true };
+      }
+      if (battery && loadedRows(this.getInventory(characterId), weaponId).length === 0) throw new ConflictError(BATTERY_ERRORS.STAYS);
       if (itemId === null) { // never asks the catalog, which may have changed
         if (this.emptyMagazine(characterId, weaponId) === 0) throw new ConflictError(MAGAZINE_ERRORS.NOTHING_IN);
         this.dropReload(characterId, weaponId);
@@ -3070,6 +3140,11 @@ export class InventoryService {
     };
     /** #522: what is in the weapon, and what could be. */
     const magazine = (row: InventoryItem): Partial<InventoryWeaponStatus> => {
+      const battery = this.batteryOfRow(row);
+      if (battery) { // #603
+        const { loads, ...pack } = batteryStatus(row.item_data, this.catalogName(row), battery, all);
+        return { ...pack, loads: loads.map((l) => ({ ...l, name: InventoryService.weaponName(l.name) })), ...(pack.rounds.count === 0 ? { empty: true as const } : {}) };
+      }
       const feed = this.feedOfRow(row);
       const inside = loadedRows(all, row.id);
       const loaded = inside.length > 0 ? { loaded: InventoryService.weaponName(ammoName(inside[0])), ...(isShell(inside[0]) ? { shell: true as const } : {}) } : {};
@@ -3116,6 +3191,7 @@ export class InventoryService {
       if (!own && facts.autofire !== undefined) out.autofire = facts.autofire;
       if (!own && facts.suppressive) out.suppressive = true;
       if (facts.no_damage) out.no_damage = true;
+      if (facts.filling !== undefined) out.filling = facts.filling;
       if (facts.limits) out.limits = facts.limits;
       if (facts.burst !== undefined) out.burst = facts.burst;
       if (facts.own?.needsKey) out.key = facts.keyed ? 'set' : 'unset';

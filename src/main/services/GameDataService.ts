@@ -4,6 +4,7 @@ import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, WHOLE_TABLE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import { batteryPackRows } from '../../shared/data/battery.js';
 import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -291,6 +292,7 @@ export class GameDataService {
       this.applyOverlay(base, scope);
       base.cyberware = requireSockets(base.cyberware); // #547: an upsert replaces the whole row
     }
+    base.gear.push(...batteryPackRows(base.weapons, base.gear)); // #603: from the weapons as they are now
 
     this.cache = base;
     this.precedence = snapshot;

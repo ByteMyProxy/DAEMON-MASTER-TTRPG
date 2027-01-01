@@ -192,6 +192,15 @@ describe('ammunition', () => {
     expect(api.post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/full/reload', { item_id: null });
   });
 
+  it('a battery pack is changed for the spare one, and never unloaded (#603)', async () => {
+    await show(status({ weapons: [gun('zap', { battery: true, rounds: { count: 2, size: 8 }, loads: [{ item_id: 'p', name: 'Spare', rounds: 8 }] })] }), [YOU, NPC]);
+    await more('Reload');
+    expect(container.textContent).toContain('2/8 shots');
+    expect(container.textContent).not.toContain('take the rounds out');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/zap/reload', { item_id: 'p' });
+  });
+
   it('a reload of two Actions says which one comes next, and the log what was done (#602)', async () => {
     const rail = (reload: object) => status({ weapons: [gun('rail', { rounds: { count: 0, size: 1 }, empty: true, loads, reload: { of: 2, ...reload } })] });
     await show(rail({ done: 0 }), [YOU, NPC]);

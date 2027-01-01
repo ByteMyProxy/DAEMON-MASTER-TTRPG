@@ -168,6 +168,15 @@ describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
     expect(weaponRowFacts(null, { ...glove, type: 'ranged', damage: '2d6', exotic_rules: { no_damage: true } })).not.toHaveProperty('own');
   });
 
+  it('a weapon without damage says what it can be filled with (#603)', () => {
+    const paint = { name: '[EXAMPLE] Paint', type: 'exotic', damage: '2d6' };
+    const lowers_sp = { by: 2, with: 'acid' };
+    expect(weaponRowFacts(null, { ...paint, exotic_rules: { no_damage: true, lowers_sp } })).toMatchObject({ no_damage: true, filling: 'acid' });
+    expect(weaponRowFacts(null, { ...paint, exotic_rules: { no_damage: true, lowers_sp } })).not.toHaveProperty('damage_missing');
+    expect(weaponRowFacts(null, { ...paint, exotic_rules: { lowers_sp } })).toMatchObject({ damage: '2d6' }); // only one without damage is read so
+    expect(weaponRowFacts(null, { ...paint, exotic_rules: { no_damage: true, lowers_sp: { by: 2 } } })).not.toHaveProperty('filling');
+  });
+
   it('a catalog weapon with no damage dice is flagged (#662)', () => {
     const glove = { name: '[EXAMPLE] Spark Glove', type: 'exotic' };
     expect(weaponRowFacts(null, glove)).toEqual({ quality: 'standard', own: {}, damage_missing: true });

@@ -26,6 +26,14 @@ describe('damageRequestBody (#472)', () => {
   });
 });
 
+describe('stun weapons and acid (#603)', () => {
+  const damage = { armor_sp: 7, penetrating_damage: 0, sp_after_ablation: 5, ablated: 2 };
+  it('armor that loses SP is said without a hit to the person, and somebody left at 1 HP is out', () => {
+    expect(damageSummary({ ...attack, damage: { ...damage, armor_lowered: true } } as unknown as CombatResult)).toContain('SP 7 → 5');
+    expect(damageResultText({ ...attack, damage: { ...damage, penetrating_damage: 6 }, hp_after: 1, unconscious: true } as unknown as CombatResult, 'Vex')).toContain('Unconscious');
+  });
+});
+
 describe('NPC damage form helpers (#655)', () => {
   it('Direct omits location and attack_kind; a located hit carries both', () => {
     expect(Object.keys(npcDamageBody(4, 'direct', 'melee'))).toEqual(['amount']);

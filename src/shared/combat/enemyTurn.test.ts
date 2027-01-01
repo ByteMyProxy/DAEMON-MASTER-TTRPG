@@ -156,6 +156,8 @@ describe('the record', () => {
   it('says what came of it', () => {
     const said = (r: CombatResult, reaction: 'none' | 'dodge' | 'shield' = 'none') => turnFacts({ ...TURN, shots: [{ reaction, result: r }] }, 'X', 'B');
     expect(said(result())).toBe('X attacked B with Gun. a shot: it hit and hurt: 30 HP to 24 HP. There was only this one attack: no second one was made.');
+    expect(said(result({ hp_after: 1, unconscious: true } as never))).toContain('B is Unconscious at 1 HP'); // #603
+    expect(said(result({ damage: { armor_sp: 7, sp_after_ablation: 5, armor_lowered: true, penetrating_damage: 0 } } as never))).toContain('nobody is hurt, and the armor goes from SP 7 to SP 5');
     expect(turnFacts({ ...TURN, intent: { ...TURN.intent, attacks: 1 }, shots: [{ reaction: 'none', result: result() }] }, 'X', 'B')).not.toContain('only this one');
     expect(said(result({ attack: { hit: false } }), 'dodge')).toContain('B tried to dodge: it missed: they got out of the way');
     expect(said(result({ damage: undefined, shield: { name: '[EXAMPLE] Buckler', destroyed: true } }), 'shield')).toContain('it hit what was in the way ([EXAMPLE] Buckler), which is destroyed, nobody was hurt');

@@ -224,6 +224,28 @@ describe('AttackForm: ways to fire (#271)', () => {
     expect([attack().disabled, container.textContent!.includes(ATTACK_ERRORS.ROF_ONE)]).toEqual([true, true]);
   });
 
+  it('#603: paintballs are filled at a click, for this weapon and every shot until it is taken back', async () => {
+    const paint = { ...RIFLE, name: 'Paint Gun', autofire: undefined, damage: undefined, no_damage: true, filling: 'acid' };
+    const fill = () => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes('Filled with acid'))?.querySelector('button') as HTMLButtonElement | undefined;
+    await show(status(paint));
+    await pick('range', '0–9');
+    await click(fill()!);
+    expect(container.textContent).toContain('none, a hit takes SP off the armor');
+    await click(attack());
+    expect(api.post.mock.calls[0]).toEqual(['/api/game/attack', expect.objectContaining({ filled: true })]);
+    await show(status(RIFLE));
+    expect(fill()).toBeUndefined();
+  });
+
+  it('#603: an empty battery pack stops the attack and says why', async () => {
+    const zap = { ...RIFLE, autofire: undefined, battery: true, rounds: { count: 0, size: 8 }, empty: true, loads: [] };
+    await show({ ...status(zap), inventory_character_id: 'c' } as never);
+    await pick('range', '0–9');
+    expect(attack().disabled).toBe(true);
+    for (const said of ['The battery pack is empty', 'Battery pack: 0 of 8 shots', 'You own no fuller spare pack', '0/8 shots']) expect(container.textContent).toContain(said);
+    expect(container.textContent).not.toContain('Unload');
+  });
+
   describe('heavy exotics (#602)', () => {
     const BIG = { ...RIFLE, name: 'Big Gun', autofire: undefined, limits: { min_body: 8, mountable: true, no_aimed: true } };
     const with_ = (weapon: object, BODY: number) => ({ ...status(weapon), effective_stats: { REF: 6, DEX: 6, MOVE: 5, EMP: 5, BODY } }) as unknown as CombatStatus;
