@@ -1,11 +1,12 @@
 import { exoticRuleLines } from '@shared/combat/exoticRules';
 import {
-  getAmmunition, getArmor, getCyberware, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
+  getAmmunition, getArmor, getCyberware, getEconomy, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
 } from '@shared/data/GameDataLoader';
 import { ammoFamily, ammoRoundsPerPurchase, ammoUnitText, isAmmoType, purchasableAmmoTypes } from '@shared/data/ammoUnit';
 import { firesRound, loadsOf, namedWeapon } from '@shared/data/cyberweapon';
 import { underbarrelOf } from '@shared/data/attachments';
 import { feedOf, type Feed } from '@shared/data/magazine';
+import { otherQualities, type BoughtQuality } from '@shared/data/weaponQuality';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import { isMedicalGradeRow } from '@shared/data/cyberwareCondition';
@@ -14,8 +15,10 @@ import type { CartItem } from '@/state/cartStore';
 
 export interface CatalogEntry {
   itemKey: string;
-  /** #474: unique per list line: `itemKey|ammoType` for ammunition (one entry per purchasable type), else itemKey. */
+  /** Unique per list line: `itemKey|ammoType` for ammunition (#474), `itemKey|quality` for a Poor or Excellent weapon (#607), else itemKey. */
   lineKey: string;
+  /** #607: a weapon of this quality, with its price and price category; absent = standard. */
+  quality?: BoughtQuality;
   /** #474: ammunition type of an ammo entry. */
   ammoType?: string;
   /** #474: fixed unit text of an ammo entry ('per 10 rounds' or 'each'). */
@@ -87,6 +90,7 @@ function normalizeAvailability(item: Record<string, unknown>): string | undefine
 export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
   const entries: CatalogEntry[] = [];
   const seen = new Set<string>();
+  const economy = getEconomy();
   for (const [category, items] of Object.entries(catalogData)) {
     if (!PURCHASEABLE_CATEGORIES.includes(category)) continue;
     if (!Array.isArray(items)) continue;
@@ -97,12 +101,12 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
       if (cost <= 0) continue;
       const itemKey = `${category}:${name.toLowerCase()}`;
       // #474: an ammo row is one line per purchasable type (none -> no line, #252); any other row is one line.
-      const lines: Array<{ lineKey: string; ammoType?: string; unitText?: string }> = category === 'ammunition'
+      const lines: Array<Pick<CatalogEntry, 'lineKey' | 'ammoType' | 'unitText' | 'quality'> & { sold?: Record<string, unknown> }> = category === 'ammunition'
         ? purchasableAmmoTypes(item).map(t => ({
             lineKey: `${itemKey}|${t}`, ammoType: t, unitText: ammoUnitText(ammoRoundsPerPurchase(item, t)!),
           }))
-        : [{ lineKey: itemKey }];
-      for (const line of lines) {
+        : [{ lineKey: itemKey }, ...otherQualities(item, category, economy).map(({ quality, item: sold }) => ({ lineKey: `${itemKey}|${quality}`, quality, sold }))];
+      for (const { sold = item, ...line } of lines) {
         if (seen.has(line.lineKey)) continue;
         seen.add(line.lineKey);
         const covers = category === 'armor' && Array.isArray(item.covers)
@@ -114,10 +118,10 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
           itemKey,
           ...line,
           name,
-          cost,
+          cost: normalizeCost(sold),
           category,
           ...(typeof item.source === 'string' ? { source: item.source } : {}),
-          availability: normalizeAvailability(item),
+          availability: normalizeAvailability(sold),
           covers,
           is_set,
           description,
@@ -231,9 +235,9 @@ export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { choo
   };
 }
 
-/** The checkout payload of the cart lines: only itemKey, quantity and (ammo lines) ammoType. */
-export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quantity' | 'ammoType'>[]): Array<{ itemKey: string; quantity: number; ammoType?: string }> {
-  return items.map(i => ({ itemKey: i.itemKey, quantity: i.quantity, ...(i.ammoType !== undefined && { ammoType: i.ammoType }) }));
+/** The checkout payload of the cart lines: only itemKey, quantity and what the line is bought as (ammoType, quality). */
+export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quantity' | 'ammoType' | 'quality'>[]): Array<{ itemKey: string; quantity: number; ammoType?: string; quality?: BoughtQuality }> {
+  return items.map(i => ({ itemKey: i.itemKey, quantity: i.quantity, ...(i.ammoType !== undefined && { ammoType: i.ammoType }), ...(i.quality !== undefined && { quality: i.quality }) }));
 }
 
 /** Owned rows of a catalog item that count toward its `max_per_character`: a medical-grade part does not (#316). */

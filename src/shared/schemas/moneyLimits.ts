@@ -24,6 +24,8 @@ export const CREATION_ERRORS = {
   PATRON: 'A patron requires an installed Neural Link',
   /** #486: a guided character without its role's whole kit, or a pick-one entry without exactly one valid choice. */
   KIT: "Choose every item of the role's starting kit",
+  /** #607: a weapon in a quality the catalog has no price for. */
+  QUALITY: 'A selected weapon is not sold in this quality. Remove it and choose again',
 } as const;
 
 /** Most inventory rows one character creation may seed (#474 review: attachments expand to one row per unit). */

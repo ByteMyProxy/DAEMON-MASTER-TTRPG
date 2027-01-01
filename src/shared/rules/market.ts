@@ -26,13 +26,13 @@ export interface MarketAccess {
 export interface Dealer { role?: unknown; role_ability_rank?: unknown }
 
 const order = (c: PriceCategory): number => PRICE_CATEGORIES.indexOf(c);
-const higher = (a: PriceCategory, b: PriceCategory): PriceCategory => (order(b) > order(a) ? b : a);
+export const higherCategory = (a: PriceCategory, b: PriceCategory): PriceCategory => (order(b) > order(a) ? b : a);
 
 /** The category of an item: the one its price belongs to, or the one the catalog names when that is higher; null without a price. */
 export function marketCategory(item: { cost?: unknown; availability?: unknown }): PriceCategory | null {
   const byCost = priceCategoryForCost(item.cost);
   const named = PRICE_CATEGORIES.find((c) => c === item.availability);
-  return byCost === null || named === undefined ? byCost : higher(byCost, named);
+  return byCost === null || named === undefined ? byCost : higherCategory(byCost, named);
 }
 
 export function canBuy(item: { cost?: unknown; availability?: unknown }, access: MarketAccess): boolean {
@@ -51,6 +51,6 @@ export function marketAccess(dealer: Dealer, rows: readonly EconomyRow[]): Marke
   if (!rows.some((r) => r.kind === 'operator')) return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.NO_TABLE };
   const rank = dealer.role_ability_rank;
   if (typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1) return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.NO_RANK };
-  const limit = operatorReached(rank, rows).reduce((best, r) => (r.reach ? higher(best, r.reach) : best), STREET_LIMIT);
+  const limit = operatorReached(rank, rows).reduce((best, r) => (r.reach ? higherCategory(best, r.reach) : best), STREET_LIMIT);
   return { limit, beyond: MARKET_ERRORS.FIXER };
 }

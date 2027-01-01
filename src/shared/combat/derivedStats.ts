@@ -25,6 +25,7 @@ import type { AttackKind, WoundState } from './rules.js';
 import type { WornRowInput } from './armorSources.js';
 import { RANGED_WEAPON_SKILLS, SKILL_NAME_RE } from './combatants.js';
 import { MELEE_CLASSES } from '../data/catalogGuards.js';
+import { boughtQuality, hasQualities } from '../data/weaponQuality.js';
 
 /** Armor penalties are integers -10..0 (the catalog guard range). */
 export const ARMOR_PENALTY_RANGE = Object.freeze([-10, 0] as const);
@@ -237,7 +238,9 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   const src: object = cat ?? data;
   const pickOwn = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined => read(ownValue(src, key));
 
-  const quality = pick('quality', readQuality) ?? 'standard';
+  // A weapon bought in another quality (#607) keeps it, unless the catalog row is itself Poor or Excellent or an exotic.
+  const bought = cat && hasQualities(cat) ? boughtQuality(data) : undefined;
+  const quality = bought ?? pick('quality', readQuality) ?? 'standard';
   const damage = pickOwn('damage', readDamage);
   const rawSkill = pickOwn('skill', readSkill);
   const canonRanged = rawSkill === undefined

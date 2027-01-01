@@ -1,3 +1,4 @@
+import type { BoughtQuality } from '../../shared/data/weaponQuality.js';
 import { readSaleOrder, SALE_ERRORS, type SaleResult } from '../../shared/rules/selling.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { sculptOrderProblem, type SculptOrder } from '../../shared/rules/bodysculpt.js';
@@ -180,7 +181,7 @@ router.post('/:characterId/checkout', byPlayer, async (req: Request, res: Respon
     if (!validateCheckout(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCheckout.errors));
     }
-    const { items, source, npc_id } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string }>; source: 'street' | 'night_market'; npc_id?: string };
+    const { items, source, npc_id } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string; quality?: BoughtQuality }>; source: 'street' | 'night_market'; npc_id?: string };
     const svc = (req as ServiceRequest).services;
     const { characterId } = req.params;
     if (source === 'night_market') { // #620: the campaign's open market

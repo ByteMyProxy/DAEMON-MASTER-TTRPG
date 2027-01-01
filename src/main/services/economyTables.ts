@@ -6,7 +6,7 @@ import { CATALOG_VALIDATORS, ECONOMY_LIMITS } from '../../shared/data/catalogGua
 import { DANGER_TIERS, PRICE_CATEGORIES } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type {
-  CorporateHomeRow, EconomyRow, HousingRow, HustleRow, JobPayRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, ServiceRow, StartingLivingRow,
+  CorporateHomeRow, EconomyRow, HousingRow, HustleRow, JobPayRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, ServiceRow, StartingLivingRow, WeaponQualityRow,
 } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
@@ -62,9 +62,11 @@ const PAGE_LINE_RE = /^## Page \d{1,5}$/;
 const GOODS_COUNT = 6;
 /** The services list and the hospital bed (#623). */
 const SERVICE_COUNT = 34;
+/** The standard prices weapons of another quality are priced from (#607). */
+const QUALITY_COUNT = 3;
 
-/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay, a hustle table per Role and the services. */
-export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length + SERVICE_COUNT);
+/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay, a hustle table per Role, the services and the prices of weapon quality. */
+export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length + SERVICE_COUNT + QUALITY_COUNT);
 
 const MAX_TABLE_LINES = 16;
 
@@ -311,6 +313,23 @@ function serviceRows(lines: readonly string[], tables: readonly (readonly string
   return [];
 }
 
+/** #607: what weapons cost in Poor and Excellent quality (PDF p.343), the first whole copy or nothing. */
+const QUALITY_HEADER = 'standardqualityweaponcost|poorqualityweaponcost|excellentqualityweaponcost';
+function qualityRows(tables: readonly (readonly string[])[]): WeaponQualityRow[] {
+  const priced = (cell: string): number | undefined => {
+    const [, eb = '', category = ''] = PRICED_RE.exec(cell) ?? [];
+    return CATEGORY_NAMES.has(letters(category)) ? price(eb) : undefined;
+  };
+  for (const table of tables) {
+    if (!isWhole(table, QUALITY_COUNT)) continue;
+    const [header, , ...body] = cellsOf(table);
+    if (header.map(letters).join('|') !== QUALITY_HEADER || body.some((cells) => cells.length !== header.length)) continue;
+    const rows = body.map((cells) => cells.map(priced)).map(([cost, poor, excellent]) => ({ name: `Weapon quality at ${cost}eb`, kind: 'weapon-quality', cost, poor, excellent }));
+    if (rows.every((r): r is WeaponQualityRow => CATALOG_VALIDATORS.economy(r)) && new Set(rows.map((r) => r.cost)).size === rows.length) return rows;
+  }
+  return [];
+}
+
 /** The rows of each table from the first copy that was read completely, then the starts that name rows of both. */
 export function parseEconomyTables(markdown: string): EconomyRow[] {
   const lines = markdown.split('\n');
@@ -334,5 +353,5 @@ export function parseEconomyTables(markdown: string): EconomyRow[] {
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
   const rows = [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
-  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings), ...serviceRows(lines, tables)];
+  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings), ...serviceRows(lines, tables), ...qualityRows(tables)];
 }

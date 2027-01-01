@@ -1,6 +1,7 @@
 // #122: reading an offer and the host's answer. Invented [EXAMPLE] data.
 import { describe, it, expect } from 'vitest';
 import { BARTER_LIMITS, answered, readHostAnswer, readTradeOffer, tradeText, type Good, type Trade } from './barter.js';
+import { EVENT_NAME_MAX } from './livingEvents.js';
 
 const [A, B] = ['0f8fad5b-d9cb-469f-a165-70867728950e', '7c9e6679-7425-40de-944b-e07fc1f90ae7'];
 const give = [{ inventoryId: A, quantity: 2 }];
@@ -47,5 +48,7 @@ describe("the host's answer", () => {
 it('says what was traded, short enough for a note', () => {
   expect(tradeText(['Lamp'], [{ name: 'Rope' }, { name: 'Basic', ammo_type: 'heavy_pistol' }])).toBe('Lamp for Rope and Basic (heavy pistol)');
   expect(tradeText(['a', 'b', 'c', 'd'], [{ name: 'e' }])).toBe('a, b and 2 more for e');
-  expect(tradeText(Array(20).fill('x'.repeat(200)), Array(4).fill({ name: 'y'.repeat(200) })).length).toBeLessThanOrEqual(200);
+  expect(tradeText(Array(20).fill('x'.repeat(200)), Array(4).fill({ name: 'y'.repeat(200) })).length).toBeLessThanOrEqual(EVENT_NAME_MAX);
+  // A name with its quality (#607) is not cut
+  expect(tradeText(['[EXAMPLE] Practice Baton (Excellent Quality)'], [{ name: '[EXAMPLE] Training Sidearm', quality: 'poor' }])).toBe('[EXAMPLE] Practice Baton (Excellent Quality) for [EXAMPLE] Training Sidearm (Poor Quality)');
 });

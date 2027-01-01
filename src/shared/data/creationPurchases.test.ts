@@ -439,6 +439,17 @@ describe('starting kit rows (#486)', () => {
     expect(run({ gear: [gear(SYN_GEAR.name)] }, kit).missing).toBe(true);
   });
 
+  it('a weapon in another quality is bought, never the one of the kit (#607)', () => {
+    const economy = [{ name: '[EXAMPLE] at 80', kind: 'weapon-quality' as const, cost: SYN_WEAPON_PISTOL.cost, poor: 25, excellent: 620 }];
+    const kit: KitItem[] = [{ category: 'weapons', name: SYN_WEAPON_PISTOL.name, quantity: 1 }];
+    const gun = (quality?: 'poor' | 'excellent') => ({ name: SYN_WEAPON_PISTOL.name, type: 'ranged' as const, damage: '2d6', equipped: true, ...(quality ? { quality } : {}) });
+    const rows = resolveCreationPurchases(char({ weapons: [gun('poor'), gun()] }), lookup, undefined, kit, { economy });
+    expect([creationTotals(rows).equipment, cashPaid(rows, GUIDED), kitMissing(rows, kit)]).toEqual([25, [25, null], false]);
+    expect(kitMissing(resolveCreationPurchases(char({ weapons: [gun('excellent')] }), lookup, undefined, kit, { economy }), kit)).toBe(true);
+    // No price for it: nothing is charged, and the row says so
+    expect(resolveCreationPurchases(char({ weapons: [gun('poor')] }), lookup)).toMatchObject([{ notSold: true, quality: 'poor' }]);
+  });
+
   it('two kit items never cover the same unit; a worn weapon does not stand in for another item', () => {
     const twice: KitItem[] = [{ category: 'gear', name: SYN_GEAR.name, quantity: 1 }, { category: 'gear', name: SYN_GEAR.name, quantity: 1 }];
     expect(run({ gear: [gear(SYN_GEAR.name)] }, twice).missing).toBe(true);

@@ -10,6 +10,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
 import { readCyberware, foundationSlotSummary, fitsFoundation, type CyberwareLookup } from '@shared/data/cyberwareInstall';
+import { qualityName } from '@shared/data/weaponQuality';
 import { ammoTypeText } from '@shared/data/ammoUnit';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
@@ -169,9 +170,10 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   function handleAddToCart(e: React.MouseEvent) {
     e.stopPropagation();
     useCartStore.getState().addItem({
-      itemKey: entry.itemKey, lineKey: entry.lineKey, name: entry.name, cost: entry.cost, category: entry.category,
+      itemKey: entry.itemKey, lineKey: entry.lineKey, name: qualityName(entry.name, entry.quality), cost: entry.cost, category: entry.category,
       ...(entry.availability !== undefined && { availability: entry.availability }),
       ...(isPaired && { paired: true }),
+      ...(entry.quality !== undefined && { quality: entry.quality }),
       ...(entry.ammoType !== undefined && { ammoType: entry.ammoType, unitText: entry.unitText }),
     });
   }
@@ -205,7 +207,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
         className="grid grid-cols-[1fr_4rem_5rem_8rem] gap-2 items-center px-2 py-2 cursor-pointer"
         onClick={onToggle}
       >
-        <span className={`font-medium truncate text-xs ${beyond ? 'text-text-muted/60' : isExpanded ? 'text-neon-cyan' : 'text-text'}`}>{entry.name}</span>
+        <span className={`font-medium truncate text-xs ${beyond ? 'text-text-muted/60' : isExpanded ? 'text-neon-cyan' : 'text-text'}`}>{qualityName(entry.name, entry.quality)}</span>
         <span className="text-right text-danger font-mono text-[10px]">{statValue}</span>
         <span className="text-right font-mono text-neon-cyan text-[11px]">
           {entry.cost}eb
@@ -216,8 +218,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
           <Button
             variant="ghost"
             size="sm"
+            disabled={entry.quality !== undefined}
             onClick={handleToggleWishlist}
-            className={`h-6 w-6 p-0 ${isWishlisted ? 'text-neon-magenta' : 'text-text-muted hover:text-neon-magenta'}`}
+            className={`h-6 w-6 p-0 ${entry.quality !== undefined ? 'invisible' : isWishlisted ? 'text-neon-magenta' : 'text-text-muted hover:text-neon-magenta'}`}
             title={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
           >
             <Heart className="w-3 h-3" fill={isWishlisted ? 'currentColor' : 'none'} />
@@ -313,6 +316,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
               Requires: <span className="text-neon-cyan">{requiresLabel}</span>
             </p>
           )}
+          {entry.quality && <p className="text-[10px] text-text-muted">{QUALITY_NOTES[entry.quality]}</p>}
           {entry.description && (
             <p className="text-[10px] text-text-muted/80 leading-relaxed">{entry.description}</p>
           )}
@@ -325,6 +329,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
     </div>
   );
 }
+
+/** #607 (Core Rulebook PDF p.343, in our own words) */
+const QUALITY_NOTES = { poor: 'Jams on a natural 1 on the attack; clearing it takes an Action.', excellent: '+1 to attacks with it.' } as const;
 
 /** The choice of the ammunition filter that is no weapon's name. */
 const EVERY_WEAPON = ' every';

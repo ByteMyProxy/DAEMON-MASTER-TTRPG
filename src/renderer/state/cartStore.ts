@@ -1,12 +1,15 @@
 import { create } from 'zustand';
+import type { BoughtQuality } from '@shared/data/weaponQuality';
 import { CHECKOUT_MAX_QUANTITY } from '@shared/schemas/checkoutLimits';
 
 export interface CartItem {
   itemKey: string;
-  /** #474: the cart line identity: `itemKey|ammoType` for ammunition (one line per type), else `itemKey`. */
+  /** The cart line identity: `itemKey|ammoType` for ammunition (#474), `itemKey|quality` for a Poor or Excellent weapon (#607), else `itemKey`. */
   lineKey: string;
   /** #474: the ammunition type of an ammo line (sent to checkout). */
   ammoType?: string;
+  /** #607: the quality of a weapon line (sent to checkout); absent = standard. */
+  quality?: BoughtQuality;
   /** #474: fixed unit text of an ammo line ('per 10 rounds' or 'each'). */
   unitText?: string;
   name: string;

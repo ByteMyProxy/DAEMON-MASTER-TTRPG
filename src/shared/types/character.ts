@@ -11,6 +11,7 @@ import type { AmmoType } from '../data/ammoUnit.js';
 import type { CreationMethod } from '../data/creationMethods.js';
 import type { StatRank } from '../data/creationRules.js';
 import type { Patron } from '../data/patron.js';
+import type { BoughtQuality } from '../data/weaponQuality.js';
 import type { KitChoices } from '../data/roleKits.js';
 import type { SheetFields } from '../data/sheetNotes.js';
 
@@ -59,7 +60,8 @@ export interface CharacterWeapon {
   damage: string;
   ammo?: number;
   equipped: boolean;
-  quality?: 'poor' | 'standard' | 'excellent';
+  /** #607: bought in this quality; absent = standard. */
+  quality?: BoughtQuality;
 }
 
 export interface CharacterCyberware {

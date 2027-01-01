@@ -10,6 +10,7 @@ import { CREATION_METHODS } from '../data/creationMethods.js';
 import { STAT_RANKS } from '../data/creationRules.js';
 import { KIT_PARTS } from '../data/roleKits.js';
 import { ORIGIN_TEXT_MAX } from '../data/culturalOrigin.js';
+import { BOUGHT_QUALITIES } from '../data/weaponQuality.js';
 import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 import { SHEET_FIELDS, SHEET_LIMITS } from '../data/sheetNotes.js';
@@ -108,7 +109,8 @@ const weaponItemSchema = {
         type: { type: 'string' as const, enum: ['melee', 'ranged', 'exotic'] },
         damage: { type: 'string' as const, maxLength: 100 },
         ammo: { type: 'number' as const, minimum: 0, maximum: 1000 },
-        equipped: { type: 'boolean' as const }
+        equipped: { type: 'boolean' as const },
+        quality: { type: 'string' as const, enum: [...BOUGHT_QUALITIES] } // #607: absent = standard
       },
       additionalProperties: false
     }

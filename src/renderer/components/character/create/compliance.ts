@@ -8,6 +8,7 @@ import { HUMANITY_MIN, loweredEmp } from '@shared/rules/humanity';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import {
   getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles, getRoleTemplates,
+  getEconomy,
 } from '@shared/data/GameDataLoader';
 import {
   armDecksMissing, resolveCreationPurchases, creationBudget, creationCharge, creationTotals, creationQty, kitMissing, patronInstallMissing, patronSpent,
@@ -75,6 +76,8 @@ export interface EquipmentBudget {
   patronInstallMissing?: boolean;
   /** #486: a chosen kit item has no row in the build; the server refuses the create. */
   kitMissing?: true;
+  /** #607: a weapon in a quality the catalog has no price for. It is not counted; the server refuses the create. */
+  notSold?: true;
   /** #567: a Cyberarm's Cyberdeck option without a deck to go in it. */
   armDeckMissing?: true;
 }
@@ -186,7 +189,7 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
     unpriced += 1;
   }
   const kit = chosenKitItems(state);
-  const purchases = resolveCreationPurchases(payload as CyberpunkCharacter, lookup, undefined, kit);
+  const purchases = resolveCreationPurchases(payload as CyberpunkCharacter, lookup, undefined, kit, { economy: getEconomy() });
   for (const p of purchases) {
     if (p.catalogItem === null && !p.kitQuantity && !perRoomNames.has(canonicalCyberwareName(p.name))) unpriced += 1;
   }
@@ -197,6 +200,7 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
     ...(payload.patron ? { patronSpent: patronSpent(purchases), patronInstallMissing: patronInstallMissing(purchases) } : {}),
     ...(perRoomNames.size > 0 ? { perRoom: true as const } : {}),
     ...(armDecksMissing(purchases) > 0 ? { armDeckMissing: true as const } : {}),
+    ...(purchases.some((p) => p.notSold) ? { notSold: true as const } : {}),
     ...(kitMissing(purchases, kit) ? { kitMissing: true as const } : {}),
   };
 }
@@ -342,6 +346,7 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   }
 
   // g2) #483: the server refuses a patron without the mandatory install.
+  if (budget.notSold) warnings.push({ field: 'equipmentBudget', message: CREATION_ERRORS.QUALITY, severity: 'error' });
   if (budget.patronInstallMissing) warnings.push({ field: 'patron', message: CREATION_ERRORS.PATRON, severity: 'error' });
 
   // h) Fashion paid from the equipment budget (#481): allowed, so a note only.

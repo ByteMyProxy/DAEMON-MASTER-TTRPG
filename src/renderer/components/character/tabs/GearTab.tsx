@@ -33,6 +33,7 @@ import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
+import { boughtQuality, qualityName } from '@shared/data/weaponQuality';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import { classifyDeckRow } from './deckView';
 import { isEquippableCategory, normalizeCategory, toCatalogCategory } from './gearCategory';
@@ -404,7 +405,7 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
       >
         <CategoryBadge category={effectiveCategory(item)} />
         <span className="flex-1 text-sm text-text truncate min-w-0">
-          {item.item_name}
+          {effectiveCategory(item) === 'weapon' ? qualityName(item.item_name, boughtQuality(parsed)) : item.item_name}
           {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
           {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
           {fired && <span className="ml-1.5 text-[10px] text-warning font-mono">(shot: found again after the fight)</span>}
@@ -746,7 +747,7 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
             ) : (
               <div key={i} className="flex items-center gap-2 min-h-[20px] flex-wrap">
                 <span className="text-[#3a6a80] text-[10px]" style={mono}>›</span>
-                <span className="text-[11px] text-[#a8c4d4] flex-1" style={mono}>{item.name}</span>
+                <span className="text-[11px] text-[#a8c4d4] flex-1" style={mono}>{qualityName(item.name, item.quality)}</span>
                 {item.type && <Badge variant="default">{item.type}</Badge>}
                 {item.damage && (
                   <span className="text-[10px] font-semibold text-[#f03a47]" style={mono}>{item.damage}</span>

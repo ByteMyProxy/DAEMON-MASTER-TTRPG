@@ -63,6 +63,16 @@ describe('creation shop (#481)', () => {
     expect(text()).toContain('0 / 2550eb');
   });
 
+  it('a weapon can be had in Poor and Excellent quality, each at its own price (#607)', async () => {
+    await tab('Weapons');
+    await click(button('Add Practice Baton (Excellent Quality), 90eb'));
+    expect(text()).toContain('Practice Baton (Excellent Quality)');
+    expect(text()).toContain('90 / 2550eb');
+    await click(button('Add Practice Baton (Poor Quality), 15eb'));
+    expect(text()).toContain('105 / 2550eb');
+    expect(button('Add Practice Cleaver (Poor Quality), 15eb')).toBeNull(); // its price is not in the table
+  });
+
   it('Demons are not for sale: they fit no cyberdeck (#576)', async () => {
     const demon = { name: '[EXAMPLE] Gremlin', type: 'demon' as const, cost: 1000, availability: 'very_expensive' as const };
     await act(async () => { setCatalogSnapshot({ ...SYNTHETIC_CORE, programs: [...SYNTHETIC_CORE.programs, demon] }); useCatalogStore.setState({ snapshotVersion: 'demons' } as never); });

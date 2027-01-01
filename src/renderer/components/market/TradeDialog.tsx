@@ -11,6 +11,9 @@ import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { BARTER_LIMITS, goodName, type Good, type Trade } from '@shared/rules/barter';
 import { stockKey } from '@shared/rules/nightMarket';
+import { getEconomy } from '@shared/data/GameDataLoader';
+import { pricedAs } from '@shared/data/weaponQuality';
+import { parseJsonObject } from '@shared/utils/rawObject';
 import { canLeave, isBroken, listPrice, lotSize, saleName } from '@shared/rules/selling';
 import type { CatalogCategory } from '@shared/types/gamedata';
 import { snapshotCategories } from './marketCatalog';
@@ -37,7 +40,7 @@ export function TradeDialog({ want, host, campaignId, characterId, onClose }: Pr
   const catalog = useMemo(() => new Map(Object.entries(snapshotCategories()).flatMap(([category, items]) => items.map((i) => [stockKey(category as CatalogCategory, String(i.name)), i as Record<string, unknown>] as const))), [version]);
   const own = useMemo(() => (rows ?? []).filter((r) => canLeave(r, rows ?? []) && !isBroken(r)).map((r) => {
     const item = catalog.get(r.item_key.toLowerCase()) ?? null;
-    return { id: r.id, name: saleName(r), quantity: r.quantity, lot: lotSize(r), worn: r.equipped === 1, each: listPrice({ ...r, quantity: 1 }, item) };
+    return { id: r.id, name: saleName(r), quantity: r.quantity, lot: lotSize(r), worn: r.equipped === 1, each: listPrice({ ...r, quantity: 1 }, pricedAs(parseJsonObject(r.item_data), item, getEconomy())) };
   }).sort((a, b) => a.name.localeCompare(b.name)), [rows, catalog]);
 
   const give = own.filter((o) => Object.hasOwn(picked, o.id)).map((o) => ({ ...o, count: /^\d{1,5}$/.test(picked[o.id].trim()) ? Number(picked[o.id]) : 0 }));
@@ -59,7 +62,7 @@ export function TradeDialog({ want, host, campaignId, characterId, onClose }: Pr
       setBusy(false);
     }
   }
-  const offer = () => send('trade', { give: give.map((g) => ({ inventoryId: g.id, quantity: g.count })), want: { key: want.key, ...(want.ammo_type === undefined ? {} : { ammo_type: want.ammo_type }) } });
+  const offer = () => send('trade', { give: give.map((g) => ({ inventoryId: g.id, quantity: g.count })), want: { key: want.key, ...(want.ammo_type === undefined ? {} : { ammo_type: want.ammo_type }), ...(want.quality === undefined ? {} : { quality: want.quality }) } });
 
   const trade = answer?.trade;
   const open = trade?.decision === 'counter' && !trade.done;
@@ -74,7 +77,7 @@ export function TradeDialog({ want, host, campaignId, characterId, onClose }: Pr
           <div role="status" className="space-y-2 border-l-2 border-neon-cyan/50 pl-3 text-sm">
             <p className="break-words"><span className="text-text-muted">{host}: </span>{trade.line}</p>
             {open && <p className="break-words text-text">You give: {trade.offered.join(', ')}</p>}
-            {open && <p className="break-words text-text">Would give: {trade.goods?.map((g) => { const cost = catalog.get(g.key)?.cost; return `${goodName(g)}${typeof cost === 'number' ? ` (${eb(cost)})` : ''}`; }).join(', ')}</p>}
+            {open && <p className="break-words text-text">Would give: {trade.goods?.map((g) => { const cost = pricedAs(g, catalog.get(g.key) ?? null, getEconomy())?.cost; return `${goodName(g)}${typeof cost === 'number' ? ` (${eb(cost)})` : ''}`; }).join(', ')}</p>}
             {trade.decision === 'decline' && <p className="text-xs text-text-muted">No deal. Nothing was traded.</p>}
           </div>
         )}

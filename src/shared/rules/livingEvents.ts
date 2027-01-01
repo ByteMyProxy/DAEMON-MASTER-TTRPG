@@ -26,7 +26,7 @@ export interface LivingEvent {
 }
 /** Invented caps. */
 export const LIVING_EVENTS_MAX = 20;
-export const EVENT_NAME_MAX = 200;
+export const EVENT_NAME_MAX = 300;
 
 const int = (v: unknown, min: number, max: number): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : undefined);
 

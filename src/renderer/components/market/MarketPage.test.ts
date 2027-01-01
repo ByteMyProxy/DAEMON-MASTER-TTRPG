@@ -126,6 +126,36 @@ describe('MarketPage', () => {
     expect(buy().disabled).toBe(false);
   });
 
+  it('weapons have a line per quality, and the cart sends it (#607)', async () => {
+    await act(async () => { setCatalogSnapshot({ economy: SYN_ECONOMY, weapons: [{ name: 'Baton', type: 'melee', damage: '1d6', rof: 2, cost: 40, skill: 'Melee Weapon', concealable: true, availability: 'everyday', description: '[EXAMPLE]' }] } as never); useCatalogStore.setState({ snapshotVersion: 'v2' } as never); });
+    expect(row('Baton (Poor Quality)').textContent).toContain('15');
+    expect(row('Baton (Excellent Quality)').textContent).toContain('90');
+    await click([...row('Baton (Excellent Quality)').querySelectorAll('button')].find((b) => b.textContent!.includes('CART'))!);
+    await click(buy());
+    expect(post).toHaveBeenLastCalledWith('/api/inventory/c1/checkout', expect.objectContaining({ items: [{ itemKey: 'weapons:baton', quantity: 1, quality: 'excellent' }] }));
+  });
+
+  it('a trade asks for the quality of the line, and owned weapons count by theirs (#607)', async () => {
+    const baton = { name: 'Baton', type: 'melee', damage: '1d6', rof: 2, cost: 40, skill: 'Melee Weapon', concealable: true, availability: 'everyday', description: '[EXAMPLE]' };
+    await act(async () => { setCatalogSnapshot({ economy: SYN_ECONOMY, weapons: [baton] } as never); useCatalogStore.setState({ snapshotVersion: 'v3' } as never); });
+    const owned = { id: 'w1', character_id: 'c1', item_key: 'weapons:baton', item_name: 'Baton', item_category: 'weapons', item_data: JSON.stringify({ ...baton, quality: 'poor' }), quantity: 1, purchase_price: 15, acquired_at: '', equipped: 0, slot: null };
+    get.mockImplementation(async (url: string) => (url.includes('/night-market/') ? { market } : url.endsWith('/items') ? { items: [owned] } : url.endsWith('/balance') ? { balance: 9 } : { wishlist: [], transactions: [] }));
+    await act(async () => { await useInventoryStore.getState().fetchInventory('c1'); });
+    market = { id: 'm1', opened_at: '', host: '[EXAMPLE] Rook', place: 'Pier', hours_left: 1, shelves: [{ goods: 'T', note: '', roll: 3, count: 1, entries: [{ roll: 7, text: 'Baton', items: [{ key: 'weapons:baton', name: 'Baton' }] }] }] };
+    await act(async () => { nightMarketChanged(); });
+    await click([...box.querySelectorAll('[aria-label="Where to buy"] button')][1]);
+    await click(row('Baton (Excellent Quality)'));
+    const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
+    await click(button('Offer trade…'));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Worth 90 eb.');
+    await click([...dialog.querySelectorAll('label')].find((l) => l.textContent!.startsWith('Baton (Poor Quality)'))!.querySelector('[role="checkbox"]')!);
+    expect(dialog.textContent).toContain('Offered: 15 eb, for 90 eb');
+    post.mockResolvedValueOnce({ trade: { id: 'x', give: [], offered: [], want: {}, decision: 'decline', line: '[EXAMPLE] No.' } });
+    await click(button('Offer trade'));
+    expect(post).toHaveBeenLastCalledWith('/api/game/night-market/k1/trade', { give: [{ inventoryId: 'w1', quantity: 1 }], want: { key: 'weapons:baton', quality: 'excellent' } });
+  });
+
   it('gear is offered in trade for what is on the shelves; a counter-offer is taken or left (#122)', async () => {
     const lamp = { id: 'i1', character_id: 'c1', item_key: 'gear:lamp', item_name: 'Lamp', item_category: 'gear', item_data: '{}', quantity: 3, purchase_price: null, acquired_at: '', equipped: 0, slot: null };
     get.mockImplementation(async (url: string) => (url.includes('/night-market/') ? { market } : url.endsWith('/items') ? { items: [lamp, { ...lamp, id: 'i2', item_name: 'Charm', item_key: 'unpriced:gear:charm', quantity: 1 }] } : url.endsWith('/balance') ? { balance: 9 } : { wishlist: [], transactions: [{ id: 't', type: 'barter', amount: 0, balance_after: 9, description: 'Traded', created_at: '' }] }));

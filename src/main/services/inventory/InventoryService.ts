@@ -1,5 +1,6 @@
 import { BARTER_ERRORS, tradeText, type Given, type Good } from '../../../shared/rules/barter.js';
 import { CHARGES_KEY, STASIS_BROKEN_KEY, STASIS_ERRORS, chargesLeft, isDeviceBroken, readStasisGear, type StasisGear, type StasisKind } from '../../../shared/combat/stasis.js';
+import { inQuality, otherQualities, pricedAs, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
 import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
 import { readAmmoEffect, readSenseGuard, type Resisted } from '../../../shared/combat/ammoEffects.js';
@@ -370,6 +371,8 @@ interface CheckoutRequestItem {
   quantity: number;
   /** #474: the ammunition type of an ammo line (Ajv enum; checked against the row's own list). */
   ammoType?: string;
+  /** #607: a weapon of this quality; absent = standard. */
+  quality?: BoughtQuality;
 }
 
 /** #601: out of order for a minute after an EMP; a cyberware row's is in its install state. */
@@ -418,6 +421,14 @@ export class InventoryService {
     if (fixer && fixer.role !== 'Fixer') throw new ValidationError(MARKET_ERRORS.NOT_A_FIXER);
     const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
     return marketAccess(fixer ?? parseJsonObject(row?.data) ?? {}, this.economy());
+  }
+
+  /** The catalog's item with this key, a weapon as it is sold in that quality (#607), or the fixed text why it is not. */
+  private hitFor(key: string, quality?: BoughtQuality): { item: Record<string, unknown>; catalogCategory: string } | string | undefined {
+    const hit = this.gameDataService.getItemByKey(key);
+    if (!hit || quality === undefined) return hit;
+    const item = inQuality(hit.item, hit.catalogCategory, quality, this.economy());
+    return typeof item === 'string' ? item : { item, catalogCategory: hit.catalogCategory };
   }
 
   // ── Balance ────────────────────────────────────────────────────────────────
@@ -476,11 +487,10 @@ export class InventoryService {
       let total = 0;
       const resolved: ItemLine[] = [];
       for (const req of items) {
-        const result = this.gameDataService.getItemByKey(req.itemKey);
-        if (!result) {
-          // SEC (#474 S3): fixed text, the key is never echoed.
-          throw new ValidationError('Item not found');
-        }
+        const result = this.hitFor(req.itemKey, req.quality);
+        // SEC (#474 S3): fixed texts, the key is never echoed.
+        if (!result) throw new ValidationError('Item not found');
+        if (typeof result === 'string') throw new ValidationError(result);
         assertSoldAs(result, req.ammoType);
         const line = catalogLine(req.itemKey, result, req.quantity, req.ammoType);
         // SEC (S1): never price a checkout from a negative/non-finite catalog cost
@@ -612,7 +622,7 @@ export class InventoryService {
     // #553: an option goes with the shield in it, so a destroyed one breaks the sale
     const inside = item.item_category === 'cyberware' && cameWith(item.item_data) ? this.shieldThatGoes(item.character_id, item.id) : undefined;
     return {
-      name: saleName(item), quantity: item.quantity, lot: lotSize(item), price: listPrice(item, this.gameDataService.getItemByKey(item.item_key)?.item ?? null),
+      name: saleName(item), quantity: item.quantity, lot: lotSize(item), price: listPrice(item, pricedAs(parseJsonObject(item.item_data), this.gameDataService.getItemByKey(item.item_key)?.item ?? null, this.economy())),
       broken: isBroken(item) || (inside !== undefined && isBroken(inside)),
     };
   }
@@ -709,15 +719,17 @@ export class InventoryService {
     })();
   }
 
-  /** #122: what the market's item with this key can be traded for: ammunition once per type. Empty when it cannot be bought at all. */
+  /** #122: what the market's item with this key can be traded for: ammunition once per type, a weapon once per quality (#607). Empty when it cannot be bought at all. */
   goodsOf(key: string): (Good & { price: number })[] {
     const hit = this.gameDataService.getItemByKey(key);
     if (!hit) return [];
-    const types = hit.catalogCategory === 'ammunition' ? purchasableAmmoTypes(hit.item) : [undefined];
-    return types.flatMap((ammo_type) => {
+    const forms: { item: Record<string, unknown>; ammo_type?: string; quality?: BoughtQuality }[] = hit.catalogCategory === 'ammunition'
+      ? purchasableAmmoTypes(hit.item).map((ammo_type) => ({ item: hit.item, ammo_type }))
+      : [{ item: hit.item }, ...otherQualities(hit.item, hit.catalogCategory, this.economy())];
+    return forms.flatMap(({ item, ammo_type, quality }) => {
       try {
-        const { name, price } = catalogLine(key, hit, 1, ammo_type);
-        return price === null ? [] : [{ key, name, ...(ammo_type ? { ammo_type } : {}), price }];
+        const { name, price } = catalogLine(key, { ...hit, item }, 1, ammo_type);
+        return price === null ? [] : [{ key, name, ...(ammo_type ? { ammo_type } : {}), ...(quality ? { quality } : {}), price }];
       } catch (err) {
         if (err instanceof ValidationError) return [];
         throw err;
@@ -744,8 +756,8 @@ export class InventoryService {
       }
       const now = new Date().toISOString();
       const rows = this.insertLines(characterId, goods.map((g) => {
-        const hit = this.gameDataService.getItemByKey(g.key);
-        if (!hit) throw new ConflictError(BARTER_ERRORS.CHANGED);
+        const hit = this.hitFor(g.key, g.quality);
+        if (!hit || typeof hit === 'string') throw new ConflictError(BARTER_ERRORS.CHANGED);
         return catalogLine(g.key, hit, 1, g.ammo_type);
       }), now);
       const text = tradeText(gave.map((w) => w.name), goods);
@@ -3506,9 +3518,10 @@ export class InventoryService {
       const roleItems = guided ? this.startingKit(data) : [];
       const purchases = loadDeck(linkArmDecks(resolveCreationPurchases(
         data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()), roleItems,
-        { checkPlacement: mode === 'catalog', skills: buildSkillCatalogMap(this.gameDataService.getAll().skills) },
+        { checkPlacement: mode === 'catalog', skills: buildSkillCatalogMap(this.gameDataService.getAll().skills), economy: this.economy() },
       )));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
+      if (mode === 'catalog' && purchases.some((p) => p.notSold)) throw new ValidationError(CREATION_ERRORS.QUALITY); // #607
       if (mode === 'catalog' && data.patron && patronInstallMissing(purchases)) throw new ValidationError(CREATION_ERRORS.PATRON);
       if (kitMissing(purchases, roleItems)) throw new ValidationError(CREATION_ERRORS.KIT);
       const budget = creationBudget(data.creation_method);

@@ -610,6 +610,7 @@ const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   'job-pay': new Set(['name', 'kind', 'source', 'danger', 'description', 'pay']),
   hustle: new Set(['name', 'kind', 'source', 'role', 'bands', 'results']),
   service: new Set(['name', 'kind', 'source', 'cost', 'per', 'treatment_dv', 'bed']),
+  'weapon-quality': new Set(['name', 'kind', 'source', 'cost', 'poor', 'excellent']),
 };
 
 /** #620: every d100 result has its one entry. */
@@ -650,6 +651,7 @@ function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
     return eb(i.cost) && (i.per === undefined || SERVICE_UNITS.some((u) => u === i.per)) && (i.treatment_dv === undefined || intIn(i.treatment_dv, 1, 30))
       && (i.bed === undefined || (i.bed === true && i.treatment_dv === undefined));
   }
+  if (kind === 'weapon-quality') return eb(i.cost) && eb(i.poor) && eb(i.excellent) && (i.poor as number) < (i.cost as number) && (i.cost as number) < (i.excellent as number);
   if (kind === 'hustle') return CYBERPUNK_ROLES.some((r) => r === i.role) && isHustle(i.bands, i.results);
   if (kind === 'corporate-home') {
     return intIn(i.rank, 1, 10) && Array.isArray(i.homes) && i.homes.length >= 1 && i.homes.length <= ECONOMY_LIMITS.homesMax && i.homes.every((h) => keyStr(h, 200));
