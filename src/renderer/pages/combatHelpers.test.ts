@@ -186,6 +186,7 @@ describe('armor SP display (#270)', () => {
     expect(armorSourceLabel({ current: 7, max: 7 }, undefined, undefined)).toBeNull();
   });
   it('lists recovered SP as name before -> after', () => {
+    expect(formatArmorRecovered([{ inventory_id: 'a', name: '[EXAMPLE] Mesh', location: 'head', sp_before: 3, sp_after: 4 }])).toBe('[EXAMPLE] Mesh (head) 3 → 4'); // #613
     expect(formatArmorRecovered([
       { inventory_id: 'a', name: '[EXAMPLE] Weave', sp_before: 6, sp_after: 7 },
       { inventory_id: 'b', name: '[EXAMPLE] Plate', sp_before: 3, sp_after: 4 },

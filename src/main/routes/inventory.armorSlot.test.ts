@@ -102,6 +102,6 @@ describe('PATCH /api/inventory/:characterId/items/:inventoryId forced armor slot
     const res = await request(app).patch(`/api/inventory/${c}/items/${suit}`).send({ equipped: true });
     expect(res.status).toBe(200);
     expect(res.body.equipped.slot).toBe('set');
-    expect(inventoryService.getArmorSources(c).find(s => s.inventoryId === suit)?.covers).toEqual(['head', 'body']);
+    expect(inventoryService.getArmorSources(c).filter(s => s.inventoryId === suit).flatMap(s => s.covers)).toEqual(['head', 'body']);
   });
 });

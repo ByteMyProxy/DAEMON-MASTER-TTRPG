@@ -134,22 +134,23 @@ describe('CombatService armor sources (#270)', () => {
     });
     expect(res.damage?.ablated).toEqual([
       { inventory_id: vest, name: BODY11.name, sp_before: 11, sp_after: 10 },
-      { inventory_id: skin, name: SKIN.name, sp_before: 7, sp_after: 6 },
+      { inventory_id: skin, name: SKIN.name, location: 'body', sp_before: 7, sp_after: 6 },
     ]);
     expect(res.hp_after).toBe(36);
     expect(currentSp(vest)).toBe(10);
-    expect(currentSp(skin)).toBe(6);
+    expect(currentSp(skin)).toEqual({ head: 7, body: 6 }); // #613
     // The world-state copy is neither read nor written in inventory mode
     expect(readState(campaignId).character?.armor).toEqual({ head_sp: { current: 11, max: 11 }, body_sp: { current: 11, max: 11 } });
 
     const status = await service.getStatus(campaignId);
     expect(status.armor.body_sp).toEqual({ current: 10, max: 11 });
     expect(status.armor.body_source).toEqual({ name: BODY11.name, kind: 'worn' });
-    expect(status.armor.head_sp).toEqual({ current: 6, max: 7 });
+    expect(status.armor.head_sp).toEqual({ current: 7, max: 7 });
     expect(status.armor.head_source).toEqual({ name: SKIN.name, kind: 'cyberware' });
     expect(status.armor.sources).toEqual([
       { inventory_id: vest, name: BODY11.name, kind: 'worn', covers: ['body'], current: 10, max: 11 },
-      { inventory_id: skin, name: SKIN.name, kind: 'cyberware', covers: ['head', 'body'], current: 6, max: 7 },
+      { inventory_id: skin, name: SKIN.name, kind: 'cyberware', covers: ['head'], current: 7, max: 7 },
+      { inventory_id: skin, name: SKIN.name, kind: 'cyberware', covers: ['body'], current: 6, max: 7 },
     ]);
   });
 
@@ -191,7 +192,7 @@ describe('CombatService armor sources (#270)', () => {
     expect(currentSp(skin)).toBe(6);
 
     const rested = await service.rest(campaignId);
-    expect(rested.armor_recovered).toEqual([{ inventory_id: skin, name: SKIN.name, sp_before: 6, sp_after: 7 }]);
+    expect(rested.armor_recovered).toEqual(['head', 'body'].map((location) => ({ inventory_id: skin, name: SKIN.name, location, sp_before: 6, sp_after: 7 })));
     expect(currentSp(skin)).toBe(7);
     expect(currentSp(vest)).toBe(9);
   });

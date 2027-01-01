@@ -268,9 +268,12 @@ export function armorSourceLabel(
   return null;
 }
 
+/** The piece, and which part of it when it covers head and body (#613). */
+export const armorPart = (c: ArmorSpChange): string => (c.location ? `${c.name} (${c.location})` : c.name);
+
 /** "Name before → after" per row that recovered SP on a rest (#270). */
 export function formatArmorRecovered(changes: readonly ArmorSpChange[]): string {
-  return changes.map((c) => `${c.name} ${c.sp_before} → ${c.sp_after}`).join(', ');
+  return changes.map((c) => `${armorPart(c)} ${c.sp_before} → ${c.sp_after}`).join(', ');
 }
 
 // ── Encounters (#272) ───────────────────────────────────────────────────────

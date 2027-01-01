@@ -22,7 +22,7 @@ import { HARVEST_ERRORS, harvestForGM, harvestPast, readHarvestFence, type Harve
 import { SURGERY_FAILED_HOURS, SURGERY_HOURS, type SurgeryOrder } from '../../../shared/rules/surgery.js';
 import type { HarvestResult, InstallResult, SculptResult, TherapyResult, TraumaResult } from '../../../shared/types/humanity.js';
 import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
-import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
+import { DECK_ERRORS, suitInUse } from '../../../shared/netrunning/deck.js';
 import { isBurning } from '../../../shared/netrunning/rules.js';
 import type { InterfaceAbility } from '../../../shared/netrunning/programEffects.js';
 import path from 'path';
@@ -4104,7 +4104,8 @@ export class CombatService {
   async assertNotInRun(characterId: string, inventoryId: string): Promise<void> {
     const campaignId = this.inventoryService.campaignOf(characterId);
     const run = await this.runOf(characterId);
-    if (run && (run.deck === inventoryId || [...run.programs, ...(run.hardware ?? [])].some((p) => p.item_id === inventoryId))) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
+    if (run && (run.deck === inventoryId || [...run.programs, ...(run.hardware ?? [])].some((p) => p.item_id === inventoryId)
+      || (suitInUse(run) && this.inventoryService.isWornSuit(characterId, inventoryId)))) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
     if (campaignId !== null && this.occupied(campaignId, await this.worldState(campaignId)).has(inventoryId)) throw new ConflictError(STASIS_ERRORS.OCCUPIED); // #540: read last
   }
 
