@@ -168,6 +168,7 @@ import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, 
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { REPLACEMENT_ERRORS, SHORTED_ERRORS, injuredCyberware, lostPartFoundation, lostPartHasSide, readReplacement, readShorted, settledShorted, type InjuredCyberware } from '../../../shared/data/cyberwareCondition.js';
+import type { VehicleHit } from '../../../shared/data/vehicleState.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -4798,13 +4799,13 @@ export class CombatService {
         this.assertTimeCanPass(campaignId, state);
         if (!opts.helper) this.assertPlayerControls(characterId, state);
         const npc = opts.helper ? this.helperRecord(campaignId, opts.helper.treaterId) : null;
-        const { view, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, npc && { id: npc.id, name: careName(npc.name) }, ({ skill }, { dv }) => {
+        const { view, skill, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, npc && { id: npc.id, name: careName(npc.name) }, (skill, { dv }) => {
           if (opts.skill !== undefined && opts.skill !== skill) throw new ValidationError(REPAIR_ERRORS.WRONG_SKILL);
           const { tech, level, terms: own } = this.careRoll(campaignId, state, skill, opts.helper ?? {});
           const luck = opts.helper ? [] : spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check');
           return CombatService.repairCheck(tech, level, [...combineTerms([...own, ...opts.terms]), ...luck], dv, rng);
         });
-        result = { inventory_id: view.inventory_id, name: view.name, skill: view.skill, check, rule, success: check.success, job };
+        result = { inventory_id: view.inventory_id, name: view.name, skill, check, rule, success: check.success, job };
         return state;
       })(),
       DEFAULT_WORLD_STATE,
@@ -4818,6 +4819,14 @@ export class CombatService {
     return { ...roll, stat_name: 'TECH', success: roll.success === true };
   }
 
+  /** #588: a vehicle of the character loses SDP on the table's word: no Action. Attacks call `InventoryService.damageVehicle` in their own write. */
+  async damageVehicle(campaignId: string, inventoryId: string, loss: number): Promise<VehicleHit> {
+    await this.validateCampaign(campaignId);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new NotFoundError('Inventory item');
+    return this.inventoryService.damageVehicle(characterId, inventoryId, loss);
+  }
+
   /** #495: stops an open repair; the hours spent are lost. */
   async cancelRepair(campaignId: string, inventoryId: string): Promise<RepairView> {
     await this.validateCampaign(campaignId);
@@ -4827,11 +4836,11 @@ export class CombatService {
   }
 
   /** #495: the open repairs for the GM, without ids. */
-  repairsForGM(campaignId: string): { item: string; skill: RepairSkill; hours_left: number; by: string; failed?: true }[] {
+  repairsForGM(campaignId: string): { item: string; skill?: RepairSkill; hours_left: number; by: string; failed?: true }[] {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) return [];
     return this.inventoryService.getRepairs(characterId).flatMap(({ name, skill, job }) => (job
-      ? [{ item: name, skill, hours_left: job.hours, by: job.by === 'self' ? 'the character' : job.helper?.name || 'somebody else', ...(job.failed ? { failed: true as const } : {}) }] : []));
+      ? [{ item: name, ...(skill ? { skill } : {}), hours_left: job.hours, by: job.by === 'self' ? 'the character' : job.helper?.name || 'somebody else', ...(job.failed ? { failed: true as const } : {}) }] : []));
   }
 
   private deathSaveThreshold(campaignId: string, state: WorldState): number | null {
@@ -5141,6 +5150,7 @@ export class CombatService {
       hospital: this.visit(state),
       service_done: state.service_done?.message_id ?? null,
       repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
+      vehicles: inventoryCharacterId ? this.inventoryService.getVehicles(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,
       wound_state: wound,
       wound_penalty: woundIgnored ? 0 : woundActionPenalty(wound),

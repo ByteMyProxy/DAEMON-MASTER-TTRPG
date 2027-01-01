@@ -7,8 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
 import { useInventoryStore, type EquipSlot, type InventoryItem } from '@/state/inventoryStore';
-import { getWeaponByName, getCyberwareByName, getAmmunition, getWeapons, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
-import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
+import { getWeaponByName, getCyberwareByName, getAmmunition, getWeapons, getArmor, getProgramByName, getVehicles } from '@shared/data/GameDataLoader';
+import type { Weapon, Armor, Cyberware, NetrunnerProgram, Vehicle } from '@shared/types/gamedata';
 import { useCombatStore } from '@/state/combatStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { safeParseItemData, detailStatRows, detailDescription, detailRules, armorSlotChoice } from './gearDetail';
@@ -39,6 +39,7 @@ import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
+import { sdpText, vehicleState } from '@shared/data/vehicleState';
 import { roomsName, roomsOf } from '@shared/data/vehicles';
 import { boughtQuality, qualityName } from '@shared/data/weaponQuality';
 import { parseJsonObject } from '@shared/utils/rawObject';
@@ -91,11 +92,12 @@ const CATEGORY_ORDER: Record<string, number> = Object.fromEntries(
 // safeParseItemData lives in ./gearDetail (shared with the CyberDeck tab)
 
 /** Catalog entry for a normalised category, or undefined (the row then falls back to its stored item_data). */
-function catalogEntryFor(cat: string, name: string): Weapon | Armor | Cyberware | NetrunnerProgram | undefined {
+function catalogEntryFor(cat: string, name: string): Weapon | Armor | Cyberware | NetrunnerProgram | Vehicle | undefined {
   if (cat === 'weapon') return getWeaponByName(name);
   if (cat === 'armor') return getArmor().find(a => a.name === name);
   if (cat === 'cyberware') return getCyberwareByName(name);
   if (cat === 'programs') return getProgramByName(name);
+  if (cat === 'vehicles') return getVehicles().find(v => v.name === name); // #588
   return undefined;
 }
 
@@ -163,6 +165,11 @@ function StatChips({ item }: { item: InventoryItem }) {
         {rof !== null && <span className="text-[10px] text-text-muted" style={mono}>ROF {rof}</span>}
       </div>
     );
+  }
+
+  if (cat === 'vehicles') { // #588
+    const state = vehicleState(item.item_data, catalogEntry ?? null);
+    return state && <span className={`text-[10px] shrink-0 font-semibold ${state.destroyed ? 'text-danger' : state.damage ? 'text-warning' : 'text-text-muted'}`} style={mono}>{sdpText(state)}{state.destroyed && ': cannot move, no cover'}</span>;
   }
 
   if (cat === 'armor') {

@@ -4,7 +4,7 @@
 // (syntheticCatalog.test.ts). Test-only: excluded from both tsconfigs and the Docker build context.
 import fs from 'fs';
 import path from 'path';
-import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
+import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES, VEHICLE_DAMAGE } from '../../types/gamedata.js';
 import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, HustleRow, MedicalServiceRow, NpcStatBlockRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
@@ -353,6 +353,9 @@ export const SYN_ITEM_REPAIR = PRICE_CATEGORIES.map((category, i) => ({
   name: `[EXAMPLE] ${category} repair`, category, dv: 8 + i, hours: 2 + 2 * i, ...(category === 'super_luxury' ? { per_eb: 5000 } : {}),
 }));
 
+/** #588: invented DVs and hours. */
+export const SYN_VEHICLE_REPAIR = VEHICLE_DAMAGE.map((damage, i) => ({ name: `[EXAMPLE] ${damage} vehicle repair`, damage, dv: 10 + 2 * i, hours: 4 + 30 * i }));
+
 /** #556: invented prices, DVs and dice. */
 export const SYN_MEDICAL: readonly MedicalServiceRow[] = [
   ...([['addiction', 910, 11, 410], ['standard', 420, 12, 90, '3d6'], ['extreme', 930, 14, 430, '5d6']] as const).map(([therapy, cost, dv, materials, dice]): MedicalServiceRow => ({
@@ -529,7 +532,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'situational-modifiers': SYN_SITUATIONAL,
   'role-templates': SYN_ROLE_TEMPLATES,
   'net-architecture': SYN_NET_ARCHITECTURE,
-  'item-repair': SYN_ITEM_REPAIR,
+  'item-repair': [...SYN_ITEM_REPAIR, ...SYN_VEHICLE_REPAIR],
   'medical-services': SYN_MEDICAL,
   'range-table': SYN_RANGE_TABLE,
   'special-moves': SYN_SPECIAL_MOVES,

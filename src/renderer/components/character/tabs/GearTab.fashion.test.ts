@@ -265,3 +265,18 @@ it('a vehicle shows its rooms and is not worn (#587)', async () => {
   expect(container.textContent).toContain('VehicleRaft House (2 rooms)');
   expect([...container.querySelectorAll('button')].some((b) => /^equip$/i.test(b.textContent ?? ''))).toBe(false);
 });
+
+it('a vehicle shows what is left of it (#588)', async () => {
+  setCatalogSnapshot({ vehicles: [{ name: '[EXAMPLE] Old Cart', category: 'Ground Vehicle', cost: 10, availability: 'cheap', sdp: 9 }] } as never);
+  const row = { character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 60, quantity: 1, item_category: 'vehicles', item_key: 'vehicles:example' };
+  useInventoryStore.setState({ items: [
+    { ...row, id: '1', item_name: '[EXAMPLE] Bike', item_data: '{"sdp":12,"current_sdp":5}' },
+    { ...row, id: '2', item_name: '[EXAMPLE] Wreck', item_data: '{"sdp":12,"current_sdp":0}' },
+    { ...row, id: '3', item_name: '[EXAMPLE] Old Cart', item_data: '{"current_sdp":8}' }, // its SDP is only in the live row
+  ], fetchInventory: async () => {} } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  expect(container.textContent).toContain('SDP 5/12, Major Damage');
+  expect(container.textContent).toContain('SDP 8/9, Minor Damage');
+  expect(container.textContent).toContain('SDP 0/12, Destroyed: cannot move, no cover');
+});

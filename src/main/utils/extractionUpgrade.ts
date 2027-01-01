@@ -62,7 +62,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `net-architecture` (Core Rulebook only) when the metadata has no own entry for it (#573, UPGRADE_VERSION 12), or
  *   when it has rows and none has the kind `active` (#582, UPGRADE_VERSION 13) or `price-floors` (#585, UPGRADE_VERSION
  *   14). No LLM call.
- * - `item-repair` (Core Rulebook only) when the metadata has no own entry for it (#495, UPGRADE_VERSION 15). No LLM call.
+ * - `item-repair` (Core Rulebook only) when the metadata has no own entry for it (#495, UPGRADE_VERSION 15), or when it has rows but
+ *   none of a vehicle (#588, 39). No LLM call.
  * - `medical-services` (Core Rulebook only) when the metadata has no own entry for it (#556, UPGRADE_VERSION 19), or when it has
  *   rows but none of kind `team` (#542, 30). No LLM call.
  * - `range-table` (Core Rulebook only) when the metadata has no own entry for it (#519, UPGRADE_VERSION 20). No LLM call.
@@ -127,7 +128,8 @@ export function upgradeCategories(
       && !['skills', 'kit-weapons'].every(kind => templates.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
     needs.add('role-templates');
   }
-  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'item-repair')) needs.add('item-repair');
+  const repairs = rows('item-repair');
+  if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'item-repair') || (repairs.length > 0 && !repairs.some(r => isRecord(r) && Object.hasOwn(r, 'damage'))))) needs.add('item-repair'); // #588
   const medical = rows('medical-services');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'medical-services') || (medical.length > 0 && !medical.some(r => isRecord(r) && own(r, 'kind') === 'team')))) needs.add('medical-services');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'range-table')) needs.add('range-table');

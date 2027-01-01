@@ -9,7 +9,7 @@ import { isExoticRules } from '../combat/exoticRules.js';
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { ENCOUNTER_TABLES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { ENCOUNTER_TABLES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -539,12 +539,15 @@ function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture
 /** #495: caps of an Item Repair row (invented; the book's values stay well inside them). */
 export const ITEM_REPAIR_LIMITS = { dvMax: 40, hoursMax: 10_000, perEbMax: 1_000_000 } as const;
 const ITEM_REPAIR_KEYS: ReadonlySet<string> = new Set(['name', 'category', 'dv', 'hours', 'per_eb', 'source']);
+const VEHICLE_REPAIR_KEYS: ReadonlySet<string> = new Set(['name', 'damage', 'dv', 'hours', 'source']); // #588
 
 function isItemRepairRow(i: unknown): i is CatalogItemMap['item-repair'] {
-  if (!isRec(i) || !Object.keys(i).every(k => ITEM_REPAIR_KEYS.has(k))) return false;
+  if (!isRec(i)) return false;
+  const ofVehicle = Object.hasOwn(i, 'damage');
+  if (!Object.keys(i).every(k => (ofVehicle ? VEHICLE_REPAIR_KEYS : ITEM_REPAIR_KEYS).has(k))) return false;
   const L = ITEM_REPAIR_LIMITS;
   return keyStr(i.name, 200) && (i.source === undefined || typeof i.source === 'string') &&
-    (PRICE_CATEGORIES as readonly unknown[]).includes(i.category) && intIn(i.dv, 1, L.dvMax) && intIn(i.hours, 1, L.hoursMax) &&
+    (ofVehicle ? (VEHICLE_DAMAGE as readonly unknown[]).includes(i.damage) : (PRICE_CATEGORIES as readonly unknown[]).includes(i.category)) && intIn(i.dv, 1, L.dvMax) && intIn(i.hours, 1, L.hoursMax) &&
     (i.per_eb === undefined || intIn(i.per_eb, 1, L.perEbMax));
 }
 

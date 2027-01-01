@@ -41,8 +41,9 @@ import { isUnpricedKey, unpricedKey } from '../../../shared/data/unpricedKey.js'
 import { isShield, shieldRowHp, type ShieldHp } from '../../../shared/data/shields.js';
 import {
   REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
-  type RepairHelper, type RepairJob, type RepairKind, type RepairRule, type RepairView,
+  type RepairHelper, type RepairJob, type RepairKind, type RepairRule, type RepairSkill, type RepairView,
 } from '../../../shared/data/itemRepair.js';
+import { CURRENT_SDP_KEY, VEHICLE_STATE_ERRORS, damageLevel, sdpText, vehicleRepairRule, vehicleState, vehicleTech, type VehicleHit, type VehicleState, type VehicleView } from '../../../shared/data/vehicleState.js';
 import { assertPurchasable, isPerRoomVehicle, minRooms, roomsName, roomsOf, VEHICLE_ERRORS, withRooms, type SoldHit } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
@@ -2677,7 +2678,7 @@ export class InventoryService {
   }
 
   /** What is wrong with an armor, shield or cyberware row (`damage` null: nothing); null for a row the app cannot repair. */
-  private repairFacts(row: InventoryItem): { kind: RepairKind; damage: string | null } | null {
+  private repairFacts(row: InventoryItem): { kind: Exclude<RepairKind, 'vehicle'>; damage: string | null } | null {
     if (row.item_category === 'cyberware') {
       const data = parseJsonObject(row.item_data) ?? {};
       if (readCyberwareCondition(data).destroyed) return { kind: 'cyberware', damage: InventoryService.DESTROYED };
@@ -2690,7 +2691,63 @@ export class InventoryService {
     return { kind: 'armor', damage: lostSpText(wornArmorParts(this.wornInput(row))) };
   }
 
+  // ── Vehicles (#588, Core PDF p.141, p.192) ───────────────────────────────
+
+  private vehicleRow(row: Pick<InventoryItem, 'item_category' | 'item_key'>): Record<string, unknown> | null {
+    const hit = row.item_category === 'vehicles' ? this.gameDataService.getItemByKey(row.item_key) : undefined;
+    return hit?.catalogCategory === 'vehicles' ? hit.item : null;
+  }
+
+  /** A vehicle as it is now; null for anything else, and when nobody knows its SDP. */
+  vehicleStateOf(row: Pick<InventoryItem, 'item_category' | 'item_key' | 'item_data'>): VehicleState | null {
+    return row.item_category === 'vehicles' ? vehicleState(row.item_data, this.vehicleRow(row)) : null;
+  }
+
+  getVehicles(characterId: string): VehicleView[] {
+    return this.getInventory(characterId).flatMap((row) => {
+      const state = this.vehicleStateOf(row);
+      return state ? [{ inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state }] : [];
+    }).slice(0, MAX_REPAIR_ROWS);
+  }
+
+  /**
+   * A vehicle loses SDP, never below 0. Synchronous, in one transaction (a savepoint inside the caller's): whatever hits a vehicle calls
+   * this. Once its SDP is known it never refuses. Worse damage ends the repair begun for less; the hours of a failed one are still owed.
+   */
+  damageVehicle(characterId: string, inventoryId: string, loss: number): VehicleHit {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.ownRow(characterId, inventoryId);
+      if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
+      const state = this.vehicleStateOf(row);
+      if (!state) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
+      const after = Math.max(0, state.sdp.current - Math.max(0, Math.floor(loss)));
+      const damage = damageLevel({ current: after, max: state.sdp.max });
+      const job = readRepairJob(row.item_data);
+      const ends = job !== null && !job.failed && damage !== state.damage;
+      if (after !== state.sdp.current) {
+        this.splitStack(characterId, row); // a row from before #587 can hold several
+        // One number of the server's own may pass the size cap: a hit always lands
+        this.setItemData(characterId, row.id, { ...(parseJsonObject(ends ? withoutRepair(row.item_data) : row.item_data) ?? {}), [CURRENT_SDP_KEY]: after });
+      }
+      return { inventory_id: row.id, name: InventoryService.weaponName(row.item_name), before: state.sdp.current, after, max: state.sdp.max, damage, destroyed: damage === 'destroyed', repair_ended: ends };
+    })();
+  }
+
+  /** The repair of a vehicle; one that is being worked on is always there, so that the work can be stopped. */
+  private vehicleRepairView(row: InventoryItem): RepairView | null {
+    const state = this.vehicleStateOf(row);
+    const job = readRepairJob(row.item_data);
+    if (!state && !job) return null;
+    const skill = vehicleTech(row.item_name, row.item_data, this.vehicleRow(row));
+    const rule = !state ? { problem: VEHICLE_STATE_ERRORS.UNKNOWN } : !state.damage ? { problem: REPAIR_ERRORS.NOT_DAMAGED } : !skill ? { problem: VEHICLE_STATE_ERRORS.KIND } : vehicleRepairRule(state.damage, this.gameDataService.getVehicleRepair());
+    return {
+      inventory_id: row.id, name: InventoryService.weaponName(row.item_name), kind: 'vehicle', skill,
+      state: !state ? 'SDP unknown' : state.damage ? sdpText(state) : 'intact', ...('rule' in rule ? { rule: rule.rule } : { rule: null, problem: rule.problem }), job,
+    };
+  }
+
   private repairView(row: InventoryItem): RepairView | null {
+    if (row.item_category === 'vehicles') return this.vehicleRepairView(row);
     const facts = this.repairFacts(row);
     if (!facts) return null;
     const hit = this.gameDataService.getItemByKey(row.item_key);
@@ -2727,24 +2784,24 @@ export class InventoryService {
    * item's row. Synchronous, in one transaction (a savepoint inside the caller's).
    */
   startRepair<T extends { success: boolean }>(
-    characterId: string, inventoryId: string, helper: RepairHelper | null, check: (view: RepairView, rule: RepairRule) => T,
-  ): { view: RepairView; rule: RepairRule; job: RepairJob; check: T } {
+    characterId: string, inventoryId: string, helper: RepairHelper | null, check: (skill: RepairSkill, rule: RepairRule) => T,
+  ): { view: RepairView; skill: RepairSkill; rule: RepairRule; job: RepairJob; check: T } {
     return this.db.getDatabase().transaction(() => {
       const row = this.ownRow(characterId, inventoryId);
       const view = this.repairView(row);
       if (view?.job) throw new ConflictError(REPAIR_ERRORS.UNDER_WAY);
       if (!view || view.state === 'intact') throw new ConflictError(REPAIR_ERRORS.NOT_DAMAGED);
-      if (!view.rule) throw new ConflictError(view.problem ?? REPAIR_ERRORS.NO_TABLE);
+      const { rule, skill } = view;
+      if (!rule || !skill) throw new ConflictError(view.problem ?? REPAIR_ERRORS.NO_TABLE);
       const open = this.getInventory(characterId).map((r) => readRepairJob(r.item_data));
       if (!helper && open.some((j) => j?.by === 'self')) throw new ConflictError(REPAIR_ERRORS.BUSY);
       if (helper && open.some((j) => j?.helper?.id === helper.id)) throw new ConflictError(REPAIR_ERRORS.HELPER_BUSY);
-      const { rule } = view;
       const data = parseJsonObject(row.item_data) ?? {};
       const withJob = (success: boolean) => ({ ...data, [REPAIR_JOB_KEY]: repairJob(rule, helper, success) });
       if (exceedsItemDataCap(JSON.stringify(withJob(false)))) throw new ConflictError(REPAIR_ERRORS.TOO_LARGE);
-      const rolled = check(view, rule);
+      const rolled = check(skill, rule);
       this.setItemData(characterId, inventoryId, withJob(rolled.success));
-      return { view, rule, job: repairJob(rule, helper, rolled.success), check: rolled };
+      return { view, skill, rule, job: repairJob(rule, helper, rolled.success), check: rolled };
     })();
   }
 
@@ -2777,7 +2834,7 @@ export class InventoryService {
           this.setItemData(characterId, row.id, { ...rest, [REPAIR_JOB_KEY]: { ...job, hours: job.hours - hours } });
           continue;
         }
-        if (!job.failed) for (const key of ['current_sp', 'current_hp', CYBERWARE_DESTROYED_KEY]) delete rest[key];
+        if (!job.failed) for (const key of ['current_sp', 'current_hp', CURRENT_SDP_KEY, CYBERWARE_DESTROYED_KEY]) delete rest[key];
         this.setItemData(characterId, row.id, rest);
         done.push({ name: InventoryService.weaponName(row.item_name), success: !job.failed });
       }

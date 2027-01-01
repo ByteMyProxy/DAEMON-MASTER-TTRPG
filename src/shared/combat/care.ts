@@ -2,6 +2,7 @@
  * #534: who treats a Critical Injury or gives first aid, and with what (Core Rulebook PDF p.223-224). A treater is the character, a combatant
  * (first aid, #786) or an NPC of the campaign: what is stored for them counts, never what the request says. Pure: server and renderer share it.
  */
+import type { RepairSkill } from '../data/itemRepair.js';
 import type { NpcRole } from '../data/npcRole.js';
 import { HOSPITAL_TREATMENT_HOURS } from '../rules/services.js';
 import { dedupNameKey } from '../types/gamedata.js';
@@ -13,8 +14,8 @@ import { AID_ERRORS, HEAL_SKILLS, TREATMENT_KINDS, type HealSkill, type Treatmen
 
 /** Cybertech treats injuries to cyberware that replaced a body part; it stabilizes nobody. */
 export type CareSkill = HealSkill | 'Cybertech';
-/** What a helper can be asked for: care, or the repair of armor (#536). */
-export type HelperSkill = CareSkill | 'Basic Tech';
+/** What a helper can be asked for: care, or a repair (#536, #588). */
+export type HelperSkill = CareSkill | RepairSkill;
 export const CARE_SKILLS: readonly CareSkill[] = [...HEAL_SKILLS, 'Cybertech'];
 
 export const CARE_ERRORS = {

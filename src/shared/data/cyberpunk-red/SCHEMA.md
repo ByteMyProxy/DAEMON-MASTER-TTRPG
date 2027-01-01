@@ -399,7 +399,8 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `name` | string | Yes | Set in code from the printed category name, unique per row (the correction key) |
-| `category` | string | Yes | One of `PRICE_CATEGORIES` |
+| `category` | string | An item | One of `PRICE_CATEGORIES`; a row has either this or `damage` |
+| `damage` | string | A vehicle | `minor`, `major` or `destroyed` (#588); no `per_eb` |
 | `dv` | integer 1-40 | Yes | DV of the TECH check |
 | `hours` | integer 1-10,000 | Yes | Hours of work; a week is 168, a month 720 (30 days, our convention) |
 | `per_eb` | integer 1-1,000,000 | No | The hours count once for each started step of this many eurobucks of the item's price |
@@ -408,7 +409,7 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **No LLM**: `parseItemRepair` (`src/main/services/repairTable.ts`) reads one printed sentence; unless all eight categories are in it exactly once, nothing is read.
 - **Completeness (Core only)**: fewer than 8 rows gives `status: suspicious`.
 - **Precedence**: the first source per `category` wins.
-- **Existing installs**: `UPGRADE_VERSION` 15 re-extracts this category for the Core Rulebook when its file has no `item-repair` metadata entry (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 15 re-extracts this category for the Core Rulebook when its file has no `item-repair` metadata entry, 39 when it has rows but none of a vehicle (#588; no LLM call). The three vehicle rows come from a sentence of their own, read by `getVehicleRepair()` (server).
 
 ## Medical Services (`medical-services`, extracted, #556)
 

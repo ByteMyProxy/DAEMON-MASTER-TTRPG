@@ -41,7 +41,7 @@ const oneEach = (): Snapshot => ({
   'situational-modifiers': [{ name: '[EXAMPLE] Thick Fog', value: -2 }],
   'role-templates': [{ name: 'Solo STAT template', role: 'Solo', kind: 'stats', rows: [{ INT: 4, REF: 7 }] }],
   'net-architecture': [{ name: 'Lobby floor, roll 1', kind: 'lobby', roll: 1, text: 'Synthetic' }],
-  'item-repair': [{ name: '[EXAMPLE] cheap repair', category: 'cheap', dv: 8, hours: 2 }],
+  'item-repair': [{ name: '[EXAMPLE] cheap repair', category: 'cheap', dv: 8, hours: 2 }, { name: '[EXAMPLE] wreck', damage: 'destroyed', dv: 9, hours: 5 }],
   'medical-services': [{ name: '[EXAMPLE] therapy', kind: 'therapy', therapy: 'addiction', cost: 910, dv: 11, materials: 410 }],
   'range-table': [{ name: '[EXAMPLE] tube range', mode: 'single', weapon: 'Tube', bands: [{ from: 0, to: 9, dv: 7 }, { from: 10, to: 19, dv: null }] }],
   'special-moves': [{ name: 'Counter Throw', move: 'counter_throw', form: 'Judo', dv: 7 }],

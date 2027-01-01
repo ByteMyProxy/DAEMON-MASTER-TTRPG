@@ -114,7 +114,7 @@ describe('RepairPanel', () => {
     expect(container.textContent).toContain(REPAIR_ERRORS.NO_TABLE);
     expect(button('Roll the repair check')).toBeUndefined();
     await panel([]);
-    expect(container.textContent).toContain('No damaged armor, shield or cyberware.');
+    expect(container.textContent).toContain('No damaged armor, shield, cyberware or vehicle.');
   });
 
   it('open work: the hours left, letting them pass, and stopping', async () => {

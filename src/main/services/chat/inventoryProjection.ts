@@ -7,6 +7,7 @@ import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import type { FrameView } from '../../../shared/data/linearFrame.js';
 import { gloveSide } from '../../../shared/data/wornHosts.js';
 import { boughtQuality, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
+import type { VehicleState } from '../../../shared/data/vehicleState.js';
 import { roomsOf } from '../../../shared/data/vehicles.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
 import { stripInvisible } from '../../../shared/utils/displayText.js';
@@ -48,6 +49,8 @@ interface GMInventoryItem {
   quality?: BoughtQuality;
   /** #587: the rooms of a craft that is built from them. */
   rooms?: number;
+  /** #588: what is left of a vehicle, `20/35`; at 0 its `condition` is `destroyed`. */
+  sdp?: string;
   /** #598: what is special about an exotic weapon, as the app shows it; once per kind of weapon. */
   rules?: string;
   /** Arrows that were shot and are found again after the fight (#522). */
@@ -97,6 +100,8 @@ export function projectInventoryForGM(
   attachment: (row: { item_key: string }) => unknown = () => undefined,
   /** #610: the worn Linear Frames, as they are now. */
   frames: readonly FrameView[] = [],
+  /** #588: a vehicle as it is now; null for anything else. */
+  vehicle: (row: { item_category: string; item_key: string; item_data: string }) => VehicleState | null = () => null,
 ): GMInventoryItem[] {
   const fitted = attachmentsByWeapon(items);
   const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
@@ -161,6 +166,11 @@ export function projectInventoryForGM(
     if (quality) projected.quality = quality;
     const rooms = item_category === 'vehicles' ? roomsOf(item_data) : null;
     if (rooms !== null) projected.rooms = rooms;
+    const ride = vehicle({ item_category, item_key: item_key ?? '', item_data });
+    if (ride) {
+      projected.sdp = `${ride.sdp.current}/${ride.sdp.max}`;
+      if (ride.destroyed) projected.condition = 'destroyed';
+    }
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
     const frame = frames.find((f) => f.id === id);

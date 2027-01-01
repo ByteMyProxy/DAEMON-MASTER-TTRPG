@@ -1,14 +1,14 @@
 /** Fixed texts of a repair (#495), shared by the Combat window and the Cyberware tab. Pure. */
-import { hoursText } from '@shared/data/itemRepair';
+import { VEHICLE_SKILLS, hoursText } from '@shared/data/itemRepair';
 import type { RepairRule, RepairSkill } from '@shared/data/itemRepair';
 import type { RepairDone, RepairResult } from '@shared/types/combat';
 import { modifierNote } from '@shared/dice/modifiers';
 import { displayNameFor } from './sourcebookRegistry';
 
 /** `Basic Tech check, DV15, 1 day (Core Rulebook, Item Repair)`; '' without a rule. */
-export function repairRuleText({ skill, rule }: { skill: RepairSkill; rule: RepairRule | null }): string {
-  if (!rule) return '';
-  return `${skill} check, DV${rule.dv}, ${hoursText(rule.hours)} (${rule.source ? `${displayNameFor(rule.source)}, ` : ''}Item Repair)`;
+export function repairRuleText({ skill, rule }: { skill: RepairSkill | null; rule: RepairRule | null }): string {
+  if (!rule || !skill) return '';
+  return `${skill} check, DV${rule.dv}, ${hoursText(rule.hours)} (${rule.source ? `${displayNameFor(rule.source)}, ` : ''}${(VEHICLE_SKILLS as readonly string[]).includes(skill) ? 'Vehicle' : 'Item'} Repair)`;
 }
 
 /** The check and what it started. */

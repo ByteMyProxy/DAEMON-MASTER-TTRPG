@@ -43,6 +43,7 @@ import { SKILL_BONUS_ERRORS, SKILL_BONUS_LIMITS } from '../../shared/data/skillB
 import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
+import { VEHICLE_STATE_ERRORS } from '../../shared/data/vehicleState.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
@@ -1423,6 +1424,18 @@ router.post('/repair/cancel', async (req: Request, res: Response, next: NextFunc
   try {
     const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
     res.json(await (req as ServiceRequest).services.combatService.cancelRepair(validateCampaignId(campaign_id), validateInventoryId(inventory_id)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// #588: a vehicle of the character loses SDP (Core Rulebook PDF p.192), on the table's word: no Action.
+router.post('/vehicle-damage', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, inventory_id, amount } = req.body as Record<string, unknown>;
+    res.json(await (req as ServiceRequest).services.combatService.damageVehicle(
+      validateCampaignId(campaign_id), validateInventoryId(inventory_id), validateIntIn(amount, 1, 1000, VEHICLE_STATE_ERRORS.AMOUNT),
+    ));
   } catch (error) {
     next(error);
   }

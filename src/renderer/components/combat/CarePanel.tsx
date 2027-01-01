@@ -6,6 +6,7 @@ import { DoseForm } from '@/components/combat/Doses';
 import { ExposureSwitch, FallForm } from '@/components/combat/Falling';
 import { HospitalNight } from '@/components/combat/HospitalNight';
 import { HospitalPanel } from '@/components/combat/HospitalPanel';
+import { VehiclePanel } from '@/components/combat/VehiclePanel';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { StasisPanel } from '@/components/combat/Stasis';
@@ -381,7 +382,8 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               {healError && <p className="text-danger text-sm">{healError}</p>}
             </TabsContent>
 
-            <TabsContent value="repair">
+            <TabsContent value="repair" className="space-y-4">
+              <VehiclePanel campaignId={campaignId} status={status} />
               <RepairPanel campaignId={campaignId} status={status} setLastResult={setLastResult} />
             </TabsContent>
 

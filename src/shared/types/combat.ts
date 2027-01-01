@@ -1,3 +1,4 @@
+import type { VehicleView } from '../data/vehicleState.js';
 import type { FrameView } from '../data/linearFrame.js';
 import type { TraumaTier } from '../rules/traumaTeam.js';
 import type { HazardIntensity } from './gamedata.js';
@@ -801,6 +802,8 @@ export interface CombatStatus {
   service_done: string | null;
   /** Damaged items and open repairs (#495; empty without a character row). */
   repairs: RepairView[];
+  /** #588: the character's vehicles whose SDP is known (at most 100). */
+  vehicles: VehicleView[];
   /** #470: the worst worn-armor penalty (-10..0; 0 without a character row). */
   armor_penalty: number;
   /** #470: the world-state wound state and its Action penalty (0, -2 or -4). */

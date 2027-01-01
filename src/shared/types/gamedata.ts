@@ -508,6 +508,18 @@ export interface ItemRepairRow {
   source?: string;
 }
 
+/** #588: how badly a vehicle is damaged. */
+export const VEHICLE_DAMAGE = ['minor', 'major', 'destroyed'] as const;
+export type VehicleDamage = typeof VEHICLE_DAMAGE[number];
+/** #588: what repairing a vehicle takes (Core Rulebook PDF p.141); also a row of `item-repair`. */
+export interface VehicleRepairRow {
+  name: string;
+  damage: VehicleDamage;
+  dv: number;
+  hours: number;
+  source?: string;
+}
+
 /** #556: the medical procedures the book prints as tables (Core Rulebook PDF p.227-232), by `kind`. */
 export const MEDICAL_SERVICE_KINDS = ['therapy', 'install', 'bodysculpt', 'trauma', 'team', 'team-call'] as const;
 export type MedicalServiceKind = typeof MEDICAL_SERVICE_KINDS[number];
@@ -684,7 +696,7 @@ export interface CatalogItemMap {
   'situational-modifiers': SituationalModifier;
   'role-templates': RoleTemplate;
   'net-architecture': NetArchitectureRow;
-  'item-repair': ItemRepairRow;
+  'item-repair': ItemRepairRow | VehicleRepairRow;
   'medical-services': MedicalServiceRow;
   'range-table': RangeTableRow;
   'special-moves': SpecialMoveRow;
@@ -806,7 +818,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     if (typeof item.kind === 'string' && item.kind.startsWith('price-')) return `${item.kind}|${part(item.min_floors ?? item.dv)}`;
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
-  if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
+  if (category === 'item-repair') return typeof item.damage === 'string' ? `vehicle|${item.damage}` : typeof item.category === 'string' ? item.category : undefined;
   if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
   if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
   if (category === 'encounters') return typeof item.table === 'string' && isKeyPart(item.from) ? `${item.table}|${item.from}` : undefined;
