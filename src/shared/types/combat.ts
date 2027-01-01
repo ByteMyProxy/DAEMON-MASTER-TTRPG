@@ -1,3 +1,4 @@
+import type { FrameView } from '../data/linearFrame.js';
 import type { TraumaTier } from '../rules/traumaTeam.js';
 import type { HazardIntensity } from './gamedata.js';
 import type { DoseKind, Drugged } from '../combat/doses.js';
@@ -804,6 +805,8 @@ export interface CombatStatus {
   effective_stats: Record<'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
   /** #317: a working Cyberarm (Brawling then does at least 2d6). */
   cyberarm: boolean;
+  /** #610: the Linear Frame that is worn and counts, and whether it works; its BODY is in `effective_stats` then. */
+  frame: FrameView | null;
   /** #555: cyberware that is out of order after an EMP (at most 100). */
   shorted: ShortedView[];
   /** #601: a Cyberleg that is out of order acts as a dismembered leg: for dodging and MOVE, next to `critical_injuries`. */

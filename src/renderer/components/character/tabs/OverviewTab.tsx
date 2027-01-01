@@ -22,6 +22,8 @@ import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
 import { readTimedPenalties } from '@shared/combat/timedPenalties';
 import { woundState } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
+import { frameEffect } from '@shared/data/linearFrame';
+import { useFrames } from '@/lib/frames';
 import { complianceCyberwareLookup, snapshotCreationLookup } from '../create/compliance';
 import { chipGear } from '@shared/data/chipGear';
 import { WoundTracker } from './WoundTracker';
@@ -82,6 +84,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
     () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const [frame] = useFrames(characterId, rows); // #610
   const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleUpgradeRoleAbility() {
@@ -129,7 +132,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working, timed, injuries: withLegsOut(character.critical_injuries, legsOut) });
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: [...bodyEffects.working, ...frameEffect(frame)], timed, injuries: withLegsOut(character.critical_injuries, legsOut) });
               // #488: LUCK and EMP as current / maximum
               const tracker = stat === 'LUCK' ? trackers.luck : stat === 'EMP' ? trackers.emp : null;
               const value = tracker?.current ?? shown.value ?? undefined;

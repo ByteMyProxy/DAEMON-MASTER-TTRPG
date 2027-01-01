@@ -13,6 +13,7 @@ export const NETRUN_ERRORS = {
   RANK_MISSING: 'The character sheet has no Interface rank.',
   NO_NEURAL_LINK: 'Jacking in needs an installed, working Neural Link.',
   NO_PLUGS: 'Jacking in needs installed, working Interface Plugs.',
+  PLUGS_IN_USE: 'Your Interface Plugs are in the Linear Frame you wear: take it off first.',
   NO_DECK: 'Jacking in needs a cyberdeck you own. With several, equip or pick one.',
   NO_NET_ACTIONS: 'No NET Actions left this Turn.',
   NOT_YOUR_TURN: 'It is not your Turn in the Initiative queue.',
@@ -123,15 +124,16 @@ const VIEWERS = { gear: canon('Virtuality Goggles'), cyberware: canon('Virtualit
 
 /**
  * The kit without the deck (deck ownership is `inventoryDeck` / `ownedDecks`): the first missing piece, and whether the
- * runner can see Meatspace while jacked in. A piece counts only while installed and working.
+ * runner can see Meatspace while jacked in. A piece counts only while installed and working. `frameSets`: the sets of Interface Plugs
+ * that a worn Linear Frame takes (#610); each set is in one thing at a time.
  */
-export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup): { error: string | null; seesMeatspace: boolean } {
-  const working = new Set(
-    readCyberware(rows, lookup).filter((s) => s.working).map((s) => canon(s.name)),
-  );
+export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup, frameSets = 0): { error: string | null; seesMeatspace: boolean } {
+  const names = readCyberware(rows, lookup).filter((s) => s.working).map((s) => canon(s.name));
+  const working = new Set(names);
   const seesMeatspace = working.has(VIEWERS.cyberware)
     || rows.some((r) => r.item_category === 'gear' && canon(r.item_name) === VIEWERS.gear && readShorted(parseJsonObject(r.item_data)) === null);
-  const error = !working.has(NEURAL_LINK) ? NETRUN_ERRORS.NO_NEURAL_LINK : !working.has(PLUGS) ? NETRUN_ERRORS.NO_PLUGS : null;
+  const error = !working.has(NEURAL_LINK) ? NETRUN_ERRORS.NO_NEURAL_LINK : !working.has(PLUGS) ? NETRUN_ERRORS.NO_PLUGS
+    : frameSets > 0 && names.filter((n) => n === PLUGS).length <= frameSets ? NETRUN_ERRORS.PLUGS_IN_USE : null;
   return { error, seesMeatspace };
 }
 

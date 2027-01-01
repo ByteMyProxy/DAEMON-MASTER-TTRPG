@@ -1,3 +1,4 @@
+import { frameEffect, type FrameView } from '../../../shared/data/linearFrame.js';
 import { MARKET_ERRORS } from '../../../shared/rules/market.js';
 import { STAT_BLOCK_ERRORS, freeName, fromRecord, npcTemplates, templateNamed, type BlockRequest, type NpcTemplate } from '../../../shared/combat/statBlocks.js';
 import { GROUP_LIMITS, buildGroup, groupSize, type GroupSpec, type StoredGroup } from '../../../shared/combat/encounterGroup.js';
@@ -856,9 +857,25 @@ export class CombatService {
   }
 
   /** What the campaign character's working implants do to BODY (#487); none without a character row. Synchronous. */
-  private bodyEffects(campaignId: string): readonly BodyEffect[] {
+  private implantEffects(campaignId: string): readonly BodyEffect[] {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     return characterId ? this.inventoryService.bodyEffects(characterId).working : [];
+  }
+
+  /** The same with a Linear Frame the character is plugged into (#610). Not for the Death Save or for healing (Core PDF p.355). */
+  private bodyEffects(campaignId: string, state: WorldState): readonly BodyEffect[] {
+    return [...this.implantEffects(campaignId), ...frameEffect(this.framesOf(campaignId, state)[0])];
+  }
+
+  /** #610: the Linear Frames the character wears, the one that counts first. */
+  framesOf(campaignId: string, state: Pick<WorldState, 'netrun_state'>): FrameView[] {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return characterId ? this.inventoryService.frames(characterId, this.runSets(campaignId, state)) : [];
+  }
+
+  /** Sets of Interface Plugs in a cyberdeck: a run of this character takes one (#605, Core PDF p.116). */
+  private runSets(campaignId: string, { netrun_state: run }: Pick<WorldState, 'netrun_state'>): number {
+    return run?.active === true && (run.runner_id === undefined || run.runner_id === this.campaignManager.getCampaignCharacterId(campaignId)) ? 1 : 0;
   }
 
   /** #602: a reload begun in an earlier run is lost. */
@@ -874,10 +891,16 @@ export class CombatService {
     return state.netrun_state?.active ? RUN_SCOPE : null;
   }
 
-  /** BODY as raised by working implants (#487), else null (never a default, #252). */
+  /** BODY as raised by working implants (#487) and a Linear Frame (#610), else null (never a default, #252). */
   private playerBody(campaignId: string, state: WorldState): number | null {
     const base = this.playerStat(state, 'BODY');
-    return base === null ? null : effectiveBody(base, this.bodyEffects(campaignId));
+    return base === null ? null : effectiveBody(base, this.bodyEffects(campaignId, state));
+  }
+
+  /** BODY without the frame: for the Death Save and for healing. */
+  private ownBody(campaignId: string, state: WorldState): number | null {
+    const base = this.playerStat(state, 'BODY');
+    return base === null ? null : effectiveBody(base, this.implantEffects(campaignId));
   }
 
   /** #317: a piece the combat rules ask for: a character row's inventory decides alone, else the stored list. */
@@ -1024,11 +1047,10 @@ export class CombatService {
     return { row, weapon, coat, rangeNames, bonuses: gear?.attack_bonuses ?? [], ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
   }
 
-  /** What the character's hands, arms and plugs are like for a weapon. A run takes one set of Interface Plugs (#605, Core PDF p.116). */
+  /** What the character's hands, arms and plugs are like for a weapon. A run and a Linear Frame take their sets of Interface Plugs (#605, #610). */
   private holdOf(campaignId: string, state: WorldState): WeaponHold {
-    const run = state.netrun_state;
-    const jackedIn = run?.active === true && (run.runner_id === undefined || run.runner_id === this.campaignManager.getCampaignCharacterId(campaignId));
-    return { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state), plugsInUse: jackedIn ? 1 : 0 };
+    const [frame] = this.framesOf(campaignId, state);
+    return { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state), plugsInUse: this.runSets(campaignId, state) + (frame?.working ? frame.plugs : 0) };
   }
 
   /** #519: a weapon of the catalog by its name; its facts go before what the client typed. */
@@ -2633,13 +2655,13 @@ export class CombatService {
    * `involves`: what of a Critical Injury counts (#532). No dice.
    */
   private ownPool(campaignId: string, state: WorldState, target: CombatantView, { stat, skill }: { stat: CprStat | undefined; skill: string }, terms: readonly RollModifier[] = [], at: readonly string[] = [], involves?: readonly Involves[]): OwnPool | null {
-    let own: { injuries?: ActiveCriticalInjury[]; base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
+    let own: { injuries?: ActiveCriticalInjury[]; base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[]; body?: readonly BodyEffect[] };
     if (target.kind === 'player') {
       const side = this.characterSide(campaignId, state, target);
       own = {
         injuries: this.getInjuries(state),
         base: stat && this.playerStat(state, stat), skills: side.skills, wound: side.wound, armorPenalty: side.armorPenalty ?? 0,
-        timed: readTimedPenalties(state.character?.timed_penalties),
+        timed: readTimedPenalties(state.character?.timed_penalties), ...(stat === 'BODY' ? { body: this.bodyEffects(campaignId, state) } : {}),
       };
     } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties, injuries: target.defense_spot === null ? target.critical_injuries : [] };
     if (!stat || own.base === null || own.base === undefined) return null;
@@ -3827,7 +3849,7 @@ export class CombatService {
         } else if (character.stabilized === true && !outside) {
           let rate = 0;
           if (hpBefore < hp.max || carriedDamage(character.hp) > 0) {
-            const body = this.playerBody(campaignId, state);
+            const body = this.ownBody(campaignId, state);
             if (body === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING); // #650
             rate = body * (this.hasCyberware(campaignId, state, 'Enhanced Antibodies') ? 2 : 1) * (inside?.healing ?? 1);
           }
@@ -4600,7 +4622,7 @@ export class CombatService {
 
   private deathSaveThreshold(campaignId: string, state: WorldState): number | null {
     const stored = state.character?.death_save;
-    return (state.character ? this.playerBody(campaignId, state) : null)
+    return (state.character ? this.ownBody(campaignId, state) : null)
       ?? (isIntIn(stored, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? stored : null);
   }
 
@@ -4860,7 +4882,7 @@ export class CombatService {
     const wound = woundState(hp.current, hp.max);
     const woundIgnored = wound === 'serious' && this.chipGear(campaignId).painless;
     const timed = readTimedPenalties(state.character.timed_penalties);
-    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed, injuries: this.mobilityInjuries(campaignId, state) };
+    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId, state), timed, injuries: this.mobilityInjuries(campaignId, state) };
     const effectiveOf = (name: 'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
       const base = this.playerStat(state, name);
       return base === null ? null : effectiveStat(name, base, ctx);
@@ -4870,6 +4892,7 @@ export class CombatService {
       facedown: facedownView(this.encounters.facedowns.read(campaignId)),
       game_date: dateOf(this.campaignManager.gameTime(campaignId)),
       hp: { current: hp.current, max: hp.max },
+      frame: this.framesOf(campaignId, state)[0] ?? null,
       exposed: readExposure(state.character?.exposed), // #538
       drugged: readDrugged(state.character?.drugged), // #539
       stasis: readStasis(state.character?.stasis), // #540
@@ -5039,7 +5062,7 @@ export class CombatService {
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
     const stat = effectiveStat(opts.statName, baseStat, {
       armorPenalty, wound, humanity: opts.statName === 'EMP' ? this.playerHumanity(campaignId, state) : null,
-      body: opts.statName === 'BODY' ? this.bodyEffects(campaignId) : [],
+      body: opts.statName === 'BODY' ? this.bodyEffects(campaignId, state) : [],
       timed: readTimedPenalties(state.character.timed_penalties), injuries: this.mobilityInjuries(campaignId, state),
     });
     return (luck) => ({

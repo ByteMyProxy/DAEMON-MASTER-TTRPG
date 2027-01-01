@@ -3,6 +3,7 @@ import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
+import type { FrameView } from '../../../shared/data/linearFrame.js';
 import { gloveSide } from '../../../shared/data/wornHosts.js';
 import { boughtQuality, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
@@ -24,6 +25,8 @@ interface GMInventoryItem {
   inactive?: true;
   /** Why it is not working; enum value only, set with `inactive` (issue #293). */
   inactive_reason?: InactiveReason;
+  /** #610: a worn Linear Frame: BODY while plugged in, never for HP or the Death Save. */
+  linear_frame?: { body: number; plugged_in: boolean; problem?: string };
   /** #609: the glove or glasses this cyberware is in; it works while that is worn. */
   worn_in?: string;
   /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
@@ -88,6 +91,8 @@ export function projectInventoryForGM(
   batteryLeft: (row: { item_key: string; item_data: string }) => { left: number; shots: number } | null = () => null,
   /** #604: the live catalog row of an attachment. */
   attachment: (row: { item_key: string }) => unknown = () => undefined,
+  /** #610: the worn Linear Frames, as they are now. */
+  frames: readonly FrameView[] = [],
 ): GMInventoryItem[] {
   const fitted = attachmentsByWeapon(items);
   const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
@@ -145,6 +150,8 @@ export function projectInventoryForGM(
     if (quality) projected.quality = quality;
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
+    const frame = frames.find((f) => f.id === id);
+    if (frame) projected.linear_frame = { body: frame.body, plugged_in: frame.working, ...(frame.problem === undefined ? {} : { problem: frame.problem }) };
     const attachments = fitted.get(id) ?? [];
     if (attachments.length > 0) projected.attachments = attachments.map((a) => stripInvisible(a.item_name).slice(0, 100));
     if (gloveSide({ item_category, equipped, slot, item_data }) !== null) projected.concealable = false; // #609 (Core PDF p.348)

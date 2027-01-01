@@ -34,8 +34,10 @@ import {
 } from '@/lib/diceTrayRoll';
 import type { ServerRollResponse } from '@/lib/diceTrayRoll';
 import { ApiError } from '@/lib/api';
-import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
+import { frameEffect } from '@shared/data/linearFrame';
+import { useFrames } from '@/lib/frames';
 import { complianceCyberwareLookup } from '@/components/character/create/compliance';
 
 /** Fixed text: a DV that is not a whole number of 1 or more is refused, never silently dropped. */
@@ -87,11 +89,12 @@ function DiceTray() {
   const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Build skill list with role ability prepended as a synthetic entry
-  // #487: BODY with the working implants. The stored Death Save moves with them, so it asks for the rows again.
-  const { rows: inventoryRows } = useInventoryRows(own?.characterId, String(activeChar?.death_save));
+  // #487: BODY with the working implants and a Linear Frame (#610), which moves no stored value
+  const { rows: inventoryRows } = useInventoryRows(own?.characterId, `${activeChar?.death_save} ${useInventoryVersion()}`);
+  const [frame] = useFrames(own?.characterId, inventoryRows); // #610
   const bodyEffects = useMemo(
-    () => inventoryBodyEffects(inventoryRows, complianceCyberwareLookup()).working,
-    [inventoryRows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => [...inventoryBodyEffects(inventoryRows, complianceCyberwareLookup()).working, ...frameEffect(frame)],
+    [inventoryRows, catalogVersion, frame], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const augmentedSkills = useMemo<CharacterSkill[]>(() => {

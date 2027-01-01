@@ -12,6 +12,7 @@ import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Fight, type Speedware } from '../../../shared/data/speedware.js';
 import { fittingHours, needsConnection, readAttachmentBonus } from '../../../shared/data/attackBonus.js';
 import { meaningNameKey } from '../../../shared/types/gamedata.js';
+import { FRAME_ERRORS, frameEffect, readFrame, wornFrames, type FrameView } from '../../../shared/data/linearFrame.js';
 import { attackGear, isConnected, type AttackGear, type Connecting } from '../../../shared/data/attackGear.js';
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
@@ -96,7 +97,7 @@ import {
   isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
   therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
-import { derivedVitals, shiftHp, type BodyEffects, type Vitals } from '../../../shared/rules/derived.js';
+import { derivedVitals, effectiveBody, shiftHp, type BodyEffects, type Vitals } from '../../../shared/rules/derived.js';
 import { inventoryBodyEffects, raisedStats, unshorted } from '../../../shared/data/bodyEffects.js';
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
@@ -893,6 +894,11 @@ export class InventoryService {
     }
 
     const result = this.db.getDatabase().transaction(() => {
+      if (equipped && this.isFrame(item)) { // #610
+        if (this.getInventory(characterId).some((r) => r.id !== inventoryId && r.equipped === 1 && this.isFrame(r))) throw new ConflictError(FRAME_ERRORS.ONE);
+        this.splitStack(characterId, item);
+        item.quantity = 1;
+      }
       if (wearingArmor && incomingCovers.length > 0) {
         const equippedArmor = this.db.getDatabase()
           .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
@@ -1032,11 +1038,22 @@ export class InventoryService {
     if (campaignId !== null && new EncounterService(this.db).holds(campaignId, takenBy(itemData))) throw new ConflictError(GRAPPLE_ERRORS.HELD);
   }
 
-  /** The hands as the inventory has them. Injuries are the fight's to say. */
+  // ── Linear Frames (#610, Core PDF p.355) ───────────────────────────────────
+
+  private isFrame(row: Pick<InventoryItem, 'item_key' | 'item_category'>): boolean {
+    return row.item_category === 'gear' && readFrame(this.gameDataService.gearText(row.item_key)) !== null;
+  }
+
+  /** The frames that are worn, the one that counts first. `runSets`: sets of Interface Plugs that a run takes. Synchronous. */
+  frames(characterId: string, runSets = 0): FrameView[] {
+    return wornFrames(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()), (r) => this.gameDataService.gearText(r.item_key), runSets);
+  }
+
+  /** The hands as the inventory has them, with the strength of a worn frame as outside a run; the attack asks again. Injuries are the fight's to say. */
   private bareGrip(characterId: string): ReturnType<InventoryService['grip']> {
     const stats = this.storedVitals(characterId)?.data.stats as CharacterHumanity['stats'] | undefined;
     const body = stats ? ownValue(this.installStats(characterId, stats), 'BODY') : undefined;
-    return this.grip(characterId, { injuries: [], body: typeof body === 'number' ? body : null });
+    return this.grip(characterId, { injuries: [], body: typeof body === 'number' ? effectiveBody(body, frameEffect(this.frames(characterId)[0])) : null });
   }
 
   /** #520: something in hand (or `only` this) that cannot be used as things are (a shield takes one arm). */
@@ -2203,7 +2220,7 @@ export class InventoryService {
         if (item.item_category === 'programs' && this.inShieldedArm(characterId, item)) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
         assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: LONGEST_OUTAGE(inventoryId) }));
         if (this.shieldedHost(characterId, item.id)) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
-        this.splitStack(characterId, item, this.wornHostOf(item) ? 0 : item.equipped);
+        this.splitStack(characterId, item, this.wornHostOf(item) || this.isFrame(item) ? 0 : item.equipped); // what is worn once: the rest is not on
         item.quantity = 1;
       } else if (shorted) {
         const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);

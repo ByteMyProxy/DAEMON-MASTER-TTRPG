@@ -1,3 +1,4 @@
+import { ownValue } from '../../shared/utils/rawObject.js';
 import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
@@ -773,6 +774,12 @@ export class GameDataService {
     const counts = {} as Record<CatalogCategory, number>;
     for (const key of CATALOG_CATEGORIES) counts[key] = all[key].length;
     return counts;
+  }
+
+  /** The live catalog text of a gear row (#610); undefined when its key names no gear. */
+  gearText(itemKey: string | null | undefined): unknown {
+    const hit = itemKey ? this.getItemByKey(itemKey) : undefined;
+    return hit?.catalogCategory === 'gear' ? ownValue(hit.item, 'description') : undefined;
   }
 
   /**
