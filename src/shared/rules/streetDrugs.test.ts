@@ -25,7 +25,7 @@ describe('readStreetDrug', () => {
 });
 
 it('isAirhypo: by what its text says, not by its name', () => {
-  const says = 'Allows user to use an Action to administer a single dose of a desired drug to a willing target, or try to make a Melee Weapon Attack to administer a single dose to an unwilling target on a hit.';
+  const says = '[EXAMPLE] Gives a single dose of a desired drug to a willing target, or as a Melee Weapon Attack to an unwilling target.';
   expect(isAirhypo(says)).toBe(true);
   for (const other of [undefined, 'An Airhypo.', says.replace('unwilling', 'willing')]) expect(isAirhypo(other)).toBe(false);
 });
@@ -47,6 +47,10 @@ describe('the list of a character', () => {
     expect(readActiveDrugs([{ name: ' <b>Hum</b>\n', hours_left: 2 }, { name: 'b hum /b', hours_left: 0 }, { name: '', hours_left: 2 }, { name: 'X', hours_left: 1.5 }, { name: 'Y', hours_left: 9999 }, null, 'Z', { name: 'Zing', hours_left: 1 }, { name: 'ZING', hours_left: 7 }]))
       .toEqual([{ name: 'b Hum /b', hours_left: 2 }, { name: 'Zing', hours_left: 1 }]);
     for (const junk of [undefined, null, {}, 'x', 7]) expect(readActiveDrugs(junk)).toEqual([]);
+  });
+  it('#614: Humanity above what the app counts is capped, never forgotten', () => {
+    const held = (humanity: unknown) => readActiveDrugs([{ name: 'Hum', hours_left: 2, humanity }])[0].humanity;
+    expect([held(3), held(1000), held(1001), held(0), held(-1), held(1.5), held('3')]).toEqual([3, 1000, 1000, undefined, undefined, undefined, undefined]);
   });
   it('ends them in the order in which they end', () => {
     const list = [{ name: 'A', hours_left: 24 }, { name: 'B', hours_left: 4 }, { name: 'C', hours_left: 30 }];

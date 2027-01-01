@@ -59,6 +59,9 @@ describe('withWeaponFacts (#598)', () => {
       .toMatchObject({ quality: 'poor', hands: 2, rof: 2, skill: 'Heavy Weapons', damage: '4d6' });
     expect(read('It is fired with the Cooking Skill instead of the Handgun Skill.').skill).toBe('Handgun');
   });
+  it('#614: dice no weapon rolls do not take the place of good ones', () => {
+    for (const dice of ['0d6', '21d6', '4d1', '4d99']) expect(read(`It deals ${dice} damage with a single shot.`).damage, dice).toBe('2d6');
+  });
   it('a magazine or dice that would be wrong go', () => {
     const battery = read('It has battery packs that need to be replaced after 5 shots. Instead of dealing damage, it forces the target to try to beat a DV14 Cybertech Check.');
     for (const key of ['magazine', 'ammo_type', 'damage', 'alt_fire']) expect(battery).not.toHaveProperty(key);

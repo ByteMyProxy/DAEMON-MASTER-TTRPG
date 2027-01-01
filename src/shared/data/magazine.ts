@@ -86,10 +86,12 @@ export function isLoose(row: AmmoRow, rows: readonly AmmoRow[]): boolean {
   return holder === null || !rows.some((r) => r.id === holder);
 }
 
+/** In the magazine of a weapon that is there (not in an implant, nor fired). */
+export const isLoaded = (row: AmmoRow, rows: readonly AmmoRow[]): boolean => !isFired(row.item_data) && linkOf(row.item_data) !== null && !isLoose(row, rows);
+
 /** Actions a reload takes in a fight or a run (Core PDF p.349-350): one, unless an exotic's own text says more. */
 export const reloadActions = (weapon: unknown): number => exoticRulesOf(weapon)?.reload_actions ?? 1;
 
-export interface ReloadStarted { with: string; done: number; at: string }
 /** Actions already spent on this reload, 0 when none was begun in the same fight or run (`at`) or it cannot be read. `ammo`: the `ammoKey`; absent: whatever it is. */
 export function reloadBegun(itemData: unknown, at: string | null, ammo?: string): number {
   const raw = asObject(ownValue(asObject(itemData), RELOAD_KEY));

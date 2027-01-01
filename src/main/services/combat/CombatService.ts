@@ -2525,7 +2525,7 @@ export class CombatService {
     if (campaignId === null) throw new ValidationError(SHORTED_ERRORS.NEEDS_CAMPAIGN);
     let result: { item: InventoryItem } | undefined;
     await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
-      result = on ? this.shortOut(campaignId, state, characterId, inventoryId) : this.inventoryService.setShorted(characterId, inventoryId, null);
+      result = on ? this.shortOut(campaignId, characterId, inventoryId) : this.inventoryService.setShorted(characterId, inventoryId, null);
       this.mirrorCharacterVitals(characterId, state);
       return this.validateAndWrite(state);
     })(), DEFAULT_WORLD_STATE, this.dataDir);
@@ -2533,7 +2533,7 @@ export class CombatService {
   }
 
   /** One piece goes out. #601: with a failed check waiting, it is one of its pieces and comes back with that minute. Inside the caller's transaction. */
-  private shortOut(campaignId: string, state: WorldState, characterId: string, inventoryId: string): { item: InventoryItem } {
+  private shortOut(campaignId: string, characterId: string, inventoryId: string): { item: InventoryItem } {
     const fight = this.encounters.getActive(campaignId);
     const player = this.playerRow(campaignId)?.id;
     const due = player === undefined ? null : this.encounters.nextOutage(campaignId, player);
@@ -2549,7 +2549,7 @@ export class CombatService {
     await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
       const [characterId, player] = [this.campaignManager.getCampaignCharacterId(campaignId), this.playerRow(campaignId)];
       if (characterId === null || !player?.outage) throw new ConflictError(SHORTED_ERRORS.NONE_DUE);
-      const { item } = this.shortOut(campaignId, state, characterId, this.inventoryService.findShortable(characterId, name, side));
+      const { item } = this.shortOut(campaignId, characterId, this.inventoryService.findShortable(characterId, name, side));
       this.mirrorCharacterVitals(characterId, state);
       picked = { name: InventoryService.weaponName(item.item_name), left: sum((this.playerRow(campaignId)?.outage ?? []).map((o) => o.pieces)) };
       return this.validateAndWrite(state);
@@ -3373,12 +3373,13 @@ export class CombatService {
     const lands: Blast = { total: attack.rollResult, dv: attack.dv, attackKind, dice, effect };
     if (weapon.own?.noDamage && !weapon.own.check && (attack.hit || blast)) result.gm_effect = true;
     const { shooter } = weapon.own ?? {};
-    if (shooter) result.shooter = this.shooterSuffers(campaignId, state, attackerId, shooter, rng);
-    if (attack.hit) return { ...result, ...this.landArea(campaignId, state, req.mode, targets, lands, rng) };
-    if (!blast) return result;
+    // After everybody else, as with a single shot
+    const done = (all: AreaAttackResult): AreaAttackResult => (shooter ? { ...all, shooter: this.shooterSuffers(campaignId, state, attackerId, shooter, rng) } : all);
+    if (attack.hit) return done({ ...result, ...this.landArea(campaignId, state, req.mode, targets, lands, rng) });
+    if (!blast) return done(result);
     const generic = attackKind === 'thrown' ? 'Grenade' : range!.weapon;
     const name = own ? own.row.item_name : req.weaponName ?? generic;
-    return { ...result, waiting: this.keepBlast(campaignId, { ...lands, attacker_id: attackerId, attacker: attacker.name, weapon: InventoryService.weaponName(name) || generic, ...(result.ammo ? { ammo: result.ammo.name } : {}), ...(unseen.length > 0 ? { unseen: [...unseen] } : {}) }) };
+    return done({ ...result, waiting: this.keepBlast(campaignId, { ...lands, attacker_id: attackerId, attacker: attacker.name, weapon: InventoryService.weaponName(name) || generic, ...(result.ammo ? { ammo: result.ammo.name } : {}), ...(unseen.length > 0 ? { unseen: [...unseen] } : {}) }) });
   }
 
   /** Who is in the area: there, standing, with HP to lose, and quick enough when they mean to dodge; else the whole attack is refused. */

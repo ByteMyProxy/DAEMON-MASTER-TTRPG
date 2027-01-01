@@ -60,7 +60,7 @@ const AMMO = [
   { ...SYN_AMMO, name: 'Onion Rounds', effect: 'Invented: they deal no damage. Anyone with meat eyes must beat a DV13 Grit Check. Anyone who fails suffers the Blurred Sight Critical Injury for the next minute.' },
   { ...SYN_AMMO, name: 'Odd Rounds', effect: 'Invented: they hum.' },
   { ...SYN_AMMO, name: 'Venom Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. Anyone who fails is dealt 2d6 damage directly to their HP.' },
-  { ...SYN_AMMO, name: 'Pulse Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. If they fail, the GM chooses 2 pieces of their cyberware or carried electronics to become inoperable for 1 minute.' },
+  { ...SYN_AMMO, name: 'Pulse Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. If they fail, the GM chooses 4 pieces of their cyberware or carried electronics to become inoperable for 1 minute.' },
 ];
 const CARRIER = {
   name: '[EXAMPLE] Carrier', kind: 'active', data: '5 MOVE•20HP',
@@ -635,8 +635,8 @@ describe('special ammunition', () => {
 
   it('an EMP round leaves pieces to pick (#601)', async () => {
     const { d } = await its('Training Sidearm with 3 Pulse Rounds', seq(5, 5));
-    expect(d.said).toContain('2 piece(s) of cyberware or electronics out of order for a minute');
-    expect(row('V')!.outage).toMatchObject([{ pieces: 2 }]);
+    expect(d.said).toContain('4 piece(s) of cyberware or electronics out of order for a minute');
+    expect(row('V')!.outage).toMatchObject([{ pieces: 4 }]);
     expect(await hp()).toBe(40);
   });
 

@@ -145,13 +145,13 @@ export function drugLookup(gear: readonly { name: string; description?: unknown 
     known = new Map();
     for (const item of gear) {
       const rules = readDrugRules(item.name, item.description);
-      const key = dedupNameKey(item.name);
+      const key = dedupNameKey(drugName(item.name)); // as the character's list has it
       if (rules && !known.has(key)) known.set(key, rules);
     }
     lookups.set(gear, known);
   }
   const rows = known;
-  return (name) => rows.get(dedupNameKey(name));
+  return (name) => rows.get(dedupNameKey(drugName(name)));
 }
 
 /** What is in them and what they are addicted to (both untrusted). An addiction counts when its name is that of a street drug. */
@@ -214,7 +214,7 @@ export function drugTerms({ skills }: DrugEffects, skill: string): RollModifier[
     .map((s) => ({ source: 'drug' as const, label: cleanModifierLabel(s.addicted ? `Addicted: ${short(s.drug)}` : s.drug) ?? 'Street drug', value: s.value }));
 }
 
-/** Why a STAT is what it is: "Synthcoke +1". */
+/** Why a STAT is what it is: "[EXAMPLE] Fizz +1". */
 export const drugStatNotes = ({ stats }: DrugEffects, stat: string): string[] => stats.filter((s) => s.stat === stat).map((s) => `${cause(s)} ${signed(s.value)}`);
 
 /** What the app applies itself. */

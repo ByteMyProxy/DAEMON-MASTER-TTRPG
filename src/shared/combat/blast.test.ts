@@ -24,6 +24,8 @@ describe('readBlast', () => {
     const slumber = { noDamage: true, resist: { dv: 13, skill: 'Grit', sleep: { minutes: 2 }, meat: true } }; // #600
     expect(read({ effect: slumber })?.effect).toEqual(slumber);
     for (const effect of [{ ablate: 0, stuns: true }, { noDamage: true, lowersSp: 2 }]) expect(read({ effect })?.effect).toEqual(effect); // #603
+    expect(read({ effect: { again: '[EXAMPLE] Torn Ear' } })?.effect).toEqual({ again: '[EXAMPLE] Torn Ear' }); // #614
+    for (const again of ['', 7]) expect(read({ effect: { again } })?.effect).toEqual({});
     const pulse = (more: object) => ({ noDamage: true, resist: { dv: 13, skill: 'Grit', ...more } }); // #601
     for (const more of [{ disables: 2 }, { injury: '[EXAMPLE] Dull Ear' }]) expect(read({ effect: pulse(more) })?.effect).toEqual(pulse(more));
     for (const more of [{ disables: 0 }, { disables: 11 }, { injury: '' }, { injury: 7 }]) expect(read({ effect: pulse(more) })).toBeNull();

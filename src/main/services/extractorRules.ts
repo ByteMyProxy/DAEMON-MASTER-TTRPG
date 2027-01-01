@@ -780,7 +780,7 @@ export const EXOTIC_TEXT_MAX_CHARS = 4000;
 
 /** Weapon facts only a printed table cell (or, for an exotic, its counterpart) may set; never the LLM (A8/S1). */
 const LLM_WEAPON_FACT_KEYS = ['alt_fire', 'ammo_type', 'melee_class', 'counterpart', 'burns', 'no_critical_injury', 'exotic_rules'] as const;
-/** Fields an exotic takes from its counterpart when it has none of its own (never alt_fire or quality). */
+/** Fields an exotic takes from its counterpart when it has none of its own (never quality; of alt_fire only the shells, in `withWeaponFacts`, #598). */
 const COUNTERPART_FILL_KEYS = ['damage', 'skill', 'rof', 'magazine', 'ammo_type', 'hands', 'concealable', 'melee_class'] as const;
 
 /** #475 A8/S1: an LLM or routed weapon row without the code-set facts (a new object; non-objects pass through). */

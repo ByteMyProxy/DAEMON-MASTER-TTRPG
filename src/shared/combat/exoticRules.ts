@@ -45,7 +45,7 @@ export interface ExoticRules {
   built_in?: string;
   /** The built-in attachment has to be connected before the weapon works. */
   needs_connection?: true;
-  /** For cyberlimb options; nothing uses them yet. */
+  /** For cyberlimb options; read by `hostOf` (#609). */
   option_slots?: number;
   /** Room for weapon attachments, which an exotic has only when it says so. */
   attachment_slots?: number;

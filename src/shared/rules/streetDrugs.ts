@@ -68,7 +68,7 @@ export function readActiveDrugs(raw: unknown): ActiveDrug[] {
     const hours = ownValue(o, 'hours_left');
     if (name === '' || typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > DRUG_LIMITS.hours) continue;
     const held = ownValue(o, 'humanity');
-    const humanity = typeof held === 'number' && Number.isInteger(held) && held >= 1 && held <= HELD_MAX ? { humanity: held } : {};
+    const humanity = typeof held === 'number' && Number.isInteger(held) && held >= 1 ? { humanity: Math.min(held, HELD_MAX) } : {};
     if (!out.has(dedupNameKey(name))) out.set(dedupNameKey(name), { name, hours_left: hours, ...humanity });
   }
   return [...out.values()];

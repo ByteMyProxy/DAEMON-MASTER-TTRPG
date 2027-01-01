@@ -1,6 +1,7 @@
 // #612: what street drugs do (Core Rulebook PDF p.228-230, p.358-359). Invented [EXAMPLE] drugs and values; the wording is the one the app reads.
 import { describe, expect, it } from 'vitest';
 import { drugEffectLines, drugEffectsForGM, drugLookup, drugTerms, readDrugRules, shiftStat, streetDrugEffects, NO_DRUG_EFFECTS } from './drugEffects.js';
+import { drugName } from './streetDrugs.js';
 
 const P = 'For the duration of the Primary Effect, ';
 const drug = (name: string, primary: string, secondary: string) => ({ name, description: `Primary Effect: Lasts 3 Hours. ${primary} Secondary Effect (DV13): If the user wasn't already addicted to ${name}, they are now. ${secondary}` });
@@ -25,6 +26,12 @@ describe('what a drug does', () => {
     expect(effects(['Veil'], ['Veil']).stats).toEqual([]);
     expect(effects([], ['Veil']).stats).toEqual([{ stat: 'REF', value: -3, drug: 'Veil', addicted: true }]);
     expect(effects(['Spark'], ['Spark']).stats.map((s) => s.value)).toEqual([3, -1]);
+  });
+  it('#614: is found by the name it is stored under, also when the catalog prints it longer or with signs', () => {
+    for (const name of ['Zip <New>', `Zip ${'x'.repeat(120)}`]) {
+      const long = { ...COKE, name };
+      expect(effects([drugName(name)], [], [long]).stats.map((s) => s.value), name).toEqual([2]);
+    }
   });
   it('changes the listed Skills, and a specialty of them', () => {
     const both = effects(['Froth'], ['Froth']);

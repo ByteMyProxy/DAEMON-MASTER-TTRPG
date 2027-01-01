@@ -82,9 +82,17 @@ it('what the drugs do (#612): of an NPC with a word that it is by hand, of the c
   await press('Guard flashes out');
   expect(api.post).toHaveBeenLastCalledWith('/api/game/flash-out', { campaign_id: A, combatant_id: 'g' });
   expect(useCombatStore.getState().last?.text).toBe('Guard flashes out and loses the Action of their next Turn.');
-  useCombatStore.setState({ status: { drug_effects: { ...NO_DRUG_EFFECTS, stats: [{ stat: 'REF', value: -3, drug: 'Veil', addicted: true }] } } } as never);
+  useCombatStore.setState({ statusFor: A, status: { drug_effects: { ...NO_DRUG_EFFECTS, stats: [{ stat: 'REF', value: -3, drug: 'Veil', addicted: true }] } } } as never);
   await show({ name: 'V', combatantId: 'v', given: true, drugs: [] });
   expect(container.textContent).toContain('REF -3 (addicted to Veil)');
   expect(container.textContent).not.toContain(NPC_DRUG_NOTE);
   expect(button('V flashes out')).toBeUndefined();
+});
+
+it('#614: what the drugs of another campaign do is not shown', async () => {
+  useCombatStore.setState({ statusFor: '22222222-2222-4222-8222-222222222222', status: { drug_effects: { ...NO_DRUG_EFFECTS, feels: [{ drug: '[EXAMPLE] Zap', kind: 'craving' }] } } } as never);
+  await show({ given: true });
+  expect(container.textContent).not.toMatch(/crav/i);
+  await act(async () => { useCombatStore.setState({ statusFor: A } as never); });
+  expect(container.textContent).toMatch(/crav/i);
 });

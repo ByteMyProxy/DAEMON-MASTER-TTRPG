@@ -6,6 +6,7 @@
 import { meaningNameKey } from '../../shared/types/gamedata.js';
 import { readWeaponFacts } from '../../shared/combat/ammoEffects.js';
 import { readExoticText, type ExoticText } from '../../shared/combat/exoticRules.js';
+import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 import { RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
 import { pageTop } from './pageTop.js';
 
@@ -59,7 +60,7 @@ function withExoticText(row: Record<string, unknown>, { rules, skill, hands, rof
   const out: Record<string, unknown> = {
     ...row,
     ...(skill && (RANGED_WEAPON_SKILLS as readonly string[]).includes(skill) ? { skill } : {}),
-    ...(hands ? { hands } : {}), ...(rof ? { rof } : {}), ...(damage ? { damage } : {}), ...(quality !== 'average' ? { quality } : {}),
+    ...(hands ? { hands } : {}), ...(rof ? { rof } : {}), ...(isWeaponDamageDice(damage) ? { damage } : {}), ...(quality !== 'average' ? { quality } : {}),
     ...(rules.magazine !== undefined ? { magazine: rules.magazine } : {}), ...(rules.loads ? { ammo_type: rules.loads.type } : {}),
   };
   // "holds" is no word of a magazine in the text of a weapon that is not fired
