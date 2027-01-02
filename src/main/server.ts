@@ -807,6 +807,7 @@ app.post('/api/inventory/:characterId/vehicles/:inventoryId/upgrade', writeRateL
 app.post('/api/inventory/:characterId/vehicles/:inventoryId/switch', writeRateLimit);
 app.post('/api/inventory/:characterId/vehicles/:inventoryId/mount', writeRateLimit); // #594
 app.post('/api/inventory/:characterId/vehicles/:inventoryId/gift', writeRateLimit);
+app.post('/api/inventory/:characterId/vehicles/:inventoryId/strips', writeRateLimit); // #595
 app.post('/api/inventory/:characterId/motorpool', writeRateLimit);
 app.post('/api/inventory/:characterId/weapons/:inventoryId/attach', writeRateLimit);
 app.post('/api/inventory/:characterId/weapons/:inventoryId/detach', writeRateLimit);

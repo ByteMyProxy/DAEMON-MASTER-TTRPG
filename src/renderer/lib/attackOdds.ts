@@ -18,12 +18,13 @@ import { skillBonusTerms } from '@shared/data/skillBonus';
 import { attackChipTerm, chipTerm } from '@shared/data/skillChip';
 import { sumModifiers, type RollModifier } from '@shared/dice/modifiers';
 import type { CombatStatus, CombatantView } from '@shared/types/combat';
+import { steers } from '@shared/combat/vehicleTarget';
 import type { DefenseView } from '@shared/types/netrun';
 import type { CampaignCharacter } from '@/lib/campaignCharacter';
 
 /** `sure`: nothing defends, so it lands. `against`: a DV, or the bonus of the other side's own roll. `mods`: the part of `bonus` that is not STAT + Skill. */
 export type Odds =
-  | { chance: number; bonus: number; mods: number; against: { dv: number } | { bonus: number }; /** #599: part of the chance is a second roll. */ second?: true }
+  | { chance: number; bonus: number; mods: number; against: { dv: number } | { bonus: number; /** #595: and this DV at least. */ floor?: number }; /** #599: part of the chance is a second roll. */ second?: true }
   | { sure: true }
   | { missing: string; /** Nobody entered this STAT, so the server refuses. Left out while the window has not read it yet. */ stat?: true };
 
@@ -89,14 +90,16 @@ function defenderSide(view: CombatantView, all: readonly CombatantView[], defens
 
 const against = (mine: Pool, dv: number, second?: SecondCheck): Odds =>
   ({ chance: chanceAgainst(poolBonus(mine), dv, second), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { dv }, ...(second ? { second: true } : {}) });
-const opposed = (mine: Pool, theirs: Pool, second?: SecondCheck): Odds =>
-  ({ chance: chanceOpposed(poolBonus(mine), poolBonus(theirs), second), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { bonus: poolBonus(theirs) }, ...(second ? { second: true } : {}) });
+const opposed = (mine: Pool, theirs: Pool, second?: SecondCheck, floor?: number): Odds =>
+  ({ chance: chanceOpposed(poolBonus(mine), poolBonus(theirs), second, floor), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { bonus: poolBonus(theirs), ...(floor === undefined ? {} : { floor }) }, ...(second ? { second: true } : {}) });
 
 /** One attack at one target. */
 export function attackOdds(attacker: CombatantView, target: CombatantView, a: OddsAttack, all: readonly CombatantView[], defenses: readonly DefenseView[], facts: OwnFacts): Odds {
   const mine = attackerSide(attacker, a, facts);
   if (mine === null) return noStat(UNKNOWN.stat(attackStatName(a.attackKind)), attacker, facts);
-  const theirs = defenderSide(target, all, defenses, facts);
+  // #595: whoever drives the bike dodges for it
+  const steerer = steers(target, attacker) ? all.find((c) => c.id === target.steered_by!.id) : undefined;
+  const theirs = steerer ? { ...defenderSide(steerer, all, defenses, facts), view: target, steerer } : defenderSide(target, all, defenses, facts);
   // Any number would do to ask the plan whether it is rolled at all
   const plan = planAttack(mine, theirs.unknown ? { ...theirs, combatNumber: 0 } : theirs, a);
   if ('problem' in plan) {
@@ -104,7 +107,7 @@ export function attackOdds(attacker: CombatantView, target: CombatantView, a: Od
     return { missing: plan.problem === 'dv_missing' ? 'Choose the distance' : 'The target cannot dodge this' };
   }
   if (plan.mode === 'none') return { sure: true };
-  if (plan.defense) return theirs.unknown ? { missing: UNKNOWN.combatNumber } : opposed(plan.attack, plan.defense, a.second);
+  if (plan.defense) return theirs.unknown ? { missing: UNKNOWN.combatNumber } : opposed(plan.attack, plan.defense, a.second, plan.floor);
   return against(plan.attack, plan.dv!, a.second);
 }
 
@@ -153,7 +156,7 @@ export function oddsText(odds: Odds): { chance: string; need: string; numbers: s
   const or = second ? ', or the second chance' : '';
   const own = `1d10 ${signed(bonus - mods)}`;
   const percent = chance === 0 || chance === 1 ? chance * 100 : Math.min(99, Math.max(1, Math.round(chance * 100)));
-  if ('bonus' in odds.against) return { chance: `${percent}%`, need: `Beat their roll${or}`, numbers: `${own} against 1d10 ${toBeat(odds.against.bonus, mods, signed)}` };
+  if ('bonus' in odds.against) return { chance: `${percent}%`, need: `Beat their roll${or}`, numbers: `${own} against 1d10 ${toBeat(odds.against.bonus, mods, signed)}${odds.against.floor === undefined ? '' : `, at least DV ${toBeat(odds.against.floor, mods)}`}` };
   const die = dieNeeded(bonus, odds.against.dv);
   const need = chance === 0 ? 'Out of reach of the dice' : chance === 1 ? 'Cannot fail' : die > 20 ? 'Only the second chance can hit'
     : die <= 2 ? 'Only a natural 1 can fail' : (die > 11 ? `A natural 10, then ${die - 10}+` : die === 11 ? 'A natural 10' : `${die}+ on the die`) + or;

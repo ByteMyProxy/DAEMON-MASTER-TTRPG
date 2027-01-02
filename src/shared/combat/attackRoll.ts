@@ -26,6 +26,8 @@ export interface AttackerSide {
 /** `combatNumber`: a drone a Demon runs; `helpless`: a drone nobody runs, or a fixed weapon (#582, #583). */
 export interface DefenderSide {
   view: CombatantView;
+  /** #595: who drives the bike the target is or is on, and dodges for it: everything below is theirs. */
+  steerer?: CombatantView;
   ref: number | null;
   dex: number | null;
   skills: SkillLookup;
@@ -80,7 +82,7 @@ export interface AttackRoll {
 /** Why there is no roll. `held`: a Human Shield cannot dodge. */
 export type AttackRollProblem = 'held' | 'cannot_dodge' | 'stat_missing' | 'dv_missing';
 /** `defense` with the modes `opposed` and `dodge`, `dv` with `dv`; with `none` nothing defends and the attack lands. */
-export interface AttackPlan { mode: DefenseResolution['mode']; attack: Pool; defense?: Pool; dv?: number }
+export interface AttackPlan { mode: DefenseResolution['mode']; attack: Pool; defense?: Pool; dv?: number; /** #595: the least a Melee Attack has to beat besides the other side's roll. */ floor?: number }
 
 type Terms = (kind: RollKind, ctx: ModifierContext, requested: readonly RollModifier[]) => RollModifier[];
 
@@ -92,7 +94,7 @@ export function defensePlan(defender: DefenderSide, attack: { aimed: boolean; at
   return {
     stat, skill,
     terms: terms('defense', {
-      combatant: defender.view, ...attack, wound: defender.wound, chip: chipTerm(defender.chips ?? [], 'Evasion', skill), painless: defender.painless, grappled: defender.grappled,
+      combatant: defender.steerer ?? defender.view, ...attack, wound: defender.wound, chip: chipTerm(defender.chips ?? [], 'Evasion', skill), painless: defender.painless, grappled: defender.grappled,
       injuries: defender.injuries, skill: 'Evasion',
     }, []),
   };
@@ -114,11 +116,12 @@ export function attackPool(attacker: AttackerSide, req: Pick<AttackRoll, 'attack
 export function planAttack(attacker: AttackerSide, defender: DefenderSide, req: AttackRoll, terms: Terms = rollTerms): AttackPlan | { problem: AttackRollProblem } {
   const { attackKind } = req;
   const shot = usesRange(attackKind);
-  if (req.dodge && isHumanShield(defender.view)) return { problem: 'held' }; // #526 (p.185)
+  const self = defender.steerer ?? defender.view;
+  if (req.dodge && isHumanShield(self)) return { problem: 'held' }; // #526 (p.185)
   // #528: an attack nobody senses is not defended against; #533: nor any with an injury that takes the dodge (a Defense keeps its own)
   // #590: nor does a vehicle do anything against one
-  const helpless = defender.helpless || defender.view.vehicle !== undefined || defender.view.unconscious || req.unseen
-    || (defender.view.defense_spot === null && cannotDodge(defender.injuries ?? defender.view.critical_injuries));
+  const helpless = defender.helpless || self.vehicle !== undefined || self.unconscious || (req.unseen && !defender.steerer)
+    || (self.defense_spot === null && cannotDodge(defender.injuries ?? self.critical_injuries));
   // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
   // #525: whoever puts a shield in the way does nothing else against the attack
   const mode = req.interpose ? (shot ? 'dv' : 'none') : helpless && !shot ? 'none'
@@ -128,9 +131,10 @@ export function planAttack(attacker: AttackerSide, defender: DefenderSide, req: 
   if (mode === 'cannot_dodge' || mode === 'stat_missing') return { problem: mode };
   const aimed = isAimed(req.location);
   // #590 (p.192): whoever goes for the weak point of a moving vehicle with a Melee Attack has a DV to beat
-  if (mode === 'none' && defender.view.vehicle?.moving && req.location === 'weak_point') return { mode: 'dv', attack: attackPool(attacker, req, terms), dv: WEAK_POINT.dv };
+  const weak = !shot && defender.view.vehicle?.moving === true && req.location === 'weak_point';
+  if (mode === 'none' && weak) return { mode: 'dv', attack: attackPool(attacker, req, terms), dv: WEAK_POINT.dv };
   const defense = mode === 'opposed' || mode === 'dodge' ? defensePlan(defender, { aimed, attackKind }, terms) : undefined;
   if (defense === null) return { problem: 'stat_missing' };
   if (mode === 'dv' && req.dv === undefined) return { problem: 'dv_missing' };
-  return { mode, attack: attackPool(attacker, req, terms), ...(defense ? { defense } : {}), ...(mode === 'dv' ? { dv: req.dv } : {}) };
+  return { mode, attack: attackPool(attacker, req, terms), ...(defense ? { defense, ...(weak ? { floor: WEAK_POINT.dv } : {}) } : {}), ...(mode === 'dv' ? { dv: req.dv } : {}) };
 }

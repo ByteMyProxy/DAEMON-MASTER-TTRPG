@@ -3,14 +3,15 @@ import type { ActionCard } from '@/components/combat/board/Chips';
 import { grappleActs } from '@/lib/grapple';
 import { callProblem, isHurt } from '@shared/combat/traumaCall';
 import { DRIVING_ERRORS, drivingText } from '@shared/combat/driving';
-import { boardProblem, isWreck, vehicleKey, vehicleOf, VEHICLE_TARGET_ERRORS } from '@shared/combat/vehicleTarget';
+import { trailProblem } from '@shared/combat/spikeStrip';
+import { boardProblem, isBoosted, isWreck, vehicleKey, vehicleOf, VEHICLE_TARGET_ERRORS } from '@shared/combat/vehicleTarget';
 import { startProblem } from '@shared/data/vehicleState';
 import { speedwareReady } from '@shared/data/speedware';
 import { readLiving } from '@shared/rules/living';
 import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'ram' | 'board' | 'run';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'ram' | 'nos' | 'spikes' | 'board' | 'run';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
@@ -90,6 +91,9 @@ export const boardable = (encounter: EncounterView, actor: CombatantView): { id:
     return { id: c.id, name: c.name, ...(problem ? { problem: NO_ENTRY[problem] ?? problem } : {}) };
   });
 
+/** #595: the vehicles that can drive over a strip behind this one. */
+export const trailing = (encounter: EncounterView, own: CombatantView): CombatantView[] => encounter.combatants.filter((c) => trailProblem(c, vehicleKey(own), encounter.combatants) === null);
+
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The cards for this actor, always in the same order. One that never matters to them is left out; one that is not possible now says why. */
@@ -147,6 +151,9 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   if (!defense && actor.driving) { // #591
     const row = encounter.combatants.find((c) => c.vehicle && vehicleKey(c) === actor.driving!.item);
     add('ram', 'Ram', `With ${actor.driving.name}`, !row ? 'Not on the board' : rolled && encounter.active_combatant_id !== actor.id ? 'Not their Turn' : row.vehicle!.moving ? undefined : 'It stands still');
+    const { kit } = row?.vehicle ?? {}; // #595
+    if (kit?.nos) add('nos', 'NOS', `${count(kit.nos.left, 'tank', 'tanks')} full`, isBoosted(row!.vehicle, encounter.round, encounter.active_combatant_id) ? 'Boosted already' : kit.nos.left === 0 ? 'Used today' : rolled && encounter.active_combatant_id !== actor.id ? 'Not their Turn' : !row!.vehicle!.moving ? 'It stands still' : actor.can_move ? undefined : 'Cannot move');
+    if (kit?.strips) add('spikes', 'Spike strip', `${kit.strips.left}/${kit.strips.total} in place, DV${kit.strips.dv}`, kit.strips.left === 0 ? 'Reload it first' : trailing(encounter, row!).length === 0 ? 'Nobody follows' : undefined);
   } else if (!defense && vehicles.length > 0) add('vehicle', 'Start vehicle', count(vehicles.length, 'vehicle', 'vehicles'), vehicles.some((v) => !v.problem) ? undefined : vehicles[0].problem);
   if (!defense) add('run', 'Run', 'One more Move Action', actor.driving ? DRIVING_ERRORS.RUN_DRIVER : actor.can_move ? undefined : 'Cannot move');
   const fallen = fallenItems(actor, facts);

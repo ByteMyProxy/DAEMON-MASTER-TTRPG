@@ -42,20 +42,21 @@ export const RAM_ERRORS = {
 } as const;
 
 /** `lost`: out of control, so the GM says where it goes: whose Turn it is and who plays the driver do not matter. */
-export interface RamRequest { vehicle: string; at: { id: string } | { cover: number }; dodge: boolean; lost: boolean }
+/** `front` (#595): it hits with its front, which a Combat Plow is made for. */
+export interface RamRequest { vehicle: string; at: { id: string } | { cover: number }; dodge: boolean; lost: boolean; front?: boolean }
 
-const KEYS = ['campaign_id', 'vehicle_id', 'target_id', 'cover_hp', 'dodge', 'lost_control'];
+const KEYS = ['campaign_id', 'vehicle_id', 'target_id', 'cover_hp', 'dodge', 'lost_control', 'front'];
 /** A request body, strict. */
 export function readRamRequest(body: unknown): RamRequest | null {
   const o = asObject(body);
   if (!o || !Object.keys(o).every((k) => KEYS.includes(k))) return null;
-  const [vehicle, target, cover, dodge, lost] = KEYS.slice(1).map((k) => ownValue(o, k));
+  const [vehicle, target, cover, dodge, lost, front] = KEYS.slice(1).map((k) => ownValue(o, k));
   const isId = (v: unknown): v is string => typeof v === 'string' && isValidUUID(v);
   if (!isId(vehicle) || (target === undefined) === (cover === undefined)) return null;
-  if (![dodge, lost].every((v) => v === undefined || typeof v === 'boolean')) return null;
+  if (![dodge, lost, front].every((v) => v === undefined || typeof v === 'boolean')) return null;
   if (target === undefined && !(typeof cover === 'number' && Number.isInteger(cover) && cover >= 1 && cover <= COVER_HP_MAX)) return null;
   if (target !== undefined && !isId(target)) return null;
-  return { vehicle, at: target === undefined ? { cover: cover as number } : { id: target as string }, dodge: dodge === true, lost: lost === true };
+  return { vehicle, at: target === undefined ? { cover: cover as number } : { id: target as string }, dodge: dodge === true, lost: lost === true, ...(front === true ? { front } : {}) };
 }
 
 export type RamKind = RamResult['target']['kind'];
@@ -93,10 +94,11 @@ export const canJumpAside = (target: Pick<CombatantView, 'vehicle' | 'defense_sp
 /** Whether the vehicle goes on: past a pedestrian always, past the rest when nothing is left of it; a Destroyed one never. */
 export const goesOn = (kind: RamKind, left: number, ownLeft: number): boolean => ownLeft > 0 && (kind === 'person' || left === 0);
 
+const SPARED: Record<NonNullable<RamHit['spared']>, string> = { has_it: 'has it already', stasis: 'in a stasis device', plow: 'behind the plow' };
 function hitText(h: RamHit): string {
   if (h.device) return `${h.name}: ${deviceText(h.device).replace(/\.$/, '')}`;
   const parts = [
-    ...(h.damage ? [`${h.damage.penetrating_damage} through SP ${h.damage.effective_sp}`] : []), ...(h.injury ? [`${injuryTitle(h.injury)}, ${CRITICAL_BONUS_DAMAGE} Bonus Damage`] : h.spared ? [`spared the injury: ${h.spared === 'has_it' ? 'has it already' : 'in a stasis device'}`] : []),
+    ...(h.damage ? [`${h.damage.penetrating_damage} through SP ${h.damage.effective_sp}`] : []), ...(h.injury ? [`${injuryTitle(h.injury)}, ${CRITICAL_BONUS_DAMAGE} Bonus Damage`] : h.spared ? [`spared the injury: ${SPARED[h.spared]}`] : []),
     `${h.sdp ? 'SDP' : 'HP'} ${h.left}${h.sdp && h.left === 0 ? ', Destroyed' : ''}`, ...(h.stabilization_lost ? [STABILIZATION_LOST] : []), ...(h.dropped_by_injury ? [`dropped: ${h.dropped_by_injury.join(', ')}`] : []),
   ];
   return `${h.name}: ${parts.join(', ')}`;
@@ -108,5 +110,5 @@ export function ramText(r: RamResult): string {
   const check = r.dodge ? `Evasion ${r.dodge.total} vs DV ${r.dodge.dv}` : '';
   if (r.dodge?.passed) return `${start}. ${check}: dodged, nobody is hurt. It goes on.`;
   const cover = r.cover ? [`Cover: HP ${r.cover.left}${r.cover.left === 0 ? ', destroyed' : ''}`] : [];
-  return `${start}${check ? `. ${check}: not dodged` : ''}. ${r.rolled} damage to both. The vehicle ${r.goes_on ? 'goes on' : 'stops'}. ${[...r.hits.map(hitText), ...cover].join('. ')}.`; // the movement before the list, which can be long
+  return `${start}${check ? `. ${check}: not dodged` : ''}. ${r.rolled} damage${r.boost ? ` (${r.boost} of it from NOS)` : ''} to ${r.plow ? `${r.target.name}, none to ${r.vehicle.name}: its plow hits first` : 'both'}. The vehicle ${r.goes_on ? 'goes on' : 'stops'}. ${[...r.hits.map(hitText), ...cover].join('. ')}.`; // the movement before the list, which can be long
 }

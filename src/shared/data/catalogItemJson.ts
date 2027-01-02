@@ -40,7 +40,7 @@ export function catalogItemJson(item: Record<string, unknown>): string {
     installed_on: _deck, deck_job: _job, in_cyberarm: _arm, in_option: _option, saved_on: _saved, locked_to: _owner,
     repair_job: _repair, gm_granted: _granted, hl_paid: _paid, active: _active, loose_arm: _loose, chip_skill: _chip,
     in_cyberware: _holder, coated_with: _coat, came_with: _came, shorted: _shorted, dropped: _dropped, taken_by: _taker, in_weapon: _weapon, fired: _fired, stasis_charges: _charges, stasis_broken: _wreck, jammed: _jam, rounds_per_unit: _rounds, exotic_rules: _rules,
-    biometric_key: _key, reload_started: _reload, battery_used: _battery, attached_to: _gun, worn_in: _host, clip_sizes: _clip, rooms: _craft, windows: _windows, ejector_seats: _eject, cloaked: _cloak, facing: _facing, on_mount: _mount, ...clean
+    biometric_key: _key, reload_started: _reload, battery_used: _battery, attached_to: _gun, worn_in: _host, clip_sizes: _clip, rooms: _craft, windows: _windows, ejector_seats: _eject, cloaked: _cloak, facing: _facing, on_mount: _mount, nos_hours: _nos, strip_used: _strip, ...clean
   } = item;
   return JSON.stringify(clean);
 }

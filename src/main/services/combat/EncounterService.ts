@@ -35,8 +35,9 @@ import {
   COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, INITIATIVE_LIMITS, TURN_ERRORS, cleanCombatantSkills, cleanCombatantStats,
 } from '../../../shared/combat/combatants.js';
 import { MAX_STORED_INJURIES } from '../../../shared/combat/injuries.js';
+import { KIT_ERRORS } from '../../../shared/data/vehicleKit.js';
 import { DRIVING_ERRORS, topIn, withTop, type Driving } from '../../../shared/combat/driving.js';
-import { boardProblem, freeSeat, isWreck, type GlassView, markIn, VEHICLE_TARGET_ERRORS, vehicleKey, withRiders, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
+import { boardProblem, freeSeat, isBoosted, isWreck, type GlassView, markIn, VEHICLE_TARGET_ERRORS, vehicleKey, withRiders, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
 import { windowLeft } from '../../../shared/data/vehicleWindows.js';
 import type { Gauge, WindowHit } from '../../../shared/data/vehicleState.js';
 import { VEHICLE_LIMITS } from '../../../shared/data/catalogGuards.js';
@@ -914,13 +915,13 @@ export class EncounterService {
   }
 
   /** #590, #593: what is left of an owned vehicle, as its inventory rows say. Nothing else writes the SDP of its row. */
-  syncVehicle(campaignId: string, item: string, { sdp, sp, glass, cloaked }: { sdp: Gauge; sp: Gauge } & Pick<VehicleMark, 'glass' | 'cloaked'>): void {
+  syncVehicle(campaignId: string, item: string, { sdp, sp, glass, cloaked, kit }: { sdp: Gauge; sp: Gauge } & Pick<VehicleMark, 'glass' | 'cloaked' | 'kit'>): void {
     const view = this.vehicleRow(campaignId, item);
     if (!view) return;
     this.db.prepare("UPDATE encounter_combatants SET hp_current = ?, hp_max = ?, armor = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(sdp.current, sdp.max, JSON.stringify({ head: sp, body: sp }), view.id, this.requireActiveEncounterId(campaignId));
     const row = this.requireCombatantRow(campaignId, view.id);
-    const { glass: _glass, cloaked: _cloaked, ...mark } = readConditions(row.conditions).vehicle!;
-    this.writeConditions(row, { vehicle: { ...mark, ...(glass ? { glass } : {}), ...(cloaked ? { cloaked } : {}) } });
+    const { glass: _glass, cloaked: _cloaked, kit: _kit, ...mark } = readConditions(row.conditions).vehicle!;
+    this.writeConditions(row, { vehicle: { ...mark, ...(glass ? { glass } : {}), ...(cloaked ? { cloaked } : {}), ...(kit ? { kit } : {}) } });
   }
 
   /** #593: false once the upgrade went out of the catalog and a hit on the vehicle copied it again. */
@@ -1713,6 +1714,25 @@ export class EncounterService {
       this.useAction(campaignId, row);
       return this.getCombatant(campaignId, row.encounter_id, id);
     })();
+  }
+
+  /** #595: NOS, the Action of whoever drives (Core PDF p.165). `spend` uses a tank up. Inside the caller's transaction; every refusal comes before the Action. */
+  boost(campaignId: string, id: string, spend: (item: string) => void): CombatantView {
+    const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
+    const { combatants, round, active_combatant_id: active } = this.getActive(campaignId)!;
+    const view = combatants.find((c) => c.id === id)!;
+    if (!view.driving) throw new ConflictError(DRIVING_ERRORS.NOT_DRIVING);
+    const ride = this.vehicleRow(campaignId, view.driving.item);
+    if (!ride?.vehicle?.item) throw new ConflictError(KIT_ERRORS.NO_NOS);
+    if (round !== null && active !== id) throw new ConflictError(KIT_ERRORS.NOT_THEIR_TURN);
+    if (!ride.vehicle.moving) throw new ConflictError(KIT_ERRORS.STANDS);
+    if (!view.can_move) throw new ConflictError(KIT_ERRORS.NO_MOVE);
+    if (isBoosted(ride.vehicle, round, active)) throw new ConflictError(KIT_ERRORS.BOOSTED);
+    spend(ride.vehicle.item);
+    this.useAction(campaignId, row);
+    const of = this.requireCombatantRow(campaignId, ride.id);
+    this.writeConditions(of, { vehicle: { ...readConditions(of.conditions).vehicle!, boosted: { round: round ?? 0, by: id } } });
+    return this.getCombatant(campaignId, row.encounter_id, id);
   }
 
   /** An NPC's weapon or shield goes into somebody else's hands, or back into their own. */

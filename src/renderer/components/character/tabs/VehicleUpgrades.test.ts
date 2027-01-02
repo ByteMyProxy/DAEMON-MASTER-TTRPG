@@ -11,6 +11,7 @@ import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { canLeave, salePrice, saleTitle } from '@shared/rules/selling';
 import { UPGRADE_ERRORS } from '@shared/data/vehicleUpgrades';
 import { DEFENCE_ROWS } from '@shared/data/__fixtures__/vehicleDefences';
+import { DRIVING_ROWS } from '@shared/data/__fixtures__/drivingUpgrades';
 import { GUN_ROWS, GUN_WEAPONS } from '@shared/data/__fixtures__/vehicleWeapons';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -187,4 +188,21 @@ describe('the weapons of a vehicle (#594)', () => {
     expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/gift', { weapon: 'Tin Coil' });
     expect(button('Tin Coil')).toBeUndefined();
   });
+});
+
+it('#595: tanks and strips that are ready, and a reload with the spares', async () => {
+  setCatalogSnapshot({ vehicles: [CAR], economy: DRIVING_ROWS } as never);
+  const send = post();
+  const car = row('v', 'vehicles', 'Tin Groundcar');
+  const on = (id: string, name: string, data: object = {}) => row(id, 'gear', name, { on_vehicle: 'v', ...data });
+  const fitted = [car, on('a', 'Whoosh Tank', { nos_hours: 7 }), on('b', 'Whoosh Tank'), on('c', 'Tack Rope', { strip_used: true }), on('d', 'Tack Rope'), on('e', 'Big Shovel'), on('f', 'Brain Cable')];
+  await show(fitted, line(car, solo));
+  expect(container.textContent).toContain('NOS: 1 of 2 tanks full; the next one in 7 h.');
+  expect(container.textContent).toContain('Spike strips: 1 of 2 in place, 0 spare.');
+  expect(container.textContent).toContain('its plow spares it and everybody in it');
+  expect(button('Reload strips')!.disabled).toBe(true);
+  await show([...fitted, { ...row('s', 'gear', 'Spare Spike Strip (Tack Rope)'), quantity: 3 }, row('g', 'gear', 'Spare Spike Strip (Tack Rope)', { dropped: true })], line(car, solo));
+  expect(container.textContent).toContain('3 spare');
+  await click('Reload strips');
+  expect(send).toHaveBeenCalledWith('/api/inventory/c/vehicles/v/strips', {});
 });

@@ -15,6 +15,7 @@ import type { Vehicle } from '@shared/types/gamedata';
 import { useGmControlledSheet } from '../GmControl';
 import { readVehicleWeapon, type Facing } from '@shared/data/vehicleWeapons';
 import { VehicleGuns } from './VehicleGuns';
+import { VehicleKitLine } from './VehicleKitLine';
 import { SELECT, useChange } from './vehicleChange';
 
 interface VehicleUpgradeLineProps { campaignId?: string; vehicle: InventoryItem; entry: Vehicle | undefined; character: CyberpunkCharacter; disabled?: boolean }
@@ -42,6 +43,7 @@ export function VehicleUpgradeLine({ campaignId, vehicle, entry, character, disa
     ...(seats === null ? [] : [`${seats} seat${seats === 1 ? '' : 's'}`]), ...(effects.tow_tons === null ? [] : [`tows up to ${effects.tow_tons} tons`]),
     ...(effects.sp > 0 ? [`SP ${effects.sp} on the body, not on the glass`] : []), ...(effects.glass === null ? [] : [`bulletproof glass, HP ${effects.glass} per window${damaged ? ` (${damaged})` : ''}`]),
     ...(effects.lock === null ? [] : [`opens only to its key or a DV${effects.lock.dv} Electronics/Security Tech Check`]),
+    ...(effects.plow ? ['its plow spares it and everybody in it when it rams with the front'] : []), ...(effects.steering ? ['whoever drives it by Interface Plugs, with REF 8, dodges for everybody on it'] : []),
   ];
   const data = parseJsonObject(vehicle.item_data);
   const switches: { what: VehicleSwitch; on: boolean; label: string }[] = [
@@ -99,6 +101,7 @@ export function VehicleUpgradeLine({ campaignId, vehicle, entry, character, disa
         </div>
       )}
       {error && <span role="alert" className="text-danger">{error}</span>}
+      <VehicleKitLine vehicle={vehicle} disabled={disabled} />
       <VehicleGuns campaignId={campaignId} vehicle={vehicle} character={character} disabled={disabled} />
     </div>
   );

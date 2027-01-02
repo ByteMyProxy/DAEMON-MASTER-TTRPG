@@ -9,7 +9,7 @@ import { useCombatStore } from '@/state/combatStore';
 import { canJumpAside, COVER_HP_MAX, RAM_ERRORS, ramKind, ramProblem, ramText } from '@shared/combat/ramming';
 import { unseenOf } from '@shared/combat/ambush';
 import { withLegsOut } from '@shared/combat/injuryEffects';
-import { vehicleKey } from '@shared/combat/vehicleTarget';
+import { isBoosted, vehicleKey } from '@shared/combat/vehicleTarget';
 import type { CombatantView, CombatStatus, EncounterView, RamResult } from '@shared/types/combat';
 import { ActionBar, GoButton } from './ActionFrame';
 import { Chips } from './Chips';
@@ -45,9 +45,9 @@ function OnTop({ campaignId, climb, done }: { campaignId: string; climb: NonNull
   );
 }
 
-const send = (campaignId: string, vehicle: CombatantView, at: CombatantView | number, more: { dodge?: boolean; lost?: boolean }) =>
+const send = (campaignId: string, vehicle: CombatantView, at: CombatantView | number, more: { dodge?: boolean; lost?: boolean; front?: boolean }) =>
   apiClient.post<RamResult>('/api/game/ram', {
-    campaign_id: campaignId, vehicle_id: vehicle.id, ...(typeof at === 'number' ? { cover_hp: at } : { target_id: at.id }), ...(more.dodge ? { dodge: true } : {}), ...(more.lost ? { lost_control: true } : {}),
+    campaign_id: campaignId, vehicle_id: vehicle.id, ...(typeof at === 'number' ? { cover_hp: at } : { target_id: at.id }), ...(more.dodge ? { dodge: true } : {}), ...(more.lost ? { lost_control: true } : {}), ...(more.front ? { front: true } : {}),
   });
 
 function Dodge({ name, checked, onChange }: { name: string; checked: boolean; onChange: (on: boolean) => void }) {
@@ -59,6 +59,19 @@ function Dodge({ name, checked, onChange }: { name: string; checked: boolean; on
   );
 }
 
+/** #595: which side it hits with is the table's word; asked only with a plow. */
+function Front({ encounter, vehicle, checked, onChange }: { encounter: EncounterView; vehicle: CombatantView; checked: boolean; onChange: (on: boolean) => void }) {
+  const plow = vehicle.vehicle?.kit?.plow;
+  if (!plow) return null;
+  const boosted = plow.extra !== undefined && isBoosted(vehicle.vehicle, encounter.round, encounter.active_combatant_id);
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      {`With its front: the plow spares ${vehicle.name} and everybody in it${boosted ? `, and NOS adds ${plow.extra} damage` : ''}`}
+    </label>
+  );
+}
+
 /** The card of whoever drives: the board's target, or a piece of cover. */
 export function RamAction({ campaignId, encounter, status, actor, target, out, gm, busy, run }: MoreProps) {
   const id = useId();
@@ -66,6 +79,7 @@ export function RamAction({ campaignId, encounter, status, actor, target, out, g
   const [hp, setHp] = useState('');
   const [stays, setStays] = useState('');
   const [climb, setClimb] = useState<Climb>(null);
+  const [front, setFront] = useState(true); // #595
   const vehicle = encounter.combatants.find((c) => c.vehicle && vehicleKey(c) === actor.driving?.item);
   if (!vehicle) return <p className="text-sm" role="status">{actor.driving?.name ?? 'The vehicle'} is not on the board: add it to the fight first.</p>;
   const cover = coverHp(hp);
@@ -74,7 +88,7 @@ export function RamAction({ campaignId, encounter, status, actor, target, out, g
   const canJump = what === 'target' && target !== undefined && canDodge(target, status, encounter);
   const dodge = canJump && stays !== target.id;
   const go = () => run(async () => {
-    const result = await send(campaignId, vehicle, at!, { dodge });
+    const result = await send(campaignId, vehicle, at!, { dodge, front: front && vehicle.vehicle?.kit?.plow !== undefined });
     setClimb(climbOf(result));
     return { text: ramText(result) };
   });
@@ -91,6 +105,7 @@ export function RamAction({ campaignId, encounter, status, actor, target, out, g
         </div>
       )}
       {canJump && <Dodge name={target.name} checked={dodge} onChange={(on) => setStays(on ? '' : target.id)} />}
+      <Front encounter={encounter} vehicle={vehicle} checked={front} onChange={setFront} />
       {climb && <OnTop campaignId={campaignId} climb={climb} done={() => setClimb(null)} />}
       <p className="text-xs text-muted-foreground">No Action: it is part of the movement. The same damage goes to both, and everybody in the crash suffers a Critical Injury. What hits something out of control is in the details of the vehicle.</p>
     </>
@@ -105,6 +120,7 @@ export function OutOfControl({ campaignId, encounter, vehicle }: { campaignId: s
   const [hp, setHp] = useState('');
   const [stays, setStays] = useState(''); // said for one person, never for the next
   const [climb, setClimb] = useState<Climb>(null);
+  const [front, setFront] = useState(true); // #595
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const driver = driverOf(encounter, vehicle);
@@ -119,7 +135,7 @@ export function OutOfControl({ campaignId, encounter, vehicle }: { campaignId: s
     setError('');
     const { setLastResult, refreshFight, logFor } = useCombatStore.getState();
     try {
-      const result = await send(campaignId, vehicle, at, { dodge: canJump && stays !== target.id, lost: true });
+      const result = await send(campaignId, vehicle, at, { dodge: canJump && stays !== target.id, lost: true, front: front && vehicle.vehicle?.kit?.plow !== undefined });
       setLastResult(null, ramText(result), campaignId, logFor ?? undefined);
       setClimb(climbOf(result));
       setChosen('');
@@ -147,6 +163,7 @@ export function OutOfControl({ campaignId, encounter, vehicle }: { campaignId: s
             <Button size="sm" variant="outline" disabled={busy || chosen === ''} onClick={() => void hit()}>Hits it</Button>
           </div>
           {canJump && <Dodge name={target.name} checked={stays !== target.id} onChange={(on) => setStays(on ? '' : target.id)} />}
+          <Front encounter={encounter} vehicle={vehicle} checked={front} onChange={setFront} />
         </>
       )}
       {climb && <OnTop campaignId={campaignId} climb={climb} done={() => setClimb(null)} />}

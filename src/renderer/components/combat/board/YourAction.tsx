@@ -33,7 +33,7 @@ import { knownMoves } from '@/lib/specialMoves';
 import {
   AREA_LABELS, ATTACK_KIND_LABELS, aimEffect, aimText, attackBody, attackBonusLine, smartgunText, attackStatName, blastBody,
   bodyDamageDice, currentPair, effectiveStatLine, heldItems, legacyWeaponFacts, npcAttackLine, npcWeaponFor,
-  targetDodges, weaponAttackSkill, weaponChoices, weaponSkillNotice, weaponWays,
+  canAvoid, weaponAttackSkill, weaponChoices, weaponSkillNotice, weaponWays,
 } from '@/pages/combatHelpers';
 import { bonusesFor, type BonusMode } from '@shared/data/attackBonus';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -315,7 +315,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const filled = weaponFacts?.filling !== undefined && filledOf === weaponOf;
   const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || (!usesBody && weaponFacts?.no_damage ? (filled ? 'none, a hit takes SP off the armor' : 'none, the GM says what a hit does') : '—');
   const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : byRow ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
-  const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses, status); // #528: nobody dodges what they do not sense
+  const dodges = (c: CombatantView) => canAvoid(c, attacker, isUnseen(encounter, c.id), live, defenses, status); // #528: nobody dodges what they do not sense
   const surprised = !wide && isUnseen(encounter, target?.id);
   const canDodge = !wide && usesRange(activeKind) && target !== undefined && dodges(target);
   const dodge = canDodge && avoid === 'dodge';

@@ -4,7 +4,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { AreaTargets } from '@/components/combat/AreaTargets';
 import { apiClient } from '@/lib/api';
 import { areaLogText, areaTargets, coverProblem, NOBODY, type AreaPick } from '@/lib/fireModes';
-import { targetDodges } from '@/pages/combatHelpers';
+import { canAvoid } from '@/pages/combatHelpers';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -29,9 +29,10 @@ export function PlaceBlast({ campaignId, encounter, onPlaced }: PlaceBlastProps)
   if (!encounter || !blast) return null;
 
   const unseen = blast.unseen ?? []; // #528: they did not sense it coming
-  const live = encounter.combatants.filter((c) => !c.defeated).map((c) => (unseen.includes(c.id) ? { ...c, shield: null } : c));
+  const live = encounter.combatants.filter((c) => !c.defeated).map((c) => (unseen.includes(c.id) ? { ...c, shield: null } : c))
+    .map((c) => (c.steered_by && unseen.includes(c.steered_by.id) ? { ...c, steered_by: undefined } : c)); // #595: nor does their driver swerve then
   const pick = area.of === blast.id ? area.pick : NOBODY;
-  const canDodge = (c: (typeof live)[number]) => !unseen.includes(c.id) && targetDodges(c, live, defenses, own);
+  const canDodge = (c: (typeof live)[number]) => canAvoid(c, encounter.combatants.find((a) => a.id === blast.attacker_id), unseen.includes(c.id), live, defenses, own);
   const problem = coverProblem(pick, live);
   const targets = areaTargets(pick, live, canDodge);
   const place = async () => {

@@ -32,6 +32,8 @@ import { FLASH_ERRORS, readFlashRequest } from '../../shared/rules/drugEffects.j
 import { DRUG_ERRORS, readDrugOver, readDrugRequest } from '../../shared/rules/streetDrugs.js';
 import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
 import { FALL_ERRORS, readFallRequest } from '../../shared/combat/falling.js';
+import { KIT_ERRORS } from '../../shared/data/vehicleKit.js';
+import { readStripRequest, STRIP_ERRORS } from '../../shared/combat/spikeStrip.js';
 import { RAM_ERRORS, readRamRequest } from '../../shared/combat/ramming.js';
 import { HAZARD_ERRORS, readHazardRequest } from '../../shared/combat/hazards.js';
 import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
@@ -847,6 +849,29 @@ router.post('/ram', async (req: Request, res: Response, next: NextFunction) => {
     if (!request) throw new ValidationError(RAM_ERRORS.INVALID);
     const svc = (req as ServiceRequest).services;
     const result = await svc.netrunningService.ram(campaignId, request);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
+// #595 (Core PDF p.165): a tank of NOS, the driver's Action for one more Move Action.
+router.post('/encounter/:campaignId/combatants/:combatantId/nos', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    if (Object.keys((req.body ?? {}) as object).length > 0) throw new ValidationError(KIT_ERRORS.INVALID);
+    res.json({ combatant: await rowAction(svc, campaignId, combatantId, () => svc.combatService.useNos(campaignId, combatantId)) });
+  } catch (error) { next(error); }
+});
+
+// #595 (Core PDF p.166): a spike strip behind the vehicle, the driver's Action. The server rolls for every driver who follows.
+router.post('/spike-strip', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readStripRequest(req.body);
+    if (!request) throw new ValidationError(STRIP_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const result = await rowAction(svc, campaignId, request.driver, () => svc.combatService.laySpikes(campaignId, request));
     res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
 });

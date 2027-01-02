@@ -354,6 +354,8 @@ export interface CombatantView {
   glass?: GlassView;
   /** #591: on top of it, not in it. Only with `aboard`. */
   outside?: true;
+  /** #595: whoever drives the bike they are, or are on, can dodge for them. */
+  steered_by?: { id: string; name: string };
   /** #589: the vehicle they drive: its MOVE is theirs. */
   driving?: Driving;
   /** #589: placed on top of the Initiative Queue. */
@@ -443,6 +445,8 @@ export interface DefenseResolution {
   combat_number?: true;
   /** #468: derived terms applied to the defender's pool (request terms never apply here). */
   applied_modifiers?: RollModifier[];
+  /** #595: who dodged for the target: the driver of the bike. */
+  steered_by?: string;
   /** #470: the worst worn-armor penalty already applied to a player defender's DEX (absent for an NPC). */
   armor_penalty?: number;
 }
@@ -493,7 +497,7 @@ export interface RamHit {
   damage?: DamageBreakdown;
   injury?: ActiveCriticalInjury;
   /** Why the injury did not come. */
-  spared?: 'has_it' | 'stasis';
+  spared?: 'has_it' | 'stasis' | 'plow';
   /** #540: what they are in took it. */
   device?: ShieldInterposeResult;
   dropped_by_injury?: string[];
@@ -509,11 +513,24 @@ export interface RamResult {
   dodge?: FallCheck;
   /** The one roll of the damage, for both sides. */
   rolled?: number;
+  /** #595: the own vehicle took nothing; `boost`: what of the roll is from NOS. */
+  plow?: true;
+  boost?: number;
   hits: RamHit[];
   cover?: { hp: number; left: number };
   goes_on: boolean;
   /** Somebody on foot with HP left may be on top of the vehicle now. */
   may_be_on_top?: true;
+}
+
+/** #595: `POST /api/game/spike-strip`. `left`: strips that are still in place, and the SDP of a vehicle that drove over it. */
+export interface SpikeResult {
+  driver: string;
+  vehicle: string;
+  skill: string;
+  dv: number;
+  left: number;
+  targets: { id: string; name: string; driver: string; check: { total: number; passed: boolean; applied_modifiers?: RollModifier[] }; rolled?: number; damage?: DamageBreakdown; left: number }[];
 }
 
 /** #540: a Cryopump or Cryotank of the character's. */
