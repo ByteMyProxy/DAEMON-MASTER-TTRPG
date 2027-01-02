@@ -338,7 +338,7 @@ function BoardAction({ campaignId, encounter, actor, card, out, gm, used, busy, 
     return (
       <>
         <Bar label={`Get out of ${inside.name}`} why={firstOf(out, gm, sentence(card?.problem))} busy={busy} onClick={() => void leave()} />
-        <Hint>No Action: it is part of their movement. {actor.glass ? 'The bulletproof glass takes the hits at them.' : 'Ordinary glass is no cover, so inside they are hit and dodge like on foot.'}</Hint>
+        <Hint>No Action: it is part of their movement. {`${actor.glass ? 'The bulletproof glass takes the hits at them.' : 'Ordinary glass is no cover, so inside they are hit like on foot.'}${actor.steered_by ? ` ${actor.steered_by.name} dodges for everybody on it.` : ''}`}</Hint>
       </>
     );
   }
@@ -354,7 +354,7 @@ function BoardAction({ campaignId, encounter, actor, card, out, gm, used, busy, 
       <Bar label={`Get into ${vehicle.name} (Action)`} why={firstOf(out, gm, sentence(vehicle.problem), used)} busy={busy} onClick={() => void enter()} />
       <Chips id="more-board-label" label="Vehicle" columns="grid-cols-3" value={vehicle.id} onChange={setChosen} chips={all.map((v) => ({ value: v.id, label: v.name, sub: v.problem }))} />
       {inside && <div><Button size="sm" variant="outline" disabled={busy || out !== ''} onClick={() => void leave()}>Get off {inside.name} (no Action)</Button></div>}
-      <Hint>{`Starting it is an Action of its own. ${encounter.combatants.find((c) => c.id === vehicle.id)?.vehicle?.glass ? 'Its bulletproof glass takes the hits at whoever is inside.' : 'Ordinary glass is no cover: inside they are hit and dodge like on foot.'}`}</Hint>
+      <Hint>{`Starting it is an Action of its own. ${encounter.combatants.find((c) => c.id === vehicle.id)?.vehicle?.glass ? 'Its bulletproof glass takes the hits at whoever is inside.' : 'Ordinary glass is no cover: inside they are hit like on foot.'}`}</Hint>
     </>
   );
 }

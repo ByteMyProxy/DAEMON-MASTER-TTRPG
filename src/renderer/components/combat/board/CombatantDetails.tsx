@@ -176,7 +176,7 @@ function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: s
   const eject = async (id: string, rotor: boolean) => {
     const { setLastResult, refreshFight } = useCombatStore.getState();
     try {
-      setLastResult(null, ejectText(await apiClient.post<EjectResult>(`/api/game/encounter/${campaignId}/combatants/${id}/eject`, rotor ? { rotor } : {})), campaignId, encounter.id);
+      setLastResult(null, ejectText(await apiClient.post<EjectResult>(`/api/game/encounter/${campaignId}/combatants/${encodeURIComponent(id)}/eject`, rotor ? { rotor } : {})), campaignId, encounter.id);
     } finally {
       await refreshFight(campaignId);
     }

@@ -410,7 +410,7 @@ router.post('/:characterId/vehicles/:inventoryId/mount', async (req: Request, re
     const campaignId = svc.inventoryService.campaignOf(characterId);
     const worker = await workerOf(svc, characterId, campaignId, combatant_id);
     const gun = { item: inventoryId, seat: 'passenger' } as const;
-    const act = () => svc.inventoryService.mountWeapon(characterId, inventoryId, mount_id, weapon_id);
+    const act = () => svc.inventoryService.mountWeapon(characterId, inventoryId, mount_id, weapon_id, worker !== null);
     if (campaignId === null) { res.json(act()); return; }
     if (worker !== null) { res.json(await svc.combatService.workAs(campaignId, worker, () => gun, act)); return; }
     res.json(await svc.netrunningService.ownAction(campaignId, () => {

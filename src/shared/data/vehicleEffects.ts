@@ -6,6 +6,7 @@ import type { EconomyRow, VehicleUpgradeRow } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { diceText, readDice, type Dice } from '../combat/hazards.js';
 import { CATALOG_VALIDATORS, VEHICLE_LIMITS } from './catalogGuards.js';
+import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
 import { priceCategoryForCost } from './priceCategory.js';
 import { roomsOf } from './vehicles.js';
 import { MAX_PER_VEHICLE, isUpgradeRow, upgradeKey, upgradeOf, upgradesOn, type UpgradeItem } from './vehicleUpgrades.js';
@@ -102,7 +103,7 @@ export const vehicleEffects = (vehicleId: string, rows: readonly UpgradeItem[], 
 
 const spareName = (upgrade: string): string => `Spare Spike Strip (${upgrade})`;
 /** #595: a spare strip for this upgrade. */
-export const isSpareFor = (row: { item_category: string; item_key: string }, upgrade: string): boolean => row.item_category === 'gear' && row.item_key.toLowerCase() === upgradeKey(spareName(upgrade));
+export const isSpareFor = (row: { item_category: string; item_key: string }, upgrade: string): boolean => row.item_category === 'gear' && canon(row.item_key) === upgradeKey(spareName(upgrade));
 /** #595: the spare strips to buy, one row for every upgrade whose text prints their price. */
 export function spareStripRows(economy: readonly unknown[], gear: readonly unknown[]): Record<string, unknown>[] {
   const taken = new Set(gear.map((g) => ownValue(asObject(g), 'name')).flatMap((n) => (typeof n === 'string' ? [upgradeKey(n)] : [])));

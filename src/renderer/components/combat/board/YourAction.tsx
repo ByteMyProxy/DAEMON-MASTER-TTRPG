@@ -43,7 +43,7 @@ import { useNetrunningStore } from '@/state/netrunningStore';
 import { DYING_ERRORS } from '@shared/combat/dying';
 import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
-import { VEHICLE_TARGET_ERRORS, glassBetween, ridersOf } from '@shared/combat/vehicleTarget';
+import { VEHICLE_TARGET_ERRORS, glassBetween, ridersOf, steers } from '@shared/combat/vehicleTarget';
 import { ATTACK_AREAS, areaProblem, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
@@ -351,7 +351,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const inStasis = target?.stasis ?? null; // #540
   const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.kind === 'player' ? withLegsOut(target.critical_injuries, status?.legs_out) : target.critical_injuries); // #533, #601
   const vehicle = target?.vehicle !== undefined; // #590: it cannot dodge, and a Melee Attack lands but for the weak point of a moving one
-  const helpless = target?.unconscious === true || lamed || vehicle || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
+  const steered = target !== undefined && steers(target, attacker); // #595: whoever drives the bike dodges for it and everybody on it
+  const helpless = !steered && (target?.unconscious === true || lamed || vehicle || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined)))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind, byRow) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}, attacker?.driving) : '';
@@ -880,18 +881,19 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {isPlayerAttacker && activeKind === 'ranged' && !suppress && invWeapon?.smartgun && !invWeapon.connection_problem && <p role="status">{smartgunText(invWeapon.smartgun)}</p>}
           {isPlayerAttacker && attacker?.grapple && <p role="status">In a Grapple: {GRAPPLE_PENALTY} to the attack.</p>}
           {!byRow && attacker?.grapple && !usesBody && !npcWeapon && <p role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
-          {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge, no shield{closeUp ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!byRow && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
+          {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge{steered ? ' of their own' : ''}, no shield{closeUp && !steered ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!byRow && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
           {isPlayerAttacker && needsSkillChoice && <p role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>}
           {suppress && targets.some((c) => shieldUp(c.shield)) && <p role="status">{SHIELD_ERRORS.BEHIND}.</p>}
-          {isAimed(location) && <p>Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target)}</p>}
+          {isAimed(location) && <p>Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target, attacker)}</p>}
           {burst && <p>{FIRE_ERRORS.AIMED}. A hit does 2d6, times how far it beats the DV (at most x{weaponFacts?.autofire}).</p>}
           {shells && <p>A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
           {suppress && <p>REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
           {blast && <p>Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
-          {vehicle && <p role="status">A vehicle cannot dodge{closeUp && !(location === 'weak_point' && target?.vehicle?.moving) ? ': a Melee Attack lands' : ''}. {ridersOf(target!.id, live).length > 0 ? 'Who is inside is a target of their own.' : ''}</p>}
-          {lamed && !surprised && <p role="status">An injury keeps {target?.name} from dodging{closeUp ? ': a Melee Attack lands' : ''}.</p>}
+          {vehicle && <p role="status">{steered ? '' : `A vehicle cannot dodge${closeUp && !(location === 'weak_point' && target?.vehicle?.moving) ? ': a Melee Attack lands' : ''}. `}{ridersOf(target!.id, live).length > 0 ? 'Who is inside is a target of their own.' : ''}</p>}
+          {lamed && !surprised && !steered && <p role="status">An injury keeps {target?.name} from dodging{closeUp ? ': a Melee Attack lands' : ''}.</p>}
           {inStasis && <p>In stasis: the {inStasis.name} (HP {inStasis.hp}/{inStasis.max}) takes the hit.</p>}
-          {closeUp && !interpose && !surprised && !helpless && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}
+          {steered && !interpose && <p role="status">{target?.steered_by?.name} steers the bike and dodges for everybody on it{closeUp ? ': DEX + Evasion + 1d10, ties go to them' : ''}.</p>}
+          {closeUp && !interpose && !surprised && !helpless && !steered && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}
           {(activeKind === 'melee' || activeKind === 'martial_arts') && <p>Melee Weapon and Martial Arts attacks ignore half the target&apos;s SP (rounded up).</p>}
         </div>
       )}

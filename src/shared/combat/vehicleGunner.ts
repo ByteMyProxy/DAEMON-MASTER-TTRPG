@@ -19,7 +19,7 @@ export const GUNNER_ERRORS = {
 /** `item`: the inventory row of the vehicle. */
 export interface GunPlace { item: string; seat: GunSeat }
 type Who = Pick<CombatantView, 'id' | 'aboard' | 'outside' | 'driving'>;
-type Ride = Pick<CombatantView, 'id' | 'vehicle' | 'hp' | 'defeated'>;
+type Ride = Pick<CombatantView, 'id' | 'vehicle' | 'hp' | 'defeated' | 'driving'>;
 
 const rideOf = <T extends Ride>({ item }: GunPlace, all: readonly T[]): T | undefined => all.find((c) => c.vehicle && vehicleKey(c) === item);
 
@@ -33,11 +33,12 @@ export function seatProblem(gun: GunPlace, who: Who, all: readonly Ride[]): stri
   return !drives && who.aboard === ride.id && !who.outside ? null : GUNNER_ERRORS.PASSENGER;
 }
 
-/** Why they cannot reload it, or put a weapon on the mount or take one off, or null. A vehicle that is not in the fight stands still; `inside`: they have to be in it all the same. */
+/** Why they cannot reload it, or put a weapon on the mount or take one off, or null. A vehicle without a row in the fight (the board was full) moves while somebody drives it; `inside`: they have to be in it all the same. */
 export function workProblem(gun: GunPlace, who: Who, all: readonly Ride[], inside = false): string | null {
   const ride = rideOf(gun, all);
-  const moving = ride?.vehicle?.moving === true;
+  const moving = ride ? ride.vehicle?.moving === true : all.some((c) => c.driving?.item === gun.item);
   if (gun.seat === 'driver' && moving) return GUNNER_ERRORS.MOVING;
+  if (moving && who.driving?.item === gun.item) return GUNNER_ERRORS.DRIVES;
   if ((inside || moving) && (ride === undefined || who.aboard !== ride.id || who.outside)) return GUNNER_ERRORS.INSIDE;
-  return moving && who.driving?.item === gun.item ? GUNNER_ERRORS.DRIVES : null;
+  return null;
 }

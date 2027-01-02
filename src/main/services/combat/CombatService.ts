@@ -3624,7 +3624,7 @@ export class CombatService {
     const swerving = new Set(targets.flatMap(({ id, dodge }) => (dodge ? [steerers.get(id)?.bike] : [])));
     return targets.map((asked) => {
       const steerer = steerers.get(asked.id) ?? null;
-      const target: AreaTarget = steerer && swerving.has(steerer.bike) ? { id: asked.id, dodge: true } : asked;
+      const target: AreaTarget = steerer && swerving.has(steerer.bike) ? { id: asked.id, dodge: true, ...(asked.no_glass ? { no_glass: true } : {}) } : asked; // an open window is the table's word, no defense
       const { id, dodge, cover_hp, interpose, no_glass } = target;
       const view = this.encounters.getCombatant(campaignId, encounterId, id);
       CombatService.liveOrThrow(view);
@@ -5210,6 +5210,7 @@ export class CombatService {
    * Synchronous, inside the caller's transaction.
    */
   eject(campaignId: string, state: WorldState, id: string, rotor: boolean, rng?: RngFn): EjectResult {
+    this.encounters.assertNoReaction(campaignId); // #787
     const view = this.inFight(campaignId, id);
     if (view.kind === 'player') this.assertAlive(state);
     if (view.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);

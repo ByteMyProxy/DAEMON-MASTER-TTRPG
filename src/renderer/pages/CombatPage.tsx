@@ -109,7 +109,7 @@ export function CombatPage() {
   const name = activeCharacter?.name ?? 'Player';
   const again = () => refreshFight(campaignId);
   const fight = `${campaignId}/${encounter?.id ?? ''}`;
-  const care = <CarePanel campaignId={campaignId} characterName={name} status={status} setLastResult={setLastResult} refreshFight={refreshFight} />;
+  const care = <CarePanel key={campaignId} campaignId={campaignId} characterName={name} status={status} setLastResult={setLastResult} refreshFight={refreshFight} />;
   /** Whoever touches a control sets up the next Action; moving the focus does not. */
   const settingUp = (e: SyntheticEvent) => { if ((e.target as Element).closest?.(CONTROLS)) markLastOld(); };
 

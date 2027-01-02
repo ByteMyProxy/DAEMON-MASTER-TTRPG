@@ -27,6 +27,13 @@ describe('reloadAndSync (#253)', () => {
       .toBeLessThan(d.vectorService.syncGameData.mock.invocationCallOrder[0]);
   });
 
+  it('gear is indexed again with what its derived rows come from, and its failure is not the caller\'s (#596)', async () => {
+    const sync = vi.fn((c: string) => (c === 'gear' ? Promise.reject(new Error('down')) : Promise.resolve({ status: 'synced', synced: [c], failed: [] })));
+    const d = deps(sync as never);
+    for (const c of ['economy', 'weapons', 'armor']) expect(await reloadAndSync(d as never, c)).toMatchObject({ synced: [c] });
+    expect(d.vectorService.syncGameData.mock.calls.map((c: unknown[]) => c[0])).toEqual(['economy', 'gear', 'weapons', 'gear', 'armor']);
+  });
+
   it('never rejects: a rejecting sync resolves a failed report', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const d = deps(() => Promise.reject(new Error('boom /secret')));

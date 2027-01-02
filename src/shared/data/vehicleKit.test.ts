@@ -36,6 +36,7 @@ it('spare strips: one row per upgrade with a price, never over a name that is ta
   expect(spareStripRows([...DRIVING_ROWS, ...DRIVING_ROWS], [])).toHaveLength(1);
   const key = 'gear:spare spike strip (tack rope)';
   expect([isSpareFor({ item_category: 'gear', item_key: key }, 'Tack Rope'), isSpareFor({ item_category: 'weapons', item_key: key }, 'Tack Rope'), isSpareFor({ item_category: 'gear', item_key: `unpriced:${key}` }, 'Tack Rope')]).toEqual([true, false, false]);
+  expect(isSpareFor({ item_category: 'gear', item_key: 'gear:Spare Spike Strip (Tack Rope ®)' }, 'Tack Rope®')).toBe(true);
 });
 
 describe('what is stored', () => {

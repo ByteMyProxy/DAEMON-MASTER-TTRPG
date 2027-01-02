@@ -11,8 +11,6 @@ import { VEHICLE_LIMITS } from '../data/catalogGuards.js';
 export interface Driving { item: string; name: string; move: number; plugs?: true }
 
 export const DRIVING_ERRORS = {
-  VEHICLE: 'inventory_id must name a vehicle of the character',
-  PLUGS: 'plugs must be true or false',
   NO_MOVE: 'The combat MOVE of this vehicle is not in the catalog: import its book or extract it again',
   ALREADY: 'They are driving already',
   TAKEN: 'Somebody else is driving it',
