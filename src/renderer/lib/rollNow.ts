@@ -15,7 +15,8 @@ import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
 import type { CyberpunkCharacter } from '@shared/types/character';
-import { roleAbilityName } from '@shared/types/character';
+import { hasRoleCheck, roleAbilityName } from '@shared/types/character';
+import { ROLE_RANK_ERRORS } from '@shared/rules/roleRanks';
 import { isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import { withChipSkills } from '@shared/data/chipGear';
@@ -33,6 +34,8 @@ export const ROLL_NOW_ERRORS = {
   UNSUPPORTED_DICE: 'Roll request uses dice the app does not roll',
   WHICH_SPECIALTY: 'The character has several specialties of this skill; the GM has to name one',
   OPPOSED_CHECK: 'Roll request names no STAT or skill for the player\'s side',
+  NO_ROLE_CHECK: 'This Role Ability is not rolled as a check of its own',
+  NO_ROLE_RANK: ROLE_RANK_ERRORS.NOT_SET,
   NO_CHARACTER: 'No character in this campaign',
   NO_CAMPAIGN: 'Open a campaign to roll a skill check',
   FAILED: 'Roll failed',
@@ -66,9 +69,11 @@ export function gmStatNote(gmStat: CprStat, linked: CprStat): string {
   return `GM named ${gmStat}; rolled with the linked STAT ${linked}`;
 }
 
-function roleRank(char: RollNowCharacter, skill: string): number | undefined {
+/** The rank for the character's own Role Ability, why it is not rolled (#501), or undefined for any other skill. */
+function roleRank(char: RollNowCharacter, skill: string): number | string | undefined {
   if (roleAbilityName(char.role)?.toLowerCase() !== skill.trim().toLowerCase()) return undefined;
-  return isLevel(char.role_ability_rank) ? char.role_ability_rank : undefined;
+  if (!hasRoleCheck(char.role)) return ROLL_NOW_ERRORS.NO_ROLE_CHECK;
+  return isLevel(char.role_ability_rank) ? char.role_ability_rank : ROLL_NOW_ERRORS.NO_ROLE_RANK;
 }
 
 /** The person a request is rolled against: not on a Death Save, nor for a NET ability, whose contests have their own resolver (the server refuses the pair). */
@@ -123,6 +128,7 @@ export function planRollNow(
   }
 
   const rank = roleRank(char, skillName);
+  if (typeof rank === 'string') return { kind: 'refused', error: rank };
   if (rank !== undefined) {
     return check({ kind: 'role' as const, label, rank, modifiers, ...(netAbility ? { ability: netAbility } : {}) });
   }

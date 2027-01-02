@@ -36,7 +36,7 @@ import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { BEAT_LIMITS, readStoredChart } from '../../shared/rules/beatChart.js';
 import { currentLuck } from '../../shared/rules/luck.js';
 import { npcRoleForGM } from '../../shared/data/npcRole.js';
-import { roleAbilityName } from '../../shared/types/character.js';
+import { hasRoleCheck, roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
 import { drugEffects, readDrugged } from '../../shared/combat/doses.js';
@@ -650,6 +650,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...character,
         ...(liveBalance !== null ? { money: liveBalance } : {}),
         role_ability_name: roleAbilityName(character.role),
+        role_ability_check: hasRoleCheck(character.role) ? roleAbilityName(character.role) : undefined, // #501: what the GM can ask a check of
+        role_ranks: undefined,
         // #317: the list as bought at creation; with a character row [WORLD STATE].inventory says what is in the body and works
         // #522: likewise a weapon's rounds, which are in its `magazine` there
         ...(inventoryCharId ? {

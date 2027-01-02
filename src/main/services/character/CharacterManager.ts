@@ -1,7 +1,7 @@
 import { ensurePatronHold } from './patronHold.js';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ConflictError, ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validateCharacterData, formatValidationErrors, MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
@@ -16,6 +16,7 @@ import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.j
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copyRecovery } from '../../../shared/rules/therapy.js';
 import { copyLiving, followRank, readLiving, startingLiving } from '../../../shared/rules/living.js';
+import { copyRoleRanks, currentRank, editedRanks, readRoleRanks, ROLE_RANK_ERRORS, START_RANK, storeRoleRanks, withRank } from '../../../shared/rules/roleRanks.js';
 import { withoutMonths } from '../../../shared/rules/settlement.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
@@ -115,7 +116,13 @@ export class CharacterManager {
     delete input.data.unconscious;
     copyRecovery(input.data, input.data, false);
     // #616: a new character starts with the home and Lifestyle the book gives its Role (none without the rows, #252)
-    if (seedMoney === 'catalog') input.data.living = startingLiving(input.data.role, this.inventoryService.economy());
+    // #501: a new character has as many single gains as its starting rank (FAQ p.2); a copy keeps its own
+    if (seedMoney === 'catalog') delete input.data.role_ranks;
+    copyRoleRanks(input.data, input.data);
+    if (seedMoney === 'catalog') {
+      const rows = this.inventoryService.economy();
+      input.data.living = followRank(startingLiving(input.data.role, rows), input.data, rows);
+    }
     if (!input.data.living) delete input.data.living;
     copyLiving(input.data, input.data, false);
     input.data.living = withoutMonths(input.data).living; // #618: a library character has no calendar
@@ -236,6 +243,10 @@ export class CharacterManager {
       if (Object.hasOwn(stored, field)) next[field] = stored[field];
       else delete next[field];
     }
+    // #501: the record of rank gains is the server's; the rank that was sent is what it has to come to
+    const ranks = editedRanks(stored, input.data.role, input.data.role_ability_rank);
+    if (typeof ranks === 'string') throw new ValidationError(ranks);
+    storeRoleRanks(input.data, ranks);
     // #490: another role leaves the old role's own lifepath results behind.
     if (input.data.role !== existing.data.role && Object.hasOwn(next, 'lifepath_record')) {
       next.lifepath_record = readLifepath(withoutRoleTables(readLifepath(stored.lifepath_record), existing.data.role, input.data.role));
@@ -298,6 +309,27 @@ export class CharacterManager {
       const json = serialized(data);
       this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
         .run(json, new Date().toISOString(), id);
+      return { campaignId: row.campaign_id };
+    })();
+  }
+
+  /**
+   * #501: sets a rank that is missing, or below the start (an older save: PDF p.143), for a library or a campaign
+   * character. One synchronous transaction. `campaignId` is for the route's world-state mirror only.
+   */
+  setStartRank(id: string, rank: number): { campaignId: string | null } {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.db.getDatabase().prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
+        .get(id) as { data: string; campaign_id: string | null } | undefined;
+      const data = row && parseJsonObject(row.data) as CyberpunkCharacter | null;
+      if (!row || !data) throw new NotFoundError('Character');
+      if ((currentRank(data) ?? 0) >= START_RANK) throw new ConflictError(ROLE_RANK_ERRORS.ALREADY_SET);
+      storeRoleRanks(data, withRank(readRoleRanks(data), data.role, rank));
+      if (currentRank(data) !== rank) throw new ValidationError(ROLE_RANK_ERRORS.INVALID); // a damaged row without a Role
+      const living = followRank(readLiving(data.living), data, this.inventoryService.economy());
+      if (living) data.living = living;
+      this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
+        .run(serialized(data), new Date().toISOString(), id);
       return { campaignId: row.campaign_id };
     })();
   }

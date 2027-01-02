@@ -6,6 +6,7 @@ import type { WorldState } from '../../shared/types/session.js';
 import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
 import { IP_AWARD_ERRORS, isIpPlaystyle, isIpStep, type IpAward, type IpPlaystyle } from '../../shared/rules/ipAward.js';
 import type { EconomyRow } from '../../shared/types/gamedata.js';
+import { copyRoleRanks, readRoleRanks, ROLE_RANK_ERRORS, storeRoleRanks, withRank } from '../../shared/rules/roleRanks.js';
 import { followRank, readLiving } from '../../shared/rules/living.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -198,7 +199,7 @@ export class IpService {
     let newBalance = 0;
     // Skill outcome shared with the world-state mirror (canonical stored name, new level, stat for a push).
     let skillUpdate: { name: string; level: number; stat: string } | null = null;
-    let rankUpdate: number | null = null;
+    let raised = false;
 
     this.db.getDatabase().transaction(() => {
       const row = this.db.getDatabase()
@@ -249,15 +250,17 @@ export class IpService {
         }
         charData.skills = skills as CharacterSkill[];
       } else {
-        const rank = charData.role_ability_rank ?? 0;
+        const ranks = readRoleRanks(charData);
+        const current = ranks.at(-1);
+        if (!current) throw new ConflictError(ROLE_RANK_ERRORS.NOT_SET); // #501: never counted from 0
+        const rank = current.gains.length;
         if (rank === MAX_IMPROVEMENT_LEVEL) throw new ValidationError('Role Ability is at maximum rank');
-        if (!isStoredLevel(rank)) throw new ValidationError('Stored level is invalid');
         if (data.role_ability_rank_to !== rank + 1) {
           throw new ValidationError('Role Ability rank must rise from the stored rank to the next rank');
         }
         expected = roleIpCost(rank + 1);
-        rankUpdate = rank + 1;
-        charData.role_ability_rank = rank + 1;
+        raised = true;
+        storeRoleRanks(charData, withRank(ranks, current.role, rank + 1));
         const living = followRank(readLiving(charData.living), charData, this.economy());
         if (living) charData.living = living;
       }
@@ -297,11 +300,12 @@ export class IpService {
         }
         state.character.skills = skills as CharacterSkill[];
       }
-      if (rankUpdate !== null) {
-        state.character.role_ability_rank = rankUpdate;
+      if (raised) {
         // As it is now: a month may have been settled while this write waited for the file
-        const now = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
-        const living = now && readLiving((JSON.parse(now.data) as { living?: unknown }).living);
+        const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
+        const now = row ? JSON.parse(row.data) as { living?: unknown } : undefined;
+        if (now) copyRoleRanks(now, state.character);
+        const living = now && readLiving(now.living);
         if (living) state.character.living = living;
       }
       return state;

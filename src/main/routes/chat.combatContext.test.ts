@@ -473,7 +473,16 @@ describe('GM [WORLD STATE].character.role_ability_name (#479)', () => {
   it('names the Role Ability of the role, and the prompt says how to request its check', async () => {
     const { world, prompt } = await send(await createCampaign({ role_ability_rank: 4, role_ability_name: '[EXAMPLE] stale' }));
     expect(world.character).toMatchObject({ role: 'Solo', role_ability_rank: 4, role_ability_name: 'Combat Awareness' });
-    expect(prompt).toContain('set "skill" to [WORLD STATE].character.role_ability_name');
+    expect(prompt).toContain('set "skill" to [WORLD STATE].character.role_ability_check (absent: none)');
+  });
+
+  it('only an ability with a check of its own can be asked for, and the record of gains stays out (#501)', async () => {
+    const solo = await send(await createCampaign({ role_ability_rank: 4, role_ability_check: '[EXAMPLE] stale' }));
+    expect(solo.world.character).not.toHaveProperty('role_ability_check');
+    expect(solo.world.character).not.toHaveProperty('role_ranks');
+    vi.restoreAllMocks();
+    const media = await send(await createCampaign({ role: 'Media', role_ability_rank: 4 }));
+    expect(media.world.character).toMatchObject({ role_ability_check: 'Credibility' });
   });
 
   it('an unknown role has no name, and a stored one never reaches the GM', async () => {

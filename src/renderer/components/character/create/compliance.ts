@@ -4,6 +4,7 @@ import { getSkillCostMultiplier } from './wizardState';
 import { CREATION_SKILL_POINTS, creationProblems, skillPointCost } from '@shared/data/creationRules';
 import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET, CREATION_ERRORS } from '@shared/schemas/moneyLimits';
+import { isOpenRank, START_RANK } from '@shared/rules/roleRanks';
 import { HUMANITY_MIN, loweredEmp } from '@shared/rules/humanity';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import {
@@ -299,6 +300,10 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   if (!state.editing) {
     const templates = getRoleTemplates();
     for (const p of creationProblems(character, getSkillCostMultiplier, (role) => guidedTemplates(templates, role))) warnings.push({ ...p, severity: 'error' });
+    const rank = character.role_ability_rank;
+    if (isOpenRank(rank) && rank > START_RANK) {
+      warnings.push({ field: 'role_ability_rank', message: `Role Ability starts at rank ${rank} instead of ${START_RANK}: only with your GM's permission`, severity: 'info' });
+    }
   }
 
   // e) Humanity (the maximum HP is the server's own, #487)

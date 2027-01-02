@@ -129,24 +129,28 @@ describe('planRollNow (#471)', () => {
     expect(block.explodingD10).toBeUndefined();
   });
 
+  const MEDIA = { ...CHAR, role: 'Media' } as RollNowCharacter;
   it('role ability is checked first, before a same-named sheet skill', () => {
-    const withSkill = { ...CHAR, skills: [...(CHAR.skills ?? []), { name: 'Combat Awareness', level: 2, stat: 'REF' }] } as RollNowCharacter;
-    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Awareness"}'), withSkill, MAP))
+    const withSkill = { ...CHAR, role: 'Media', skills: [...(CHAR.skills ?? []), { name: 'Credibility', level: 2, stat: 'REF' }] } as RollNowCharacter;
+    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Credibility"}'), withSkill, MAP))
       .toMatchObject({ kind: 'role', rank: 4 });
   });
 
   it('role ability: a server check with the rank and no STAT (#652); bad rank or role is not a role ability', () => {
-    const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"combat awareness"}'), CHAR, MAP);
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"credibility"}'), MEDIA, MAP);
     expect(plan).toEqual({ kind: 'role', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
     if (plan.kind !== 'role') throw new Error('expected role');
     expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, skill: 4, campaign_id: 'c1' });
     const smoke = { source: 'gm' as const, label: '[EXAMPLE] Smoke', value: -2 };
     expect(rollNowBody({ ...plan, dv: 13, modifiers: [smoke] }, 'c1'))
       .toEqual({ role_ability: true, skill: 4, campaign_id: 'c1', dv: 13, modifiers: [smoke] });
-    for (const bad of [{ role_ability_rank: 11 }, { role_ability_rank: 2.5 }, { role: '__proto__' }]) {
-      const c = { ...CHAR, ...bad } as RollNowCharacter;
-      expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Awareness"}'), c, MAP))
-        .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });
+    for (const [bad, error] of [
+      [{ role_ability_rank: 11 }, ROLL_NOW_ERRORS.NO_ROLE_RANK], [{ role_ability_rank: 2.5 }, ROLL_NOW_ERRORS.NO_ROLE_RANK],
+      [{ role_ability_rank: undefined }, ROLL_NOW_ERRORS.NO_ROLE_RANK], [{ role: '__proto__' }, ROLL_NOW_ERRORS.UNKNOWN_SKILL],
+    ] as const) {
+      const c = { ...MEDIA, ...bad } as RollNowCharacter;
+      expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Credibility"}'), c, MAP))
+        .toEqual({ kind: 'refused', error });
     }
   });
 
@@ -159,7 +163,14 @@ describe('planRollNow (#471)', () => {
     };
     expect(body('Pathfinder check').interface_ability).toBe('pathfinder');
     expect(body('Interface check')).not.toHaveProperty('interface_ability');
-    expect(body('Cloak check', CHAR, 'Combat Awareness')).not.toHaveProperty('interface_ability');
+    expect(body('Cloak check', MEDIA, 'Credibility')).not.toHaveProperty('interface_ability');
+  });
+
+  it('a Role Ability without a check of its own is refused (#501)', () => {
+    for (const [role, skill] of [['Solo', 'Combat Awareness'], ['Tech', 'Maker'], ['Medtech', 'Medicine'], ['Exec', 'Teamwork'], ['Lawman', 'Backup'], ['Fixer', 'Operator'], ['Nomad', 'Moto']]) {
+      expect(planRollNow(req(JSON.stringify({ label: '[EXAMPLE] Try', skill })), { ...CHAR, role } as RollNowCharacter, MAP))
+        .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.NO_ROLE_CHECK });
+    }
   });
 
   it('the pre-#479 Solo ability name is an unknown skill', () => {

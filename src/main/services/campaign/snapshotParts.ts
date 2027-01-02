@@ -8,6 +8,7 @@ import path from 'path';
 import type { DatabaseService } from '../database/sqlite.js';
 import { ConflictError, ValidationError } from '../../../shared/errors.js';
 import { ARCHITECTURE_NAME } from '../../../shared/netrunning/architecture.js';
+import { copyRoleRanks } from '../../../shared/rules/roleRanks.js';
 import { SNAPSHOT_ERRORS } from '../../../shared/rules/snapshot.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import type { SnapshotRow, SnapshotWhole } from '../../../shared/types/session.js';
@@ -119,6 +120,16 @@ function insert(db: Db, table: Table, row: SnapshotRow): void {
 export const hasSheet = (row: SnapshotRow | null): boolean => (
   row === null || (typeof row.data === 'string' && row.data.length <= MAX_CHARACTER_DATA_LENGTH && !!parseJsonObject(row.data)));
 
+/** #501: the file's record of rank gains as the reader takes it, with the rank that follows from it. A file from before it comes back to the letter. */
+function withRanks(json: string): string {
+  const record = parseJsonObject(json)!;
+  if (!Object.hasOwn(record, 'role_ranks')) return json;
+  copyRoleRanks(record, record);
+  const data = JSON.stringify(record);
+  if (data.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+  return data;
+}
+
 /**
  * The campaign has the snapshot's character again, or none. Another one goes with everything they had (cascade); the inventory is restored after this.
  */
@@ -128,11 +139,12 @@ export function restoreCharacter(db: Db, campaignId: string, whole: SnapshotWhol
   const owner = saved && db.prepare('SELECT campaign_id FROM characters WHERE id = ?').get(saved.id) as { campaign_id: string | null } | undefined;
   if (owner && owner.campaign_id !== campaignId) throw new ValidationError(SNAPSHOT_ERRORS.OTHER_CHARACTER);
   db.prepare('DELETE FROM characters WHERE campaign_id = ? AND id IS NOT ?').run(campaignId, saved?.id ?? null);
+  const data = saved && withRanks(saved.data as string);
   if (saved && owner) {
-    db.prepare('UPDATE characters SET name = ?, role = ?, data = ? WHERE id = ?').run(saved.name, saved.role, saved.data, saved.id);
+    db.prepare('UPDATE characters SET name = ?, role = ?, data = ? WHERE id = ?').run(saved.name, saved.role, data, saved.id);
   } else if (saved) {
     const library = db.prepare('SELECT 1 FROM characters WHERE id = ? AND campaign_id IS NULL').get(saved.source_character_id ?? null);
-    insert(db, 'characters', { ...saved, campaign_id: campaignId, origin: null, source_character_id: library ? saved.source_character_id : null });
+    insert(db, 'characters', { ...saved, data, campaign_id: campaignId, origin: null, source_character_id: library ? saved.source_character_id : null });
   }
   db.prepare('UPDATE campaigns SET character_name = ?, session_count = ? WHERE id = ?').run(whole.character_name, whole.session_count, campaignId);
 }

@@ -5,6 +5,7 @@ import { VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { UNKNOWN_SHIELD_ERROR } from '@shared/data/creationPurchases';
 import type { LibraryCharacter, CyberpunkCharacter } from '@shared/types/character';
 import { SHEET_ERRORS } from '@shared/data/sheetNotes';
+import { ROLE_RANK_ERRORS } from '@shared/rules/roleRanks';
 
 /** #473/#476 (C4): fixed server texts a refused create shows as is (a Set of known texts; never a server message). */
 const CREATE_REFUSALS: ReadonlySet<string> = new Set([
@@ -73,7 +74,8 @@ export const useCharacterLibraryStore = create<CharacterLibraryState>((set, get)
       return updated;
     } catch (err) {
       console.error('updateCharacter:', err);
-      set({ error: 'Failed to update character. Please try again.', loading: false });
+      const low = err instanceof ApiError && err.message === ROLE_RANK_ERRORS.LOW;
+      set({ error: low ? ROLE_RANK_ERRORS.LOW : 'Failed to update character. Please try again.', loading: false });
       throw err;
     }
   },

@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { ROLE_RANK_ERRORS } from '../../shared/rules/roleRanks.js';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from './database/sqlite.js';
 import { IpService, SPECIALTY_ERRORS } from './IpService.js';
@@ -37,7 +38,7 @@ function insertCharacter(data: StoredChar): void {
   const now = new Date().toISOString();
   db.getDatabase().prepare(
     'INSERT INTO characters (id, name, role, data, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(randomUUID(), 'Test Runner', 'Solo', JSON.stringify(data), campaignId, now, now);
+  ).run(randomUUID(), 'Test Runner', 'Solo', JSON.stringify({ role: 'Solo', ...data }), campaignId, now, now);
 }
 
 function readCharacter(): StoredChar {
@@ -142,7 +143,7 @@ describe('recordSpend: rule costs', () => {
   });
 
   it('a stored skill the catalog does not list is refused at any price, and nothing changes (#629)', async () => {
-    const character = { ip: 900, skills: [{ name: '[EXAMPLE] Homebrew', level: 4, stat: 'INT' }, { name: '[EXAMPLE] Mastered', level: 10, stat: 'INT' }] };
+    const character = { role: 'Solo', ip: 900, skills: [{ name: '[EXAMPLE] Homebrew', level: 4, stat: 'INT' }, { name: '[EXAMPLE] Mastered', level: 10, stat: 'INT' }] };
     insertCharacter(character);
     writeWorldState(character);
     for (const cost of [100, 200]) {
@@ -206,16 +207,24 @@ describe('recordSpend: rule costs', () => {
 });
 
 describe('recordSpend: role ability', () => {
-  it('role 0 -> 1 costs 60 and 3 -> 4 costs 240', async () => {
-    insertCharacter({ ip: 1000, skills: [] });
-    await spend({ role_ability_rank_to: 1, cost: 60 });
-    expect(readCharacter().role_ability_rank).toBe(1);
-    expect(readCharacter().ip).toBe(940);
+  it('a missing or impossible rank is never counted from 0 (#501)', async () => {
+    for (const role_ability_rank of [undefined, 0, 11, 3.5]) {
+      insertCharacter({ ip: 1000, role_ability_rank });
+      await expect(spend({ role_ability_rank_to: 1, cost: 60 })).rejects.toMatchObject({ statusCode: 409, message: ROLE_RANK_ERRORS.NOT_SET });
+      expect(readCharacter().ip).toBe(1000);
+      db.getDatabase().prepare('DELETE FROM characters').run();
+    }
+  });
+
+  it('role 1 -> 2 costs 120 and 3 -> 4 costs 240, one gain each', async () => {
+    insertCharacter({ ip: 1000, role_ability_rank: 1, role_ranks: [{ role: 'Solo', gains: [{ picks: ['own'] }] }] });
+    await spend({ role_ability_rank_to: 2, cost: 120 });
+    expect(readCharacter()).toMatchObject({ ip: 880, role_ability_rank: 2, role_ranks: [{ role: 'Solo', gains: [{ picks: ['own'] }, {}] }] });
     db.getDatabase().prepare('UPDATE characters SET data = json(?) WHERE campaign_id = ?')
-      .run(JSON.stringify({ ip: 1000, role_ability_rank: 3 }), campaignId);
+      .run(JSON.stringify({ role: 'Solo', ip: 1000, role_ability_rank: 3 }), campaignId);
     await spend({ role_ability_rank_to: 4, cost: 240 });
     expect(readCharacter().ip).toBe(760);
-    expect(service.getHistory(campaignId).map(h => h.total_ip).sort((a, b) => a - b)).toEqual([-240, -60]);
+    expect(service.getHistory(campaignId).map(h => h.total_ip).sort((a, b) => a - b)).toEqual([-240, -120]);
   });
 
   it('role 3 -> 5 is 400', async () => {
@@ -238,11 +247,6 @@ describe('recordSpend: role ability', () => {
     insertCharacter({ ip: 1000, skills: [{ name: 'Brawling', level: 4, stat: 'DEX' }] });
     await expect400(spend({ skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5, role_ability_rank_to: 1, cost: 100 }));
     await expect400(spend({ cost: 60 }));
-  });
-
-  it('stored rank 11 on a role spend is 400 "Stored level is invalid"', async () => {
-    insertCharacter({ ip: 1000, role_ability_rank: 11 });
-    await expect400(spend({ role_ability_rank_to: 12, cost: 720 }), 'Stored level is invalid');
   });
 });
 
@@ -393,14 +397,13 @@ describe('recordSpend: world-state mirror', () => {
   });
 
   it('mirrors a new canonical skill and role rank', async () => {
-    insertCharacter({ ip: 500, skills: [] });
+    insertCharacter({ ip: 500, skills: [], role_ability_rank: 1 });
     writeWorldState({ ip: 500, skills: [] });
     await skill('martial arts (judo)', 0, 40);
-    await spend({ role_ability_rank_to: 1, cost: 60 });
+    await spend({ role_ability_rank_to: 2, cost: 120 });
     const ws = readWorldState().character!;
     expect(skillsOf(ws)).toEqual([{ name: 'Martial Arts (judo)', level: 1, stat: 'DEX' }]);
-    expect(ws.role_ability_rank).toBe(1);
-    expect(ws.ip).toBe(400);
+    expect(ws).toMatchObject({ role_ability_rank: 2, role_ranks: [{ role: 'Solo', gains: [{}, {}] }], ip: 340 });
   });
 });
 

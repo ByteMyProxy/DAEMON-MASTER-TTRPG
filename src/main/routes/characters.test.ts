@@ -704,7 +704,7 @@ describe('Character Library API - creation limits (#480)', () => {
       skills: [...skills('Shoulder Arms', null), { name: 'Martial Arts (Kung.Fu)', level: 2, stat: 'DEX' }],
     }],
     ['a bare specialty skill (#496)', { skills: [...skills('Shoulder Arms', null), { name: 'Science', level: 2, stat: 'INT' }] }],
-    ['starting rank 5', { role_ability_rank: 5 }],
+    ['starting rank 1', { role_ability_rank: 1 }],
     ['starting rank 3', { role_ability_rank: 3 }],
   ])('%s -> the fixed 400, nothing stored', async (_label, broken) => {
     const before = count();

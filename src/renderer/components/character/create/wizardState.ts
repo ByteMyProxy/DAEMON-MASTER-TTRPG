@@ -18,6 +18,7 @@ import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { withoutRoleTables } from '@shared/data/lifepath';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
 import { isPatronInstall, type Patron } from '@shared/data/patron';
+import { START_RANK } from '@shared/rules/roleRanks';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
   BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MIN,
@@ -299,6 +300,8 @@ export function wizardReducer(
           ...state.character,
           ...(action.field === 'role' && { lifepath_record: withoutRoleTables(state.character.lifepath_record, state.character.role, action.value) }),
           [action.field]: action.value,
+          // #501: another Role starts at the starting rank at least
+          ...(action.field === 'role' && action.value !== state.character.role && { role_ability_rank: Math.max(START_RANK, state.character.role_ability_rank ?? 0) }),
         },
       });
 
