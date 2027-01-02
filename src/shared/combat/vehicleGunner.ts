@@ -38,6 +38,7 @@ export function workProblem(gun: GunPlace, who: Who, all: readonly Ride[], insid
   const ride = rideOf(gun, all);
   const moving = ride ? ride.vehicle?.moving === true : all.some((c) => c.driving?.item === gun.item);
   if (gun.seat === 'driver' && moving) return GUNNER_ERRORS.MOVING;
+  if (moving && who.driving?.item === gun.item) return GUNNER_ERRORS.DRIVES;
   if ((inside || moving) && (ride === undefined || who.aboard !== ride.id || who.outside)) return GUNNER_ERRORS.INSIDE;
-  return moving && who.driving?.item === gun.item ? GUNNER_ERRORS.DRIVES : null;
+  return null;
 }

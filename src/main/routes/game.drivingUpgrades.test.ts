@@ -390,6 +390,7 @@ it('a full board: the vehicle started there has no row, and its driver is in no 
   const ann = await s.of(s.ann);
   expect([ann.driving?.item, ann.aboard]).toEqual([car, undefined]);
   expect(workProblem({ item: car, seat: 'driver' }, ann, (await s.view()).combatants)).toBe(GUNNER_ERRORS.MOVING);
+  expect(workProblem({ item: car, seat: 'passenger' }, ann, (await s.view()).combatants)).toBe(GUNNER_ERRORS.DRIVES);
 });
 
 describe('a spike strip', () => {

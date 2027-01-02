@@ -30,6 +30,8 @@ export function reloadAndSync(deps: ReloadAndSyncDeps, category?: string): Promi
   let sync: Promise<GameDataSyncReport | undefined>;
   try {
     sync = Promise.resolve(deps.vectorService.syncGameData(category));
+    // #596: gear rows are derived from these two as well (battery packs, vehicle upgrades, spare strips); a run of its own, the caller waits for none
+    if (category === 'economy' || category === 'weapons') void Promise.resolve(deps.vectorService.syncGameData('gear')).catch(() => undefined);
   } catch {
     sync = Promise.reject(new Error('syncGameData threw'));
   }

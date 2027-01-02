@@ -91,6 +91,8 @@ describe('attack kind helpers', () => {
   });
 
   it('#532: an Aimed Shot at the head says what an injury makes of it', () => {
+    const bike = { id: 'b', vehicle: { moving: true }, steered_by: { id: 'd', name: 'Bo' } } as unknown as CombatantView; // #595
+    expect(['x', 'b'].map((aboard) => aimEffect('weak_point', bike, { id: 'a', aboard } as CombatantView).includes('the roll of Bo'))).toEqual([true, false]);
     const at = (critical_injuries: ActiveCriticalInjury[]) => aimEffect('head', { critical_injuries } as CombatantView);
     const effect = 'Aimed Shots to your head multiply the damage of this example by 3 instead of 2.';
     expect(at([injury({ name: '[EXAMPLE] Dent', body_part: 'head', effect })])).toContain('multiplied by 3');

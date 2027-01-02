@@ -884,7 +884,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge{steered ? ' of their own' : ''}, no shield{closeUp && !steered ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!byRow && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
           {isPlayerAttacker && needsSkillChoice && <p role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>}
           {suppress && targets.some((c) => shieldUp(c.shield)) && <p role="status">{SHIELD_ERRORS.BEHIND}.</p>}
-          {isAimed(location) && <p>Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target)}</p>}
+          {isAimed(location) && <p>Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target, attacker)}</p>}
           {burst && <p>{FIRE_ERRORS.AIMED}. A hit does 2d6, times how far it beats the DV (at most x{weaponFacts?.autofire}).</p>}
           {shells && <p>A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
           {suppress && <p>REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
@@ -892,7 +892,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {vehicle && <p role="status">{steered ? '' : `A vehicle cannot dodge${closeUp && !(location === 'weak_point' && target?.vehicle?.moving) ? ': a Melee Attack lands' : ''}. `}{ridersOf(target!.id, live).length > 0 ? 'Who is inside is a target of their own.' : ''}</p>}
           {lamed && !surprised && !steered && <p role="status">An injury keeps {target?.name} from dodging{closeUp ? ': a Melee Attack lands' : ''}.</p>}
           {inStasis && <p>In stasis: the {inStasis.name} (HP {inStasis.hp}/{inStasis.max}) takes the hit.</p>}
-          {steered && <p role="status">{target?.steered_by?.name} steers the bike and dodges for everybody on it{closeUp ? ': DEX + Evasion + 1d10, ties go to them' : ''}.</p>}
+          {steered && !interpose && <p role="status">{target?.steered_by?.name} steers the bike and dodges for everybody on it{closeUp ? ': DEX + Evasion + 1d10, ties go to them' : ''}.</p>}
           {closeUp && !interpose && !surprised && !helpless && !steered && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}
           {(activeKind === 'melee' || activeKind === 'martial_arts') && <p>Melee Weapon and Martial Arts attacks ignore half the target&apos;s SP (rounded up).</p>}
         </div>
