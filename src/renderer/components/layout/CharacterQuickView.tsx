@@ -1,3 +1,4 @@
+import { rankIn, readRoleRanks } from '@shared/rules/roleRanks';
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, FileText, Moon, TrendingUp } from 'lucide-react';
 import { apiClient } from '@/lib/api';
@@ -111,6 +112,12 @@ function CombatSection({ data }: { data: QuickViewData }) {
   );
 }
 
+/** "Solo · rank 4"; the newest Role first. */
+function rolesLine(character: CyberpunkCharacter): string {
+  const ranks = readRoleRanks(character).reverse();
+  return ranks.length > 0 ? ranks.map((r) => `${r.role} · rank ${r.gains.length}`).join(', ') : character.role ?? 'No role';
+}
+
 function NetrunSection({ character, rows, rowsReady }: { character: CyberpunkCharacter; rows: InventoryRow[]; rowsReady: boolean }) {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const { deck, programs } = useMemo(() => {
@@ -125,7 +132,7 @@ function NetrunSection({ character, rows, rowsReady }: { character: CyberpunkCha
   return (
     <Section title="Netrunning">
       <dl>
-        <Row label="Interface" value={character.role === 'Netrunner' ? character.role_ability_rank ?? '—' : '—'} />
+        <Row label="Interface" value={rankIn(character, 'Netrunner') ?? '—'} />
         <Row label="Deck" value={rowsReady ? deck ?? 'None' : '—'} />
       </dl>
       {programs.length > 0 && (
@@ -232,7 +239,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
         <div className="min-w-0">
           <p className="font-bold text-text-primary break-words">{character.name || 'Unnamed'}</p>
           <p className="text-xs text-text-muted">
-            {character.role ?? 'No role'}{character.role_ability_rank !== undefined && ` · rank ${character.role_ability_rank}`}
+            {rolesLine(character)}
           </p>
         </div>
       </div>

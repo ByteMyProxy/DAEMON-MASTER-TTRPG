@@ -239,7 +239,7 @@ function MessageBubble({
   const bonuses = rollRequest?.dice === '1d10' && rollRequest.skill ? bonusesFor(skillBonuses, rollRequest.skill) : [];
   const [involved, setInvolved] = useState<Involves[] | null>(null);
   const open = rollRequest?.dice === '1d10' && !isDeathSave(rollRequest) ? openPenalties(injuries, rollRequest.skill) : [];
-  const luckPool = rollRequest && pool && takesLuck(rollRequest, pool.role) ? pool : null;
+  const luckPool = rollRequest && pool && takesLuck(rollRequest) ? pool : null;
   const rollAgainst = rollRequest ? opposedOf(rollRequest) : undefined;
   const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
   const genArchPayload = hasGenArchFence ? (parseAllGenerateArchitectureFences(fullContent)[0] ?? null) : null;

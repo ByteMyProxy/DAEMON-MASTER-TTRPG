@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { LockToggle } from './LockToggle';
 import { ComplianceBadge } from './ComplianceBadge';
 import { RolledStats } from './RolledStats';
-import { STAT_NAMES, activeGuidedMethod, isFieldLocked } from './wizardState';
+import { STAT_NAMES, activeGuidedMethod, hasSeveralRoles, isFieldLocked } from './wizardState';
 import { creationBodyEffects, EDIT_DERIVED_NOTE, getDerivedValues } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
 import { withKit } from './kitState';
@@ -25,6 +25,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
   const role = state.character.role as CyberpunkRole | undefined;
   const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
   const roleAbilityRank = state.character.role_ability_rank;
+  const lowest = hasSeveralRoles(state) ? 1 : START_RANK; // #503: a bought Role began at 1
 
   // Calculate points remaining
   const pointsUsed = useMemo(() => {
@@ -201,7 +202,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
               variant="outline"
               size="icon"
               aria-label="Lower the rank"
-              disabled={roleAbilityRank === undefined || roleAbilityRank <= START_RANK}
+              disabled={roleAbilityRank === undefined || roleAbilityRank <= lowest}
               onClick={() => dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank! - 1 })}
             >
               −
@@ -214,7 +215,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
               size="icon"
               aria-label="Raise the rank"
               disabled={roleAbilityRank !== undefined && roleAbilityRank >= MAX_RANK}
-              onClick={() => dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: Math.max(START_RANK, (roleAbilityRank ?? 0) + 1) })}
+              onClick={() => dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: Math.max(lowest, (roleAbilityRank ?? 0) + 1) })}
             >
               +
             </Button>

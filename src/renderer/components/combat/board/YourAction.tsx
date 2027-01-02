@@ -1,3 +1,4 @@
+import { hasRole } from '@shared/rules/roleRanks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
@@ -471,7 +472,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     const able = guns.filter((w) => fireModes(w.facts).includes(m));
     return able.find((w) => w.key === selectedKey && !w.problem) ?? able.find((w) => !w.problem) ?? able[0];
   };
-  const isMedtech = (isPlayerAttacker ? (own?.character ?? character).role : record?.role) === 'Medtech' || attacker?.trauma_team === 'medic'; // #540, #542
+  const isMedtech = hasRole(isPlayerAttacker ? own?.character ?? character : record, 'Medtech') || attacker?.trauma_team === 'medic'; // #540, #542
   const [suppressor, shotgun] = [firing('suppressive'), firing('shell')];
   const sheet = { character: own?.character ?? character, chips: own?.skillChips ?? [], status };
   const inHand = isPlayerAttacker ? inOwnHand ?? [] : [];

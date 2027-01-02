@@ -46,6 +46,7 @@ import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
 import { SKILL_BONUS_ERRORS, SKILL_BONUS_LIMITS } from '../../shared/data/skillBonus.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
+import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { VEHICLE_STATE_ERRORS } from '../../shared/data/vehicleState.js';
 import { isWindow } from '../../shared/data/vehicleWindows.js';
@@ -285,6 +286,9 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
       ? validateOneOf(body.interface_ability, INTERFACE_ABILITIES, `interface_ability must be one of: ${INTERFACE_ABILITIES.join(', ')}`)
       : undefined;
     if (interfaceAbility !== undefined && (!roleAbility || !hasCampaign)) throw new ValidationError('interface_ability requires role_ability and campaign_id');
+    // #503: whose ability it is, for somebody with several Roles; absent: the current one
+    const role = Object.hasOwn(body, 'role') ? validateOneOf(body.role, CYBERPUNK_ROLES, 'role must be one of the ten Roles') : undefined;
+    if (role !== undefined && !roleAbility) throw new ValidationError('role requires role_ability');
     if (hasStatName && !hasCampaign) throw new ValidationError('stat_name requires campaign_id');
     // A client `stat` never pairs with the server-derived terms (wound) of a campaign roll
     if (hasCampaign && !hasStatName && !roleAbility) throw new ValidationError('stat_name is required with campaign_id');
@@ -310,7 +314,7 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
 
     if (campaignId !== undefined) {
       const rolled = await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck, involves,
+        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility, role }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck, involves,
       });
       if (luck > 0) await mirrorSheet(svc, campaignId);
       res.json(rolled);

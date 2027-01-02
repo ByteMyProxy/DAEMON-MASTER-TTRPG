@@ -473,7 +473,7 @@ describe('GM [WORLD STATE].character.role_ability_name (#479)', () => {
   it('names the Role Ability of the role, and the prompt says how to request its check', async () => {
     const { world, prompt } = await send(await createCampaign({ role_ability_rank: 4, role_ability_name: '[EXAMPLE] stale' }));
     expect(world.character).toMatchObject({ role: 'Solo', role_ability_rank: 4, role_ability_name: 'Combat Awareness' });
-    expect(prompt).toContain('set "skill" to [WORLD STATE].character.role_ability_check (absent: none)');
+    expect(prompt).toContain('"skill" is one of [WORLD STATE].character.role_ability_check (absent: none)');
   });
 
   it('only an ability with a check of its own can be asked for, and the record of gains stays out (#501)', async () => {
@@ -482,7 +482,18 @@ describe('GM [WORLD STATE].character.role_ability_name (#479)', () => {
     expect(solo.world.character).not.toHaveProperty('role_ranks');
     vi.restoreAllMocks();
     const media = await send(await createCampaign({ role: 'Media', role_ability_rank: 4 }));
-    expect(media.world.character).toMatchObject({ role_ability_check: 'Credibility' });
+    expect(media.world.character).toMatchObject({ role_ability_check: ['Credibility'] });
+    expect(media.world.character).not.toHaveProperty('roles');
+  });
+
+  it('with several Roles the GM reads all of them and which one the Street sees (#503)', async () => {
+    const { world } = await send(await createCampaign({ role: 'Netrunner', role_ability_rank: 1, role_ranks: [
+      { role: 'Media', gains: [{}, {}, {}, {}, {}] }, { role: 'Solo', gains: [{}, {}, {}, {}] }, { role: 'Netrunner', gains: [{}] },
+    ] }));
+    expect(world.character).toMatchObject({
+      role: 'Netrunner', role_ability_name: 'Interface', role_ability_check: ['Credibility', 'Interface'],
+      roles: [{ role: 'Media', ability: 'Credibility', rank: 5 }, { role: 'Solo', ability: 'Combat Awareness', rank: 4 }, { role: 'Netrunner', ability: 'Interface', rank: 1, current: true }],
+    });
   });
 
   it('an unknown role has no name, and a stored one never reaches the GM', async () => {

@@ -123,7 +123,7 @@ describe("an Exec's corporate home (Core PDF p.154)", () => {
 
   it('takes over the rent of a home the Exec rented before it was offered; who is no Exec any more loses the corporate home', async () => {
     const { id } = await inCampaign('Exec');
-    edit(id, { role_ability_rank: 6, living: { home: { name: LOFT, tenure: 'rented' } } });
+    edit(id, { role_ability_rank: 6, role_ranks: undefined, living: { home: { name: LOFT, tenure: 'rented' } } });
     expect((await go(id, 'move', LOFT)).home).toEqual({ name: LOFT, tenure: 'corporate' });
     const lib = await made('Exec');
     expect(stored(lib.id).living.home.tenure).toBe('corporate');

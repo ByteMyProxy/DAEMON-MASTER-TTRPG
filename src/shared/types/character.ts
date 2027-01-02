@@ -45,6 +45,12 @@ export function roleAbilityName(role: unknown): string | undefined {
   return typeof role === 'string' && Object.hasOwn(ROLE_ABILITIES, role) ? ROLE_ABILITIES[role as CyberpunkRole].name : undefined;
 }
 
+/** The Role whose ability has this name ("interface"); undefined for any other text. */
+export function roleOfAbility(name: unknown): CyberpunkRole | undefined {
+  const wanted = typeof name === 'string' ? name.trim().toLowerCase() : '';
+  return CYBERPUNK_ROLES.find((r) => ROLE_ABILITIES[r].name.toLowerCase() === wanted);
+}
+
 /** Whether the Role Ability of a stored role is rolled as a check of its own. */
 export function hasRoleCheck(role: unknown): boolean {
   return typeof role === 'string' && Object.hasOwn(ROLE_ABILITIES, role) && ROLE_ABILITIES[role as CyberpunkRole].roll === 'check';

@@ -8,11 +8,11 @@ import path from 'path';
 import type { DatabaseService } from '../database/sqlite.js';
 import { ConflictError, ValidationError } from '../../../shared/errors.js';
 import { ARCHITECTURE_NAME } from '../../../shared/netrunning/architecture.js';
-import { copyRoleRanks } from '../../../shared/rules/roleRanks.js';
+import { copyRoleRanks, isRole } from '../../../shared/rules/roleRanks.js';
 import { SNAPSHOT_ERRORS } from '../../../shared/rules/snapshot.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import type { SnapshotRow, SnapshotWhole } from '../../../shared/types/session.js';
-import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import type { FileContent } from '../../utils/json.js';
 import { validatePath } from '../../utils/json.js';
 import { isUnderWay } from '../../utils/turnDice.js';
@@ -140,11 +140,13 @@ export function restoreCharacter(db: Db, campaignId: string, whole: SnapshotWhol
   if (owner && owner.campaign_id !== campaignId) throw new ValidationError(SNAPSHOT_ERRORS.OTHER_CHARACTER);
   db.prepare('DELETE FROM characters WHERE campaign_id = ? AND id IS NOT ?').run(campaignId, saved?.id ?? null);
   const data = saved && withRanks(saved.data as string);
+  const ownRole = data ? ownValue(parseJsonObject(data), 'role') : undefined;
+  const role = isRole(ownRole) ? ownRole : saved?.role ?? null; // #503: the column says what the sheet says
   if (saved && owner) {
-    db.prepare('UPDATE characters SET name = ?, role = ?, data = ? WHERE id = ?').run(saved.name, saved.role, data, saved.id);
+    db.prepare('UPDATE characters SET name = ?, role = ?, data = ? WHERE id = ?').run(saved.name, role, data, saved.id);
   } else if (saved) {
     const library = db.prepare('SELECT 1 FROM characters WHERE id = ? AND campaign_id IS NULL').get(saved.source_character_id ?? null);
-    insert(db, 'characters', { ...saved, data, campaign_id: campaignId, origin: null, source_character_id: library ? saved.source_character_id : null });
+    insert(db, 'characters', { ...saved, role, data, campaign_id: campaignId, origin: null, source_character_id: library ? saved.source_character_id : null });
   }
   db.prepare('UPDATE campaigns SET character_name = ?, session_count = ? WHERE id = ?').run(whole.character_name, whole.session_count, campaignId);
 }

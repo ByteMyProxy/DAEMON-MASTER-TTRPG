@@ -81,20 +81,20 @@ const bodyOf = (path: string) => api.post.mock.calls.find(([url]) => url.include
 
 describe('helpers', () => {
   it('holds the points to the pool and adds them only when there are any', () => {
-    expect([luckToSpend(9, { left: 4, role: '' }), luckToSpend(-2, { left: 4, role: '' }), luckToSpend(3, null)]).toEqual([4, 0, 0]);
+    expect([luckToSpend(9, { left: 4 }), luckToSpend(-2, { left: 4 }), luckToSpend(3, null)]).toEqual([4, 0, 0]);
     expect(withLuck({ a: 1 }, 0)).toEqual({ a: 1 });
     expect(withLuck({ a: 1 }, 2)).toEqual({ a: 1, luck_spent: 2 });
   });
   it('knows which GM requests take it', () => {
-    const takes = (r: object, who = 'Solo') => takesLuck({ label: 'x', dice: '1d10', ...r } as never, who);
+    const takes = (r: object) => takesLuck({ label: 'x', dice: '1d10', ...r } as never);
     expect(takes({ stat: 'COOL' })).toBe(true);
     expect(takes({ skill: '[EXAMPLE] Skill' })).toBe(true);
     expect(takes({})).toBe(false);
     expect(takes({ stat: 'BODY', dice: '2d6' })).toBe(false);
     expect(takes({ stat: 'BODY', label: 'Death Save' })).toBe(false);
     expect(takes({ skill: ROLE_ABILITIES.Solo.name })).toBe(false);
-    expect(takes({ skill: ROLE_ABILITIES.Rockerboy.name }, 'Rockerboy')).toBe(true);
-    expect(takes({ skill: ROLE_ABILITIES.Netrunner.name }, 'Netrunner')).toBe(true);
+    expect(takes({ skill: ROLE_ABILITIES.Rockerboy.name })).toBe(true);
+    expect(takes({ skill: ROLE_ABILITIES.Netrunner.name })).toBe(true);
   });
 });
 

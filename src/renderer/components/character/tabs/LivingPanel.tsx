@@ -1,3 +1,4 @@
+import { hasRole } from '@shared/rules/roleRanks';
 import { useMemo, useState } from 'react';
 import { ApiError, apiClient } from '@/lib/api';
 import { dueNow, eventLines, homeChoices, livingLines } from '@/lib/livingText';
@@ -155,7 +156,7 @@ export function LivingPanel({ character, characterId, gameDate = null, dead = fa
             )}
           </div>
         )}
-        {characterId && onSaved && character.role === 'Exec' && (
+        {characterId && onSaved && hasRole(character, 'Exec') && (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void setMember(living?.left_corporation === true)} className="h-7 px-3 text-xs rounded-none">
             {living?.left_corporation ? 'Joined a Corporation' : 'Left the Corporation'}
           </Button>

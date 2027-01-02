@@ -11,7 +11,7 @@ import { CPR_STATS, SKILL_NAME_RE } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import type { PlayerRollBlock } from '@shared/types/chat';
-import type { CyberpunkCharacter } from '@shared/types/character';
+import type { CyberpunkCharacter, CyberpunkRole } from '@shared/types/character';
 import { plainSkill } from '@shared/data/skillBonus';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
@@ -76,6 +76,8 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
 /** #652: a role-ability check, 1d10 + rank and no STAT; with a campaign the server adds the wound term. */
 export function roleRollBody(i: {
   campaignId: string | null | undefined; rank: number; dv?: number; terms: readonly RequestTerm[];
+  /** #503: whose ability it is, for a character with several Roles. */
+  role?: CyberpunkRole;
   /** #564: the server adds this ability's Rezzed Boosters (a campaign roll only). */
   ability?: InterfaceAbility;
   involves?: readonly Involves[];
@@ -83,6 +85,7 @@ export function roleRollBody(i: {
   const body: Record<string, unknown> = { role_ability: true, skill: i.rank };
   if (i.campaignId) {
     body.campaign_id = i.campaignId;
+    if (i.role !== undefined) body.role = i.role;
     if (i.involves) body.involves = [...i.involves];
     if (i.ability !== undefined) body.interface_ability = i.ability;
   }

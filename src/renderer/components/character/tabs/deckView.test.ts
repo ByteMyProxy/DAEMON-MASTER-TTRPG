@@ -49,6 +49,8 @@ describe('programView', () => {
 describe('showCyberdeckTab / unknownProgramGearCount', () => {
   it('role Netrunner', () => {
     expect(showCyberdeckTab(char('Netrunner', []), empty)).toBe(true);
+    expect(showCyberdeckTab({ ...char('Solo', []), role: 'Solo', role_ability_rank: 4, role_ranks: [{ role: 'Netrunner', gains: Array.from({ length: 4 }, () => ({})) }, { role: 'Solo', gains: Array.from({ length: 4 }, () => ({})) }] }, empty)).toBe(true); // #503
+    expect(showCyberdeckTab(char('Solo', []), empty)).toBe(false);
   });
   it("Solo, gear [{name:'X',cost:500,category:'Program'}], empty catalog", () => {
     const c = char('Solo', [{ name: 'X', cost: 500, category: 'Program' }]);

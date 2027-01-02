@@ -45,8 +45,25 @@ describe('Dice Tray role ability (#652)', () => {
     await act(async () => {
       [...container.querySelectorAll('button')].filter((b) => /roll/i.test(b.textContent!)).at(-1)!.click();
     });
-    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 4, campaign_id: CAMPAIGN });
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, role: 'Media', skill: 4, campaign_id: CAMPAIGN });
     expect(useDiceStore.getState().sessionHistory.at(-1)).toMatchObject({ total: 5, stat: 0, skill: 4, modifier: -4 });
+    act(() => { root.unmount(); });
+  });
+
+  it('offers the ability of every Role that is rolled, with its own rank (#503)', async () => {
+    useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as never });
+    const gains = (n: number) => Array.from({ length: n }, () => ({}));
+    api.get.mockImplementation(async (url: string) => (url === `/api/game/character/${CAMPAIGN}`
+      ? { character: { role: 'Netrunner', role_ability_rank: 1, role_ranks: [{ role: 'Media', gains: gains(6) }, { role: 'Solo', gains: gains(4) }, { role: 'Netrunner', gains: gains(1) }], stats: {}, skills: [] }, campaign_character_id: 'c-1' }
+      : { items: [] }));
+    const container = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(container);
+    await act(async () => { root.render(createElement(DiceTrayPanel)); });
+    act(() => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    const offered = [...container.querySelectorAll('option')].map((o) => o.textContent!);
+    expect(offered.some((t) => /Interface.*1/.test(t))).toBe(true);
+    expect(offered.some((t) => /Credibility.*6/.test(t))).toBe(true);
+    expect(offered.some((t) => t.includes('Combat Awareness'))).toBe(false);
     act(() => { root.unmount(); });
   });
 

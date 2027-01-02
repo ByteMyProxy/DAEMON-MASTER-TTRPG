@@ -45,6 +45,26 @@ describe('StepStats Role Ability rank', () => {
   });
 });
 
+it('a bought Role began at 1, so its rank can go down to that (#503)', () => {
+  const dispatch = vi.fn();
+  const role_ranks = [{ role: 'Tech' as const, gains: Array.from({ length: 4 }, () => ({})) }, { role: 'Solo' as const, gains: [{}, {}] }];
+  const state = { ...initialWizardState, editing: true, character: { ...initialWizardState.character, role: 'Solo' as const, role_ability_rank: 2, role_ranks } };
+  const box = document.body.appendChild(document.createElement('div'));
+  root = createRoot(box);
+  act(() => root!.render(createElement(StepStats, { state, dispatch, warnings: [] })));
+  for (const name of ['Lower the rank', 'Raise the rank']) act(() => box.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.click());
+  expect(dispatch.mock.calls).toEqual([[set(1)], [set(3)]]);
+});
+
+it('with several Roles nothing in the wizard changes the Role, Clear included, so no rank comes for nothing (#503)', () => {
+  const role_ranks = [{ role: 'Solo' as const, gains: Array.from({ length: 4 }, () => ({})) }, { role: 'Nomad' as const, gains: [{}] }];
+  const start = { ...initialWizardState, editing: true, character: { ...initialWizardState.character, role: 'Nomad' as const, role_ability_rank: 1, role_ranks } };
+  for (const first of [{ type: 'CLEAR_STEP', step: 0 }, { type: 'SET_FIELD', field: 'role', value: 'Solo' }] as const) {
+    const after = wizardReducer(wizardReducer(start, first), { type: 'SET_FIELD', field: 'role', value: 'Nomad' });
+    expect(after.character).toMatchObject({ role: 'Nomad', role_ability_rank: 1 });
+  }
+});
+
 it('another Role raises a low rank to the start and keeps a higher one', () => {
   const to = (rank: number | undefined) => wizardReducer(
     { ...initialWizardState, editing: true, character: { ...initialWizardState.character, role: 'Solo', role_ability_rank: rank } },

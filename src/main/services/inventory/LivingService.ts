@@ -10,6 +10,7 @@ import { BILL_TEXT, EVENT_NAME_MAX, LIVING_EVENTS_MAX, type BillKind, type Livin
 import { BILL_ERRORS, dueBills, firstStop, payLate, settleDays, undated, type Bill, type DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import { TIER_TEXT, changeCoverage, type TraumaTier } from '../../../shared/rules/traumaTeam.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
+import { hasRole } from '../../../shared/rules/roleRanks.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints } from '../../../shared/utils/displayText.js';
 
@@ -44,7 +45,7 @@ export class LivingService {
   /** #617: whether the Exec has a Corporation; leaving it ends the corporate home. */
   setCorporation(characterId: string, member: boolean): Living {
     return this.change(characterId, (living, who) => {
-      if (who.role !== 'Exec') throw new ConflictError(LIVING_ERRORS.NOT_EXEC);
+      if (!hasRole(who, 'Exec')) throw new ConflictError(LIVING_ERRORS.NOT_EXEC);
       return withCorporation(living, member);
     });
   }

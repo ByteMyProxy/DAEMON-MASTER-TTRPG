@@ -9,6 +9,7 @@
 import { CORE_SLUG, type EconomyRow, type MotorpoolRow, type UpgradeClass, type Vehicle, type VehicleUpgradeRow } from '../types/gamedata.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { rankIn } from '../rules/roleRanks.js';
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { vehicleTech } from './vehicleState.js';
 
@@ -137,9 +138,7 @@ function mostOf({ repeat }: VehicleUpgradeRow, kind: VehicleClass, has: (name: s
 
 /** The Moto rank of a character (untrusted data); null: no Nomad. */
 export function motoRank(character: unknown): number | null {
-  const data = asObject(character);
-  const rank = ownValue(data, 'role_ability_rank');
-  return ownValue(data, 'role') === 'Nomad' && typeof rank === 'number' && Number.isInteger(rank) && rank >= 1 && rank <= 10 ? rank : null;
+  return rankIn(asObject(character), 'Nomad');
 }
 
 /** Every rank brought a vehicle or an upgrade (the starting rank counts as that many, FAQ p.2). */

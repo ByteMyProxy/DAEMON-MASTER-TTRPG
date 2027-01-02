@@ -68,6 +68,16 @@ describe('MarketPage', () => {
     expect(useCharacterChanges.getState().version).toBeGreaterThan(before); // carried gear can add to rolls (#608)
   });
 
+  it('a Fixer who became something else has their own contacts, and their rank as it is now (#503)', async () => {
+    const gains = (n: number) => Array.from({ length: n }, () => ({}));
+    const is = (rank: number) => act(async () => { root.render(createElement(MarketPage, { character: { role: 'Solo', role_ability_rank: 4, role_ranks: [{ role: 'Fixer', gains: gains(rank) }, { role: 'Solo', gains: gains(4) }] } as never, characterId: 'c1', campaignId: 'k1' })); });
+    await is(4);
+    expect(box.querySelector('select')!.options[0].textContent).toBe('Your own contacts');
+    expect([row('Drone Kit'), row('Star Map')].map((r) => r.textContent!.includes('Not for sale'))).toEqual([false, true]);
+    await is(9);
+    expect(row('Star Map').textContent).not.toContain('Not for sale');
+  });
+
   it('shows only the ammunition that fits an owned weapon (#597)', async () => {
     const gun = (name: string, more: object) => ({ name, type: 'ranged', damage: '2d6', rof: 1, magazine: 4, cost: 50, skill: 'Shoulder Arms', hands: 2, concealable: false, availability: 'costly', description: '[EXAMPLE]', ...more });
     const ammo = (name: string, types: string[]) => ({ name, cost: 10, cost_unit: 'per_10_units', availability: 'cheap', compatible_ammo_types: types, effect: '[EXAMPLE]' });

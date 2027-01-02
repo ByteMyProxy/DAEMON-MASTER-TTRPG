@@ -2,6 +2,7 @@
  * #619: what a character can buy, and through whom (Core Rulebook PDF p.386, p.161-162, FAQ p.7). Pure, server and UI.
  * On the street everybody gets items up to Premium. A Fixer sources more, by the Operator ranks they have reached.
  */
+import { hasRole, rankIn } from './roleRanks.js';
 import type { EconomyRow, OperatorRow, PriceCategory } from '../types/gamedata.js';
 import { PRICE_CATEGORIES } from '../types/gamedata.js';
 import { priceCategoryForCost } from '../data/priceCategory.js';
@@ -22,8 +23,8 @@ export interface MarketAccess {
   beyond: string;
 }
 
-/** A character or an NPC, with the Role Ability rank. */
-export interface Dealer { role?: unknown; role_ability_rank?: unknown }
+/** A character (every Role counts) or an NPC, with the Role Ability rank. */
+export interface Dealer { role?: unknown; role_ability_rank?: unknown; role_ranks?: unknown }
 
 const order = (c: PriceCategory): number => PRICE_CATEGORIES.indexOf(c);
 export const higherCategory = (a: PriceCategory, b: PriceCategory): PriceCategory => (order(b) > order(a) ? b : a);
@@ -47,10 +48,10 @@ export function operatorReached(rank: number, rows: readonly EconomyRow[]): Oper
 
 /** Who buys by themselves (a Fixer by their own rank) or through a Fixer. Never less than what the street has. */
 export function marketAccess(dealer: Dealer, rows: readonly EconomyRow[]): MarketAccess {
-  if (dealer.role !== 'Fixer') return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.STREET };
+  if (!hasRole(dealer, 'Fixer')) return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.STREET };
   if (!rows.some((r) => r.kind === 'operator')) return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.NO_TABLE };
-  const rank = dealer.role_ability_rank;
-  if (typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1) return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.NO_RANK };
+  const rank = rankIn(dealer, 'Fixer');
+  if (rank === null) return { limit: STREET_LIMIT, beyond: MARKET_ERRORS.NO_RANK };
   const limit = operatorReached(rank, rows).reduce((best, r) => (r.reach ? higherCategory(best, r.reach) : best), STREET_LIMIT);
   return { limit, beyond: MARKET_ERRORS.FIXER };
 }

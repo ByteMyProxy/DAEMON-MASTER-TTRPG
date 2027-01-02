@@ -136,14 +136,21 @@ describe('planRollNow (#471)', () => {
       .toMatchObject({ kind: 'role', rank: 4 });
   });
 
+  it('an older Role is rolled with its own rank (#503)', () => {
+    const gains = (n: number) => Array.from({ length: n }, () => ({}));
+    const two = { ...CHAR, role: 'Solo', role_ability_rank: 1, role_ranks: [{ role: 'Media', gains: gains(6) }, { role: 'Solo', gains: gains(1) }] } as RollNowCharacter;
+    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Credibility"}'), two, MAP)).toMatchObject({ kind: 'role', role: 'Media', rank: 6 });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Edge","skill":"Combat Awareness"}'), two, MAP)).toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.NO_ROLE_CHECK });
+  });
+
   it('role ability: a server check with the rank and no STAT (#652); bad rank or role is not a role ability', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"credibility"}'), MEDIA, MAP);
-    expect(plan).toEqual({ kind: 'role', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
+    expect(plan).toEqual({ kind: 'role', role: 'Media', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
     if (plan.kind !== 'role') throw new Error('expected role');
-    expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, skill: 4, campaign_id: 'c1' });
+    expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, role: 'Media', skill: 4, campaign_id: 'c1' });
     const smoke = { source: 'gm' as const, label: '[EXAMPLE] Smoke', value: -2 };
     expect(rollNowBody({ ...plan, dv: 13, modifiers: [smoke] }, 'c1'))
-      .toEqual({ role_ability: true, skill: 4, campaign_id: 'c1', dv: 13, modifiers: [smoke] });
+      .toEqual({ role_ability: true, role: 'Media', skill: 4, campaign_id: 'c1', dv: 13, modifiers: [smoke] });
     for (const [bad, error] of [
       [{ role_ability_rank: 11 }, ROLL_NOW_ERRORS.NO_ROLE_RANK], [{ role_ability_rank: 2.5 }, ROLL_NOW_ERRORS.NO_ROLE_RANK],
       [{ role_ability_rank: undefined }, ROLL_NOW_ERRORS.NO_ROLE_RANK], [{ role: '__proto__' }, ROLL_NOW_ERRORS.UNKNOWN_SKILL],

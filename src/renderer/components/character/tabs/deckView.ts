@@ -2,6 +2,7 @@
  * Pure CyberDeck tab helpers (#252): classify decks and programs from the catalog, else from the row's stored
  * `item_data`, so owned items the catalog lacks stay visible.
  */
+import { hasRole } from '@shared/rules/roleRanks';
 import { deckLabel, ownedDecks, slotCostOf, type DeckRow, type OwnedDeck, type ProgramOf } from '@shared/netrunning/deck';
 import type { CyberwareLookup } from '@shared/data/cyberwareInstall';
 import type { InventoryRow } from '@/lib/useInventoryRows';
@@ -90,7 +91,7 @@ export function showCyberdeckTab(
   lookup: ProgramLookup,
   rows?: readonly DeckSourceRow[],
 ): boolean {
-  if (character.role === 'Netrunner') return true;
+  if (hasRole(character, 'Netrunner')) return true;
   if (rows) return rows.some((r) => classifyDeckRow(r, lookup) === 'cyberdeck');
   const gear = character.gear ?? [];
   if (gear.some((g) => lookup(typeof g === 'string' ? g : g.name)?.type === 'cyberdeck')) return true;

@@ -28,7 +28,7 @@ import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawOb
 import { readFacedowns } from '../../../shared/combat/facedown.js';
 import { readStoredChart } from '../../../shared/rules/beatChart.js';
 import { settleReputation } from '../../../shared/rules/reputation.js';
-import { readRoleRanks, storeRoleRanks, withRank } from '../../../shared/rules/roleRanks.js';
+import { hasRole, isRole, readRoleRanks, storeRoleRanks, withRank } from '../../../shared/rules/roleRanks.js';
 import { readLiving } from '../../../shared/rules/living.js';
 import { undated } from '../../../shared/rules/settlement.js';
 import { monthOf, readGameTime } from '../../../shared/rules/calendar.js';
@@ -78,13 +78,17 @@ function restoreProgress(wsCharacter: object, record: Record<string, unknown>): 
   const [ip, skills] = [ownValue(wsCharacter, 'ip'), ownValue(wsCharacter, 'skills')];
   if (typeof ip === 'number' && ip >= 0 && ip <= Number.MAX_SAFE_INTEGER) record.ip = ip; else delete record.ip;
   if (Array.isArray(skills)) record.skills = skills; else delete record.skills;
-  // #501: a snapshot from before the record only has the rank: the first gains keep their choices. Read for the row's own Role
-  const own = ownValue(record, 'role');
-  const was = readRoleRanks({ role: own, role_ranks: ownValue(wsCharacter, 'role_ranks'), role_ability_rank: ownValue(wsCharacter, 'role_ability_rank') });
-  const now = was.at(-1);
+  // #503: the Role goes back with its ranks, also to before a second one was bought; a file that shares no Role with the row changes neither
+  const role = ownValue(wsCharacter, 'role');
+  const was = readRoleRanks(wsCharacter);
   const has = readRoleRanks(record);
-  const back = now && !Object.hasOwn(wsCharacter, 'role_ranks') ? withRank(has, now.role, now.gains.length) : was;
-  if (JSON.stringify(back) !== JSON.stringify(has)) storeRoleRanks(record, back); // the same ranks: the row stays as the snapshot has it
+  if (!isRole(role) || !(hasRole(record, role) || was.some((r) => hasRole(record, r.role)))) return;
+  // #501: a snapshot from before the record only has the rank: the first gains keep their choices
+  const upTo = has.slice(0, has.findIndex((r) => r.role === role) + 1);
+  const back = was.length > 0 && !Object.hasOwn(wsCharacter, 'role_ranks') ? withRank(upTo, role, was[was.length - 1].gains.length) : was;
+  if (JSON.stringify(back) === JSON.stringify(has) && ownValue(record, 'role') === role) return; // the same: the row stays as the snapshot has it
+  storeRoleRanks(record, back);
+  record.role = role;
 }
 
 /**
@@ -103,7 +107,8 @@ function restoreCharacterSheet(db: ReturnType<DatabaseService['getDatabase']>, o
   clampHp(wsCharacter);
   const json = JSON.stringify(record);
   if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
-  db.prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?').run(json, new Date().toISOString(), owner.id);
+  const role = ownValue(record, 'role');
+  db.prepare('UPDATE characters SET data = ?, role = COALESCE(?, role), updated_at = ? WHERE id = ?').run(json, isRole(role) ? role : null, new Date().toISOString(), owner.id);
   return true;
 }
 

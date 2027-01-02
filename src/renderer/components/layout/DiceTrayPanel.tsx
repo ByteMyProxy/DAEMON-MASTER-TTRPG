@@ -8,8 +8,9 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { apiClient } from '@/lib/api';
 import { extractRollHistory } from '@/lib/rollHistorySelectors';
 import type { PlayerRollBlock } from '@shared/types/chat';
-import type { CharacterSkill, CyberpunkRole } from '@shared/types/character';
-import { hasRoleCheck, ROLE_ABILITIES } from '@shared/types/character';
+import { readRoleRanks } from '@shared/rules/roleRanks';
+import type { CharacterSkill } from '@shared/types/character';
+import { hasRoleCheck, ROLE_ABILITIES, roleOfAbility } from '@shared/types/character';
 import { withChipSkills } from '@shared/data/chipGear';
 import { chipTerm } from '@shared/data/skillChip';
 import { formatModifiers, modifierNote } from '@shared/dice/modifiers';
@@ -106,21 +107,17 @@ function DiceTray() {
     const base = withChipSkills(activeChar?.skills ?? [], own?.skillChips ?? [], (name) => ({
       name, level: 0, stat: resolveCatalogSkill(skillCatalogMap, name)?.stat ?? '',
     })).sort((a, b) => a.name.localeCompare(b.name));
-    const role = activeChar?.role as CyberpunkRole | undefined;
-    const roleAbility = role && hasRoleCheck(role) ? ROLE_ABILITIES[role] : undefined; // #501: the others have no such roll
-    if (!roleAbility || activeChar?.role_ability_rank === undefined) return base;
     // Role abilities roll as 1d10 + Rank only — no stat added.
     // Use a sentinel stat key so the stat lookup returns undefined → 0.
-    const roleEntry: CharacterSkill = {
-      name: roleAbility.name,
-      stat: ROLE_STAT_SENTINEL,
-      level: activeChar.role_ability_rank,
-    };
-    return [roleEntry, ...base];
+    // #501: only the abilities with such a roll; #503: of every Role the character has
+    const abilities = readRoleRanks(activeChar).filter((r) => hasRoleCheck(r.role)).reverse()
+      .map((r): CharacterSkill => ({ name: ROLE_ABILITIES[r.role].name, stat: ROLE_STAT_SENTINEL, level: r.gains.length }));
+    return [...abilities, ...base];
   }, [activeChar, own?.skillChips, skillCatalogMap]);
 
   // #652: a role ability is 1d10 + rank with no STAT; #494: only a check of the campaign's character takes Luck
   const isRole = statName === ROLE_STAT_SENTINEL;
+  const abilityRole = isRole ? roleOfAbility(selectedSkillName) : undefined;
   const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
   // #549: what the character's cyberware adds to the picked Skill
   const skillBonuses = serverStat ? bonusesFor(own?.skillBonuses ?? [], selectedSkillName) : [];
@@ -131,7 +128,7 @@ function DiceTray() {
   const [involved, setInvolved] = useState<{ of: string | undefined; ticked: Involves[] } | null>(null);
   const ticked = involved?.of === selectedSkillName ? involved.ticked : null;
   const pool = useLuckPool(activeCampaign?.id);
-  const luckPool = pool && (isRole ? roleLuckRoll(pool.role) !== null : serverStat) ? pool : null;
+  const luckPool = pool && (isRole ? roleLuckRoll(abilityRole) !== null : serverStat) ? pool : null;
 
   async function handleRoll() {
     setError(null);
@@ -160,7 +157,7 @@ function DiceTray() {
       setLoading(true);
       try {
         const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(isRole
-          ? roleRollBody({ campaignId: activeCampaign?.id, rank: skillN, dv: dvN, terms: built.terms, involves: involvesToSend(open, ticked, undefined) })
+          ? roleRollBody({ campaignId: activeCampaign?.id, role: abilityRole, rank: skillN, dv: dvN, terms: built.terms, involves: involvesToSend(open, ticked, undefined) })
           : diceTrayRollBody({
             campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
             skillName: selectedSkillName, cyberware: claimedNow(skillBonuses, claimed), involves: involvesToSend(open, ticked, undefined),
