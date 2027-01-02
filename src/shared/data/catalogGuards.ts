@@ -9,7 +9,7 @@ import { isExoticRules } from '../combat/exoticRules.js';
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { ENCOUNTER_TABLES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { ENCOUNTER_TABLES, TEAM_MEMBER_STATS, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -808,6 +808,46 @@ function isEncounterRow(i: unknown): i is CatalogItemMap['encounters'] {
   }));
 }
 
+/** #502: caps of the Role Ability rows (invented; HP, SP, MOVE and BODY are what a combatant can have). */
+export const ROLE_ABILITY_LIMITS = {
+  name: 100, line: 600, text: 2000, list: 40, entry: 100, rolls: 6, stat: 10, level: 10, rank: 10, count: 10,
+  combatNumber: 30, sp: 50, hp: 200, body: 20, percent: 100, per: 100, months: 12,
+} as const;
+
+function isOperatorDeal(d: unknown): boolean {
+  const L = ROLE_ABILITY_LIMITS;
+  if (!isRec(d)) return false;
+  if (d.type === 'percent') return onlyKeys(d, ['type', 'percent']) && intIn(d.percent, 1, L.percent);
+  if (d.type === 'extra_item') return onlyKeys(d, ['type', 'per']) && intIn(d.per, 1, L.per);
+  if (d.type === 'job_pay') return ownKeys(d, ['type', 'percent', 'dangerous']) && intIn(d.percent, 1, L.percent) && (d.dangerous === undefined || d.dangerous === true);
+  return d.type === 'half_later' && onlyKeys(d, ['type', 'categories', 'months']) && intIn(d.months, 1, L.months)
+    && Array.isArray(d.categories) && d.categories.length > 0 && d.categories.length <= PRICE_CATEGORIES.length && d.categories.every((c) => oneOf(c, PRICE_CATEGORIES));
+}
+
+function isRoleAbilityRow(i: unknown): i is CatalogItemMap['role-abilities'] {
+  const L = ROLE_ABILITY_LIMITS;
+  if (!isRec(i) || !keyStr(i.name, L.name) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  const names = (v: unknown): boolean => Array.isArray(v) && v.length > 0 && v.length <= L.list && v.every((e) => keyStr(e, L.entry));
+  if (i.kind === 'team-member') {
+    return ownKeys(i, ['name', 'kind', 'job', 'cover', 'stats', 'skills', 'cyberware', 'gear', 'role', 'role_ability_rank', 'source'])
+      && keyStr(i.job, L.line) && (i.cover === undefined || keyStr(i.cover, L.line))
+      && Array.isArray(i.stats) && i.stats.length === L.rolls && i.stats.every((r) => isRec(r) && onlyKeys(r, TEAM_MEMBER_STATS) && TEAM_MEMBER_STATS.every((s) => intIn(r[s], 1, L.stat)))
+      && Array.isArray(i.skills) && i.skills.length > 0 && i.skills.length <= L.list && i.skills.every((s) => isRec(s) && onlyKeys(s, ['name', 'level']) && keyStr(s.name, L.entry) && intIn(s.level, 1, L.level))
+      && names(i.cyberware) && names(i.gear)
+      && (i.role === undefined ? i.role_ability_rank === undefined : CYBERPUNK_ROLES.some((r) => r === i.role) && intIn(i.role_ability_rank, 1, L.rank));
+  }
+  if (!intIn(i.from, 1, L.rank) || !intIn(i.to, i.from as number, L.rank)) return false;
+  if (i.kind === 'backup') {
+    return ownKeys(i, ['name', 'kind', 'from', 'to', 'count', 'combat_number', 'sp', 'hp', 'move', 'body', 'text', 'skills', 'source'])
+      && intIn(i.count, 1, L.count) && intIn(i.combat_number, 1, L.combatNumber) && intIn(i.sp, 0, L.sp) && intIn(i.hp, 1, L.hp)
+      && intIn(i.move, 1, L.body) && intIn(i.body, 1, L.body) && keyStr(i.text, L.text) && (i.skills === undefined || names(i.skills));
+  }
+  const gain = i.grease_gain;
+  return i.kind === 'operator' && ownKeys(i, ['name', 'kind', 'from', 'to', 'contacts', 'haggle', 'deal', 'grease', 'grease_gain', 'source'])
+    && keyStr(i.contacts, L.line) && keyStr(i.haggle, L.line) && keyStr(i.grease, L.line) && isOperatorDeal(i.deal)
+    && (gain === undefined || (isRec(gain) && onlyKeys(gain, ['cultures', 'language_level']) && intIn(gain.cultures, 1, L.count) && intIn(gain.language_level, 1, L.level)));
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -832,4 +872,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   hazards: isHazardRow,
   'npc-stat-blocks': isNpcStatBlock,
   encounters: isEncounterRow,
+  'role-abilities': isRoleAbilityRow,
 };

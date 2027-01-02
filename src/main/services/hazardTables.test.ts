@@ -7,10 +7,10 @@ import { chunkHasEvidence } from './extractorRules.js';
 import { GameDataExtractor, HAZARD_GUARD_ERROR, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { precedenceKey } from '../../shared/types/gamedata.js';
 import { SYN_HAZARDS } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'hazards';
 const three = (cells: (i: number) => string) => ['Mild', 'Strong', 'Deadly'].map((n, i) => `| ${n} | [EXAMPLE] | ${cells(i)} |`).join('\n');
@@ -66,15 +66,13 @@ describe('hazards guard', () => {
 });
 
 describe('hazards extraction', () => {
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   const complete = vi.fn(async () => ({ text: '[]', provider: 'cli' }));
   const extractor = () => {
     const stmt = { run: vi.fn(() => ({ changes: 1 })), get: vi.fn(() => undefined), all: vi.fn(() => []) };
     return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
   };
   async function extract(slug: string, text: string): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const { staging, output } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, text, 'utf-8');
     await extractor().extract('12345678-1234-4234-8234-123456789012', staging, [CAT]);
@@ -110,14 +108,14 @@ describe('hazards extraction', () => {
 
   it('UPGRADE_VERSION 29 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(29);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 28 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, upgrade_version: 28 };
     expect(upgradeCategories({ extraction_metadata: meta }, 29, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 29, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 29, 'cyberpunk-red')).toEqual([]);
   });
 
   it('and 40 for one with rows but none for ramming (#591)', () => {
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, encounters: {}, [CAT]: {}, upgrade_version: 39 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, [CAT]: {}, upgrade_version: 39 };
     const file = (hazards: unknown) => ({ [CAT]: hazards, extraction_metadata: meta });
     expect(upgradeCategories(file(SYN_HAZARDS.filter((r) => r.kind !== 'ram')), 40, 'cyberpunk-red')).toEqual([CAT]);
     for (const [hazards, slug] of [[SYN_HAZARDS, 'cyberpunk-red'], [[], 'cyberpunk-red'], [SYN_HAZARDS.slice(0, 3), 'example-supplement']] as const) expect(upgradeCategories(file(hazards), 40, slug)).toEqual([]);

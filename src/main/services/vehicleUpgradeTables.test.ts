@@ -68,7 +68,7 @@ describe('the Nomad tables', () => {
   });
 
   it('UPGRADE_VERSION 41 reads the economy tables of the Core Rulebook again', () => {
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 40 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, upgrade_version: 40 };
     for (const kind of ['motorpool', 'vehicle-upgrade']) {
       const economy = SYN_ECONOMY.filter((r) => r.kind !== kind);
       expect([upgradeCategories({ economy, extraction_metadata: meta }, 41, 'cyberpunk-red'), upgradeCategories({ economy, extraction_metadata: meta }, 41, 'example-supplement')]).toEqual([['economy'], []]);

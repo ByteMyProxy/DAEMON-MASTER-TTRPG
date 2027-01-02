@@ -5,13 +5,13 @@ import path from 'path';
 import { GameDataExtractor } from './GameDataExtractor.js';
 import { parseRoleKitTables, parseRoleSkillTables, parseRoleStatTables } from './roleTemplates.js';
 import { chunkHasEvidence } from './extractorRules.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { BASIC_SKILLS } from '../../shared/data/creationRules.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { precedenceKey, ROLE_TEMPLATE_KINDS } from '../../shared/types/gamedata.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'role-templates';
 const HEADER = '| Roll | INT | REF | DEX | TECH | COOL | WILL | LUCK | MOVE | BODY | EMP |';
@@ -234,7 +234,6 @@ describe('role-templates guard: starting kits (#486)', () => {
 
 describe('role-templates extraction', () => {
   const ID = '12345678-1234-4234-8234-123456789012';
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   /** The STAT tables of the first `stats` roles, two skill tables of five roles, of which `skills` stay, and every kit table. */
   const doc = (stats: number, skills = 2) => [
     ...CYBERPUNK_ROLES.slice(0, stats).map((r) => `## ▶ ${r}\n\n${table()}`),
@@ -244,8 +243,7 @@ describe('role-templates extraction', () => {
   const asked: string[] = [];
 
   async function extract(slug: string, md: string): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const { staging, output } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, md, 'utf-8');
     const stmt = { run: vi.fn(() => ({ changes: 1 })), get: vi.fn(() => undefined), all: vi.fn(() => []) };
@@ -302,13 +300,13 @@ describe('role-templates extraction', () => {
   });
 
   it('UPGRADE_VERSION 9 to 11 re-extract only this category, for a Core file without its entry, its skill lists or its kits', () => {
-        const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, [CAT]: {}, upgrade_version: 9 } };
+        const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, [CAT]: {}, upgrade_version: 9 } };
     expect(upgradeCategories(before, 10, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories(before, 10, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }, { kind: 'kit-weapons' }] }, 11, 'cyberpunk-red')).toEqual([]);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 8 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, upgrade_version: 8 };
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 9, 'cyberpunk-red')).toEqual([]);

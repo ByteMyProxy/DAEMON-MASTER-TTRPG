@@ -107,6 +107,7 @@ export interface ExtractionMetadata {
   economy?: ExtractionCategoryMetadata;                   // #616: likewise
   hazards?: ExtractionCategoryMetadata;                   // #537: likewise
   encounters?: ExtractionCategoryMetadata;                // #637: likewise
+  'role-abilities'?: ExtractionCategoryMetadata;          // #502: likewise
   'npc-stat-blocks'?: ExtractionCategoryMetadata;         // #634: likewise
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe

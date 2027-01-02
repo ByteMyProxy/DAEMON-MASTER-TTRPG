@@ -18,20 +18,20 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_SLUG, ENCOUNTER_TABLES, WHOLE_TABLE_CATEGORIES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, ENCOUNTER_TABLES, TEAM_MEMBER_STATS, tableOf, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry, NpcStatBlockRow, EncounterRow } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { NET_RATINGS } from '../../shared/types/netrun.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
-  AMMO_COST_UNITS, AMMO_TYPES, WEAPON_AMMO_TYPES, CATALOG_VALIDATORS, ENCOUNTER_CHANGES, ENCOUNTER_LIMITS, ECONOMY_LIMITS, HAZARD_DICE_RE, HAZARD_LIMITS, ITEM_REPAIR_LIMITS, MEDICAL_LIMITS, RANGE_LIMITS, SPECIAL_MOVE_LIMITS, NET_ARCHITECTURE_LIMITS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
+  AMMO_COST_UNITS, AMMO_TYPES, WEAPON_AMMO_TYPES, CATALOG_VALIDATORS, ROLE_ABILITY_LIMITS, ENCOUNTER_CHANGES, ENCOUNTER_LIMITS, ECONOMY_LIMITS, HAZARD_DICE_RE, HAZARD_LIMITS, ITEM_REPAIR_LIMITS, MEDICAL_LIMITS, RANGE_LIMITS, SPECIAL_MOVE_LIMITS, NET_ARCHITECTURE_LIMITS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
   SKILL_CATEGORIES, NPC_BLOCK_DICE_RE, NPC_BLOCK_LIMITS, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
   CLIP_SIZE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
   reconcileExpansionMetadata, isSnapshotShaped, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
-  SUSPICIOUS_REASON_LIFEPATH, SUSPICIOUS_REASON_ECONOMY, INCOMPLETE_ECONOMY, SUSPICIOUS_REASON_HAZARDS, INCOMPLETE_HAZARDS, SUSPICIOUS_REASON_ENCOUNTERS, INCOMPLETE_ENCOUNTERS, SUSPICIOUS_REASON_STAT_BLOCKS, SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD, INCOMPLETE_STAT_BLOCKS, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_MEDICAL, SUSPICIOUS_REASON_RANGES, INCOMPLETE_MOVES, SUSPICIOUS_REASON_MOVES, INCOMPLETE_RANGES, INCOMPLETE_MEDICAL, SUSPICIOUS_REASON_ITEM_REPAIR, INCOMPLETE_ITEM_REPAIR, incompleteReason,
+  SUSPICIOUS_REASON_LIFEPATH, SUSPICIOUS_REASON_ECONOMY, INCOMPLETE_ECONOMY, SUSPICIOUS_REASON_HAZARDS, INCOMPLETE_HAZARDS, SUSPICIOUS_REASON_ENCOUNTERS, INCOMPLETE_ENCOUNTERS, SUSPICIOUS_REASON_ROLE_ABILITIES, INCOMPLETE_ROLE_ABILITIES, SUSPICIOUS_REASON_STAT_BLOCKS, SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD, INCOMPLETE_STAT_BLOCKS, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_MEDICAL, SUSPICIOUS_REASON_RANGES, INCOMPLETE_MOVES, SUSPICIOUS_REASON_MOVES, INCOMPLETE_RANGES, INCOMPLETE_MEDICAL, SUSPICIOUS_REASON_ITEM_REPAIR, INCOMPLETE_ITEM_REPAIR, incompleteReason,
   SUSPICIOUS_REASON_LLM_FAILED, SUSPICIOUS_REASON_SITUATIONAL, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, gameDataMessageUpdate,
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
@@ -97,6 +97,7 @@ import { CORE_SPECIAL_MOVE_COUNT, parseSpecialMoves } from './martialArts.js';
 import { CORE_HAZARD_ROW_COUNT, parseHazards } from './hazardTables.js';
 import { CORE_STAT_BLOCK_COUNT, parseStatBlocks } from './statBlocks.js';
 import { parseEncounterTables } from './encounterTables.js';
+import { CORE_ROLE_ABILITY_ROW_COUNT, parseRoleAbilities } from './roleAbilityTables.js';
 import { completeTables } from '../../shared/combat/encounters.js';
 import { CORE_ECONOMY_ROW_COUNT, parseEconomyTables } from './economyTables.js';
 import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
@@ -118,7 +119,7 @@ export type ValidCategory = CatalogCategory;
 export const VALID_CATEGORIES: ValidCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
-  'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters',
+  'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters', 'role-abilities',
 ];
 
 /**
@@ -126,10 +127,10 @@ export const VALID_CATEGORIES: ValidCategory[] = [
  * situational-modifiers, #484 role-templates, #573 net-architecture, #495 item-repair, #556 medical-services, #519 range-table, #527 special-moves, #616 economy): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
  * the category's evidence `success`/0 instead of `failed` (T1-A1).
  */
-export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters']);
+export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters', 'role-abilities']);
 
 /** Printed tables read by a parser only: a table it cannot read is left out, never asked from the LLM (#484, #573, #495, #556, #519, #527, #616). */
-const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters']);
+const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters', 'role-abilities']);
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
 // concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
@@ -179,6 +180,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   'range-table': 'single shot autofire DV based on range weapon type m/yds table',
   'special-moves': 'Martial Arts forms special moves requirement resolution DV',
   encounters: 'street encounter tables daytime evening midnight',
+  'role-abilities': 'Teamwork team members Backup Operator role ability ranks',
   'npc-stat-blocks': 'stock opponents mooks lieutenants mini bosses Skill Bases',
   hazards: 'being on fire drowning asphyxiation electrocution radiation poisons drugs falling',
   economy: 'Lifestyle monthly cost housing real estate rent buy',
@@ -616,7 +618,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 41;  // 41: #592 the Family Motorpool and the vehicle upgrades; 40: #591 what ramming does; 39: #588 what repairing a vehicle takes; 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 42;  // 42: #502 Role Ability tables; 41: #592 the Family Motorpool and the vehicle upgrades; 40: #591 what ramming does; 39: #588 what repairing a vehicle takes; 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -656,6 +658,7 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
   'range-table': ['range'], // evidence category (#519), never sent to the LLM
   'special-moves': ['martial'], // evidence category (#527), never sent to the LLM
   encounters: ['encounters'], // evidence category (#637), never sent to the LLM
+  'role-abilities': ['role ability'], // evidence category (#502), never sent to the LLM
   'npc-stat-blocks': ['mooks'], // evidence category (#634), never sent to the LLM
   hazards: ['electrocution'], // evidence category (#537), never sent to the LLM
   economy: ['lifestyle'], // evidence category (#616), never sent to the LLM
@@ -1686,6 +1689,48 @@ const NPC_STAT_BLOCK_SCHEMA = {
   additionalProperties: false,
 };
 
+// #502: Role Ability tables (Core Rulebook PDF p.156-162). Same bounds as CATALOG_VALIDATORS['role-abilities'], which `passesSchema` also runs
+// (ranks in order, a Role's rank only with the Role).
+const abilityNames = { type: 'array', minItems: 1, maxItems: ROLE_ABILITY_LIMITS.list, items: blockText(ROLE_ABILITY_LIMITS.entry) };
+const abilityRanks = { from: blockInt(1, ROLE_ABILITY_LIMITS.rank), to: blockInt(1, ROLE_ABILITY_LIMITS.rank) };
+const dealSchema = (type: string, properties: Record<string, unknown>, optional: Record<string, unknown> = {}) => (
+  { type: 'object', required: ['type', ...Object.keys(properties)], properties: { type: { const: type }, ...properties, ...optional }, additionalProperties: false });
+const abilitySchema = (kind: string, properties: Record<string, unknown>, optional: Record<string, unknown>) => (
+  { type: 'object', required: ['name', 'kind', ...Object.keys(properties)], properties: { name: blockText(ROLE_ABILITY_LIMITS.name), kind: { const: kind }, source: { type: 'string' }, ...properties, ...optional }, additionalProperties: false });
+const ROLE_ABILITY_SCHEMA = {
+  oneOf: [
+    abilitySchema('team-member', {
+      job: blockText(ROLE_ABILITY_LIMITS.line),
+      stats: {
+        type: 'array', minItems: ROLE_ABILITY_LIMITS.rolls, maxItems: ROLE_ABILITY_LIMITS.rolls,
+        items: { type: 'object', required: [...TEAM_MEMBER_STATS], properties: Object.fromEntries(TEAM_MEMBER_STATS.map((s) => [s, blockInt(1, ROLE_ABILITY_LIMITS.stat)])), additionalProperties: false },
+      },
+      skills: {
+        type: 'array', minItems: 1, maxItems: ROLE_ABILITY_LIMITS.list,
+        items: { type: 'object', required: ['name', 'level'], properties: { name: blockText(ROLE_ABILITY_LIMITS.entry), level: blockInt(1, ROLE_ABILITY_LIMITS.level) }, additionalProperties: false },
+      },
+      cyberware: abilityNames, gear: abilityNames,
+    }, { cover: blockText(ROLE_ABILITY_LIMITS.line), role: { type: 'string', enum: [...CYBERPUNK_ROLES] }, role_ability_rank: blockInt(1, ROLE_ABILITY_LIMITS.rank) }),
+    abilitySchema('backup', {
+      ...abilityRanks, count: blockInt(1, ROLE_ABILITY_LIMITS.count), combat_number: blockInt(1, ROLE_ABILITY_LIMITS.combatNumber), sp: blockInt(0, ROLE_ABILITY_LIMITS.sp),
+      hp: blockInt(1, ROLE_ABILITY_LIMITS.hp), move: blockInt(1, ROLE_ABILITY_LIMITS.body), body: blockInt(1, ROLE_ABILITY_LIMITS.body), text: blockText(ROLE_ABILITY_LIMITS.text),
+    }, { skills: abilityNames }),
+    abilitySchema('operator', {
+      ...abilityRanks, contacts: blockText(ROLE_ABILITY_LIMITS.line), haggle: blockText(ROLE_ABILITY_LIMITS.line), grease: blockText(ROLE_ABILITY_LIMITS.line),
+      deal: {
+        oneOf: [
+          dealSchema('percent', { percent: blockInt(1, ROLE_ABILITY_LIMITS.percent) }),
+          dealSchema('extra_item', { per: blockInt(1, ROLE_ABILITY_LIMITS.per) }),
+          dealSchema('job_pay', { percent: blockInt(1, ROLE_ABILITY_LIMITS.percent) }, { dangerous: { const: true } }),
+          dealSchema('half_later', { categories: { type: 'array', minItems: 1, maxItems: PRICE_CATEGORIES.length, items: { type: 'string', enum: [...PRICE_CATEGORIES] } }, months: blockInt(1, ROLE_ABILITY_LIMITS.months) }),
+        ],
+      },
+    }, {
+      grease_gain: { type: 'object', required: ['cultures', 'language_level'], properties: { cultures: blockInt(1, ROLE_ABILITY_LIMITS.count), language_level: blockInt(1, ROLE_ABILITY_LIMITS.level) }, additionalProperties: false },
+    }),
+  ],
+};
+
 // #637: street encounter tables (Core Rulebook PDF p.418-426). Same bounds as CATALOG_VALIDATORS.encounters, which `passesSchema` also runs
 // (ranges in order, an outcome for every `on`, never both kinds of sides).
 const ENCOUNTER_SCHEMA = {
@@ -2092,6 +2137,7 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   hazards: ajv.compile(HAZARD_SCHEMA),
   'npc-stat-blocks': ajv.compile(NPC_STAT_BLOCK_SCHEMA),
   encounters: ajv.compile(ENCOUNTER_SCHEMA),
+  'role-abilities': ajv.compile(ROLE_ABILITY_SCHEMA),
   economy: ajv.compile(ECONOMY_SCHEMA),
 };
 
@@ -2128,6 +2174,8 @@ export const NPC_BLOCK_GUARD_ERROR = '/ stat block fields are not usable';
 
 /** Fixed validateItem error for an encounter row the shared guard refuses (#637). */
 export const ENCOUNTER_GUARD_ERROR = '/ encounter fields are not usable';
+/** Fixed validateItem error for a Role Ability row the shared guard refuses (#502). */
+export const ROLE_ABILITY_GUARD_ERROR = '/ role ability fields do not match its kind';
 
 /** Fixed validateItem error for an economy row the shared guard refuses (#616). */
 export const ECONOMY_GUARD_ERROR = '/ economy fields do not match its kind';
@@ -2148,6 +2196,7 @@ function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (category === 'economy') return CATALOG_VALIDATORS.economy(item);
   if (category === 'hazards') return CATALOG_VALIDATORS.hazards(item);
   if (category === 'encounters') return CATALOG_VALIDATORS.encounters(item);
+  if (category === 'role-abilities') return CATALOG_VALIDATORS['role-abilities'](item);
   if (category === 'npc-stat-blocks') return CATALOG_VALIDATORS['npc-stat-blocks'](item);
   return true;
 }
@@ -2335,6 +2384,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   'special-moves': '', // #527: read by parseSpecialMoves only, never sent to the LLM
   hazards: '', // #537: read by parseHazards only, never sent to the LLM
   encounters: '', // #637: read by parseEncounterTables only, never sent to the LLM
+  'role-abilities': '', // #502: read by parseRoleAbilities only, never sent to the LLM
   'npc-stat-blocks': '', // #634: read by parseStatBlocks only, never sent to the LLM
   economy: '', // #616: read by parseEconomyTables only, never sent to the LLM
 };
@@ -2408,6 +2458,7 @@ Ignore rules text, examples, and any table that is not a situational modifier ta
   'special-moves': '', // #527: read by parseSpecialMoves only, never sent to the LLM
   hazards: '', // #537: read by parseHazards only, never sent to the LLM
   encounters: '', // #637: read by parseEncounterTables only, never sent to the LLM
+  'role-abilities': '', // #502: read by parseRoleAbilities only, never sent to the LLM
   'npc-stat-blocks': '', // #634: read by parseStatBlocks only, never sent to the LLM
   economy: '', // #616: read by parseEconomyTables only, never sent to the LLM
 };
@@ -2613,13 +2664,12 @@ export function withPreviousRows(category: ValidCategory, own: unknown[], previo
     return out;
   };
   for (const row of own) for (const k of keysOf(row)) keys.add(k);
-  // Lifepath and encounters: the first source owns a whole table, so a previous table is kept only when this answer has none of it.
-  const ownTables = WHOLE_TABLE_CATEGORIES.has(category)
-    ? new Set(own.map(r => (isPlainObject(r) && typeof r.table === 'string' ? r.table : undefined)).filter(t => t !== undefined))
-    : undefined;
-  const extra = previous.filter(row => ownTables
-    ? !(isPlainObject(row) && typeof row.table === 'string' && ownTables.has(row.table))
-    : !keysOf(row).some(k => keys.has(k)));
+  // The first source owns a whole table (`tableOf`), so a previous table is kept only when this answer has none of it.
+  const ownTables = new Set(own.map(r => tableOf(category, r)));
+  const extra = previous.filter(row => {
+    const table = tableOf(category, row);
+    return table === undefined ? !keysOf(row).some(k => keys.has(k)) : !ownTables.has(table);
+  });
   const merged = extra.length ? [...own, ...extra] : own;
   // #419: a previous role table under another slug is the same printed table when its rows say so; the collapse keeps the complete version, else the one with more rows, else the own one (own rows come first).
   return category === 'lifepath' ? canonicaliseRoleTables(merged) : merged;
@@ -3024,7 +3074,7 @@ export class GameDataExtractor {
       const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
         // #634: stat blocks come from the PDF, so another look at the markdown finds nothing. #637: the encounter tables were read from the
         // whole text, and pieces of it would only give broken tables with more rows.
-        .filter(([cat, r]) => r.metadata.status === 'suspicious' && cat !== 'npc-stat-blocks' && cat !== 'encounters')
+        .filter(([cat, r]) => r.metadata.status === 'suspicious' && cat !== 'npc-stat-blocks' && cat !== 'encounters' && cat !== 'role-abilities')
         .map(([cat]) => cat);
 
       if (suspiciousCategories.length > 0) {
@@ -4137,7 +4187,8 @@ export class GameDataExtractor {
     maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
     // #362: the fashion price table is read from the document before normalization: T2.4 drops its style-only rows
     // (a style-name row above a descriptor-only priced row), which name the style of the priced row below them.
-    fashionSource: string = markdown,
+    // #502: so are the Role Ability tables; the normalizer takes a label that stands alone ("Gear") for debris of a page break.
+    rawMarkdown: string = markdown,
     // #376: the run's shared LLM call counters (and outage breaker); absent outside extract().
     llmRun?: LlmRunCalls,
     // #476 R-A6/R-S1: the Fashion Trend map parsed by this run's first fashion pass (the retry reuses it).
@@ -4164,9 +4215,9 @@ export class GameDataExtractor {
     // Pass 1: deterministic table parse (synchronous, no LLM). Critical injuries use the heading-anchored
     // Critical Injury table parser; the other new categories have no table pass.
     // #362: fashion reads its style x slot price table in code; a complete parse needs no LLM pass.
-    const fashionMatrix = category === 'fashion' ? parseFashionMatrix(fashionSource) : undefined;
+    const fashionMatrix = category === 'fashion' ? parseFashionMatrix(rawMarkdown) : undefined;
     // #476 R-A6/R-S1: the Fashion Trend table is parsed once per run (the retry passes the first pass's map in).
-    const fashionTrend = category === 'fashion' ? (fashionTrendIn ?? parseFashionTrendTable(fashionSource)) : undefined;
+    const fashionTrend = category === 'fashion' ? (fashionTrendIn ?? parseFashionTrendTable(rawMarkdown)) : undefined;
     // #468: situational modifiers read their two-column table in code (never parseTableItems); a complete parse needs
     // no LLM pass, an incomplete one sends the evidence chunks to the LLM.
     const situationalTable = category === 'situational-modifiers' && evidence ? parseSituationalModifierTable(markdown) : undefined;
@@ -4190,6 +4241,7 @@ export class GameDataExtractor {
       : category === 'economy' ? (evidence ? parseEconomyTables(markdown) : [])
       : category === 'hazards' ? (evidence ? parseHazards(markdown) : [])
       : category === 'encounters' ? (evidence ? parseEncounterTables(markdown) : [])
+      : category === 'role-abilities' ? (evidence ? parseRoleAbilities(rawMarkdown) : [])
       : category === 'npc-stat-blocks' ? (statBlocks?.rows ?? [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category, undefined, servicesDrops);
@@ -4482,6 +4534,10 @@ export class GameDataExtractor {
       incomplete_reason = incompleteReason(completeTables(valid as EncounterRow[]).length, ENCOUNTER_TABLES.length, INCOMPLETE_ENCOUNTERS);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_ENCOUNTERS;
+    } else if (category === 'role-abilities' && sourceName === CORE_SLUG && valid.length < CORE_ROLE_ABILITY_ROW_COUNT) {
+      incomplete_reason = incompleteReason(valid.length, CORE_ROLE_ABILITY_ROW_COUNT, INCOMPLETE_ROLE_ABILITIES);
+      status = 'suspicious';
+      suspicious_reason = SUSPICIOUS_REASON_ROLE_ABILITIES;
     } else if (category === 'npc-stat-blocks' && sourceName === CORE_SLUG && valid.length < CORE_STAT_BLOCK_COUNT) {
       incomplete_reason = incompleteReason(valid.length, CORE_STAT_BLOCK_COUNT, INCOMPLETE_STAT_BLOCKS);
       status = 'suspicious';
@@ -4651,6 +4707,7 @@ Rules:
         : category === 'special-moves' ? SPECIAL_MOVE_GUARD_ERROR
         : category === 'hazards' ? HAZARD_GUARD_ERROR
         : category === 'encounters' ? ENCOUNTER_GUARD_ERROR
+        : category === 'role-abilities' ? ROLE_ABILITY_GUARD_ERROR
         : category === 'npc-stat-blocks' ? NPC_BLOCK_GUARD_ERROR
         : category === 'economy' ? ECONOMY_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
       return { valid: false, errors: [guardError] };

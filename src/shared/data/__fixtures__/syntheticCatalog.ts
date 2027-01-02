@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES, VEHICLE_DAMAGE } from '../../types/gamedata.js';
-import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, HustleRow, MedicalServiceRow, NpcStatBlockRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
+import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, HustleRow, MedicalServiceRow, NpcStatBlockRow, RangeTableRow, RoleAbilityRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -518,6 +518,20 @@ export const SYN_ENCOUNTERS: readonly EncounterRow[] = [
   { name: 'Midnight 100: [EXAMPLE] Moonrise', table: 'midnight', from: 100, to: 100, title: '[EXAMPLE] Moonrise', text: '[EXAMPLE] A tall figure.', groups: [{ block: 'Tall Order', size: { count: 1 } }] },
 ];
 
+const mate = (n: number): Extract<RoleAbilityRow, { kind: 'team-member' }>['stats'][number] => ({ INT: n, REF: 9 - n, DEX: 4, TECH: 5, COOL: n, WILL: 3, MOVE: 6, BODY: 7, EMP: 2 });
+/** #502: two classes of Team Members (one with a Role Ability), and all ten ranks of Backup and of Operator, with every kind of deal. */
+export const SYN_ROLE_ABILITIES: readonly RoleAbilityRow[] = [
+  { name: 'Company Gardener', kind: 'team-member', job: '[EXAMPLE] Waters the roof.', cover: '[EXAMPLE] Florist', stats: [1, 2, 3, 4, 5, 6].map(mate), skills: [{ name: 'Tide Tables', level: 3 }, { name: 'Small Talk', level: 5 }], cyberware: ['Example Eye'], gear: ['Practice Baton', 'Fold Ladder'] },
+  { name: 'Company Lamplighter', kind: 'team-member', job: '[EXAMPLE] Keeps the lamps lit.', stats: [6, 5, 4, 3, 2, 1].map(mate), skills: [{ name: 'Small Talk', level: 3 }], cyberware: ['Example Eye'], gear: ['Practice Cleaver'], role: 'Tech', role_ability_rank: 3 },
+  { name: '[EXAMPLE] Harbor Wardens', kind: 'backup', from: 1, to: 6, count: 3, combat_number: 7, sp: 4, hp: 22, move: 3, body: 3, text: '[EXAMPLE] Three wardens in a rowing boat. They carry Practice Batons.' },
+  { name: '[EXAMPLE] Night Ferry', kind: 'backup', from: 7, to: 10, count: 2, combat_number: 12, sp: 9, hp: 33, move: 5, body: 5, text: '[EXAMPLE] They come in pairs, with Training Sidearms.', skills: ['Small Talk', 'Tide Tables'] },
+  { name: 'Operator Rank 1-2', kind: 'operator', from: 1, to: 2, contacts: '[EXAMPLE] The harbor master', haggle: '[EXAMPLE] A little cheaper.', deal: { type: 'percent', percent: 7 }, grease: '[EXAMPLE] You know the docks.' },
+  { name: 'Operator Rank 3-5', kind: 'operator', from: 3, to: 5, contacts: '[EXAMPLE] The ferry guild', haggle: '[EXAMPLE] One more for free.', deal: { type: 'extra_item', per: 8 }, grease: '[EXAMPLE] You know other docks.', grease_gain: { cultures: 2, language_level: 3 } },
+  { name: 'Operator Rank 6', kind: 'operator', from: 6, to: 6, contacts: '[EXAMPLE] The lighthouse', haggle: '[EXAMPLE] More pay.', deal: { type: 'job_pay', percent: 15 }, grease: '[EXAMPLE] You know the ships.' },
+  { name: 'Operator Rank 7-9', kind: 'operator', from: 7, to: 9, contacts: '[EXAMPLE] The admiral', haggle: '[EXAMPLE] Pay later.', deal: { type: 'half_later', categories: ['luxury'], months: 2 }, grease: '[EXAMPLE] You know the sea.' },
+  { name: 'Operator Rank 10', kind: 'operator', from: 10, to: 10, contacts: '[EXAMPLE] The tide', haggle: '[EXAMPLE] Much more pay.', deal: { type: 'job_pay', percent: 90, dangerous: true }, grease: '[EXAMPLE] You know everybody.' },
+];
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -547,6 +561,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   hazards: SYN_HAZARDS,
   'npc-stat-blocks': SYN_STAT_BLOCKS,
   encounters: SYN_ENCOUNTERS,
+  'role-abilities': SYN_ROLE_ABILITIES,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

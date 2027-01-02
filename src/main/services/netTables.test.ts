@@ -5,12 +5,12 @@ import path from 'path';
 import { GameDataExtractor, NET_ARCHITECTURE_GUARD_ERROR, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { parseNetArchitectureTables } from './netTables.js';
 import { chunkHasEvidence } from './extractorRules.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { SYN_DEFENSES, SYN_NET_ARCHITECTURE } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { catalogItemKey, precedenceKey } from '../../shared/types/gamedata.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'net-architecture';
 const DIFF = [
@@ -197,15 +197,13 @@ describe('net-architecture guard', () => {
 });
 
 describe('net-architecture extraction', () => {
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   const complete = vi.fn(async () => ({ text: '[]', provider: 'cli' }));
   const extractor = () => {
     const stmt = { run: vi.fn(() => ({ changes: 1 })), get: vi.fn(() => undefined), all: vi.fn(() => []) };
     return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
   };
   async function extract(slug: string, text: string): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const { staging, output } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, text, 'utf-8');
     await extractor().extract('12345678-1234-4234-8234-123456789012', staging, [CAT]);
@@ -249,7 +247,7 @@ describe('net-architecture extraction', () => {
 
   it('UPGRADE_VERSION 12 to 14 re-extract only this category, for a Core file without its entry, without Defenses or without prices', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(14);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 11 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, upgrade_version: 11 };
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'example-supplement')).toEqual([]);
     const having = (rows: unknown[], slug = 'cyberpunk-red') => upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} }, [CAT]: rows }, 14, slug);

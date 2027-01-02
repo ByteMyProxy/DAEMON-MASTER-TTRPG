@@ -7,11 +7,11 @@ import { chunkHasEvidence } from './extractorRules.js';
 import { GameDataExtractor, RANGE_TABLE_GUARD_ERROR, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { bandAt, rangeRowByLabel, rangeRowFor, throwRow } from '../../shared/combat/rangeTable.js';
 import { precedenceKey, type RangeTableRow } from '../../shared/types/gamedata.js';
 import { SYN_RANGE_DVS, SYN_RANGE_TABLE, atDv } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'range-table';
 const table = (head: string[], ...rows: string[][]): string => [head, head.map(() => '---'), ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n');
@@ -88,15 +88,13 @@ it('a throw goes by the row of the Grenade Launcher, cut off at 25 m/yds; withou
 });
 
 describe('range-table extraction', () => {
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   const complete = vi.fn(async () => ({ text: '[]', provider: 'cli' }));
   const extractor = () => {
     const stmt = { run: vi.fn(() => ({ changes: 1 })), get: vi.fn(() => undefined), all: vi.fn(() => []) };
     return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
   };
   async function extract(slug: string, text: string): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const { staging, output } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, text, 'utf-8');
     await extractor().extract('12345678-1234-4234-8234-123456789012', staging, [CAT]);
@@ -135,7 +133,7 @@ describe('range-table extraction', () => {
 
   it('UPGRADE_VERSION 20 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(20);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 19 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, upgrade_version: 19 };
     expect(upgradeCategories({ extraction_metadata: meta }, 20, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 20, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 20, 'cyberpunk-red')).toEqual([]);

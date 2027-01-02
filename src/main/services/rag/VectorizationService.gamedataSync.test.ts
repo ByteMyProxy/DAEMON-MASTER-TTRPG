@@ -16,7 +16,7 @@ import { DatabaseService } from '../database/sqlite.js';
 // Hand-written (not imported) so a reorder of the code list is caught here.
 const CATS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters', 'role-abilities',
 ];
 
 type Meta = Record<string, string>;
@@ -47,6 +47,7 @@ const oneEach = (): Snapshot => ({
   'special-moves': [{ name: 'Counter Throw', move: 'counter_throw', form: 'Judo', dv: 7 }],
   economy: [{ name: '[EXAMPLE] Canteen', kind: 'lifestyle', description: 'Synthetic', cost: 210 }],
   hazards: [{ name: '[EXAMPLE] blaze', kind: 'fire', intensity: 'mild', damage: 3 }],
+  'role-abilities': [{ name: '[EXAMPLE] Wardens', kind: 'backup', from: 1, to: 10, count: 3, combat_number: 7, sp: 4, hp: 22, move: 3, body: 3, text: '[EXAMPLE] Three.' }],
   encounters: [{ name: '[EXAMPLE] Daytime 1-100', table: 'daytime', from: 1, to: 100, title: '[EXAMPLE] Gulls', text: '[EXAMPLE] Loud.' }],
   'npc-stat-blocks': [{ name: '[EXAMPLE] Dock Rowdy', tier: 'mook', stats: { INT: 3, REF: 5, DEX: 5, TECH: 2, COOL: 3, WILL: 3, MOVE: 4, BODY: 5, EMP: 3 }, skill_bases: [{ name: 'Brawling', base: 9 }], hp: 21, armor: [], weapons: [] }],
 });
@@ -280,6 +281,23 @@ describe('VectorizationService.syncGameData (#253)', () => {
       lines.push(...rest);
     }
     expect(lines).toEqual(rows.map(r => `${r.roll_min}: ${r.result}`));
+  });
+
+  it('role-abilities: a chunk per class and per band, cleaned and never too long (#502)', async () => {
+    const backup = (from: number, to: number, text: string) => ({ name: '[EXAMPLE] Wardens', kind: 'backup', from, to, count: 3, combat_number: 7, sp: 4, hp: 22, move: 3, body: 5, text });
+    snapshot = { ...empty(), 'role-abilities': [
+      { name: 'Company Gar\u{E0041}dener', kind: 'team-member', job: 'Waters\u200B the roof.', stats: [], skills: [{ name: 'Tide Tables', level: 3 }], cyberware: ['Eye'], gear: ['Baton', 'Rope'], role: 'Tech', role_ability_rank: 2 },
+      backup(1, 4, 'Three in a boat.'), backup(5, 5, 'x'.repeat(2000)),
+      { name: 'Operator Rank 1-2', kind: 'operator', from: 1, to: 2, contacts: 'The harbor', haggle: 'A deal.', deal: { type: 'percent', percent: 7 }, grease: 'The docks.' },
+    ] };
+    await svc.syncGameData('role-abilities');
+    const [, docs, , ids] = chroma.upsertDocuments.mock.calls[0] as [string, string[], Meta[], string[]];
+    expect(docs[0]).toBe('Company Gardener (Team Member of an Exec, Teamwork)\nWaters the roof.\nSkills: Tide Tables 3\nTech Role Ability at rank 2\nCyberware: Eye\nGear: Baton, Rope');
+    expect(docs[1]).toBe('Backup of a Lawman, ranks 1-4: [EXAMPLE] Wardens\n3 arrive. Combat Number 7, SP 4, HP 22, MOVE 3, BODY 5\nThree in a boat.');
+    expect(docs[2]).toHaveLength(LIFEPATH_CHUNK_MAX_CHARS);
+    expect(docs[3]).toBe('Operator of a Fixer, ranks 1-2\nContacts & Clients: The harbor\nHaggle: A deal.\nGrease: The docks.');
+    expect(ids.slice(1)).toEqual(['gamedata:role-abilities:backup:1', 'gamedata:role-abilities:backup:5', 'gamedata:role-abilities:operator:1']);
+    expect(new Set(ids).size).toBe(4);
   });
 
   it('encounters: a chunk per table with ranges, titles and who it is as printed, no prose, cut between rows', async () => {

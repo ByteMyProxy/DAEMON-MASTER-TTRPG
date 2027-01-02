@@ -2,6 +2,7 @@
 // source: <slug>, corrections of an unloaded slug are skipped (neither applied nor staled), and an own-row miss whose
 // key the slug's raw file held (dropped by the guard, the S1b filter or dedupByPrecedence) is skipped too.
 // Expected values come from .omc/02_plans/issue-359.md (Testing Strategy), not from running the code.
+import { SYN_ROLE_ABILITIES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -212,6 +213,23 @@ describe('overlay precedence: lifepath table owner and core raw program names (F
     svc.init();
     expect(rows(svc, 'lifepath').map(r => `${r.table}:${r.roll_min}`)).toEqual(['friends:1', 'supp_table:1']);
     expect(byId(store, c.id).stale_reason).toBe('invalid_item');
+  });
+
+  // #502: who answers a Lawman's call comes from one book; a class of Team Members stands for itself
+  it('a supplement can neither fill nor break the ranks of Backup, and adds classes of its own', () => {
+    const band = (from: number, to: number, name = `Wardens ${from}`) => ({ name, kind: 'backup', from, to, count: 2, combat_number: 7, sp: 4, hp: 20, move: 3, body: 3, text: '[EXAMPLE]' });
+    const mate = (name: string, job = 'x') => ({ ...SYN_ROLE_ABILITIES[0], name, job });
+    const { svc, store } = setup({ expansions: {
+      'cyberpunk-red': { 'role-abilities': [mate('Company Cook'), band(1, 4), band(8, 10)] },
+      supp: { 'role-abilities': [mate('COMPANY COOKS', 'another'), mate('Company Piper'), band(5, 7), band(2, 2)] },
+    } });
+    const foreign = upsert(store, 'supp', 'role-abilities', 'Wardens 6', band(6, 6));
+    const own = upsert(store, 'cyberpunk-red', 'role-abilities', 'Wardens 5', band(5, 7));
+    const more = upsert(store, 'supp', 'role-abilities', 'Company Porter', mate('Company Porter'));
+    svc.init();
+    expect(svc.getRoleAbilities().map((r) => `${r.source} ${r.name}`).sort()).toEqual(['cyberpunk-red Company Cook', 'cyberpunk-red Wardens 1', 'cyberpunk-red Wardens 5', 'cyberpunk-red Wardens 8', 'supp Company Piper', 'supp Company Porter']);
+    expect([foreign, own, more].map((c) => byId(store, c.id).stale_reason)).toEqual(['invalid_item', null, null]);
+    expect([band(6, 6), mate('Company Cook'), mate('Company Piper')].map((r) => svc.precedenceShadowed('role-abilities', 'supp', { ...r, source: 'supp' }))).toEqual([true, true, false]);
   });
 
   // #637: the encounter tables are rolled on by range too

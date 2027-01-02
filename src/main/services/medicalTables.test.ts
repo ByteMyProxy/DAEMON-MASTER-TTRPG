@@ -5,12 +5,12 @@ import path from 'path';
 import { GameDataExtractor, MEDICAL_GUARD_ERROR, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { CORE_MEDICAL_ROW_COUNT, parseMedicalTables } from './medicalTables.js';
 import { chunkHasEvidence } from './extractorRules.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { precedenceKey } from '../../shared/types/gamedata.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'medical-services';
 const sep = (n: number) => `|${'---|'.repeat(n)}`;
@@ -120,15 +120,13 @@ describe('medical-services guard', () => {
 });
 
 describe('medical-services extraction', () => {
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   const complete = vi.fn(async () => ({ text: '[]', provider: 'cli' }));
   const extractor = () => {
     const stmt = { run: vi.fn(() => ({ changes: 1 })), get: vi.fn(() => undefined), all: vi.fn(() => []) };
     return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
   };
   async function extract(slug: string, text: string): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const { staging, output } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, text, 'utf-8');
     await extractor().extract('12345678-1234-4234-8234-123456789012', staging, [CAT]);
@@ -166,7 +164,7 @@ describe('medical-services extraction', () => {
   });
 
   it('UPGRADE_VERSION 30 re-extracts it for a Core file from before the Trauma Team rows (#542)', () => {
-    const file = (rows: unknown[]) => ({ [CAT]: rows, extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, [CAT]: {}, upgrade_version: 29 } });
+    const file = (rows: unknown[]) => ({ [CAT]: rows, extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, [CAT]: {}, upgrade_version: 29 } });
     expect(upgradeCategories(file([SYN_MEDICAL[0]]), 30, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories(file([...SYN_MEDICAL]), 30, 'cyberpunk-red')).toEqual([]);
     expect(upgradeCategories(file([SYN_MEDICAL[0]]), 30, 'example-supplement')).toEqual([]);
@@ -174,7 +172,7 @@ describe('medical-services extraction', () => {
 
   it('UPGRADE_VERSION 19 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(19);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 18 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, 'role-abilities': {}, upgrade_version: 18 };
     expect(upgradeCategories({ extraction_metadata: meta }, 19, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 19, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 19, 'cyberpunk-red')).toEqual([]);

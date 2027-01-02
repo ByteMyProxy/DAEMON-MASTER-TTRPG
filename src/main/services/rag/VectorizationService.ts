@@ -6,7 +6,7 @@ import { ValidationError, ServiceUnavailableError } from '../../../shared/errors
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
 import { groupText, rangeText } from '../../../shared/combat/encounters.js';
-import { CATALOG_CATEGORIES, ECONOMY_KINDS, ENCOUNTER_TABLES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type EncounterRow, type HazardRow, type NpcStatBlockRow, type MedicalServiceKind, type ItemRepairRow, type VehicleRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, ECONOMY_KINDS, ENCOUNTER_TABLES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type EncounterRow, type RoleAbilityRow, type HazardRow, type NpcStatBlockRow, type MedicalServiceKind, type ItemRepairRow, type VehicleRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1242,6 +1242,20 @@ export class VectorizationService {
             len += 1 + line.length;
           }
           return parts.filter((lines) => lines.length > 0).map((lines, n) => ({ id: `gamedata:encounters:${table}${parts.length > 1 ? `:${n}` : ''}`, text: [header, ...lines].join('\n'), name: header }));
+        }) });
+      }
+
+      // role-abilities (#502): one chunk per class of Team Members and per band of ranks
+      if (want('role-abilities')) {
+        cats.push({ name: 'role-abilities', items: (real('role-abilities') as unknown as RoleAbilityRow[]).map((r) => {
+          const ranks = (x: { from: number; to: number }): string => (x.from === x.to ? `rank ${x.from}` : `ranks ${x.from}-${x.to}`);
+          const lines = r.kind === 'team-member'
+            ? [`${r.name} (Team Member of an Exec, Teamwork)`, r.job, `Skills: ${r.skills.map((s) => `${s.name} ${s.level}`).join(', ')}`, ...(r.role ? [`${r.role} Role Ability at rank ${r.role_ability_rank}`] : []), `Cyberware: ${r.cyberware.join(', ')}`, `Gear: ${r.gear.join(', ')}`]
+            : r.kind === 'backup'
+              ? [`Backup of a Lawman, ${ranks(r)}: ${r.name}`, `${r.count} arrive. Combat Number ${r.combat_number}, SP ${r.sp}, HP ${r.hp}, MOVE ${r.move}, BODY ${r.body}`, r.text]
+              : [`Operator of a Fixer, ${ranks(r)}`, `Contacts & Clients: ${r.contacts}`, `Haggle: ${r.haggle}`, `Grease: ${r.grease}`];
+          const clean = lines.map((l) => stripInvisible(l));
+          return { id: `gamedata:role-abilities:${r.kind}:${r.kind === 'team-member' ? meaningNameKey(r.name) : r.from}`, text: capCodePoints(clean.join('\n'), LIFEPATH_CHUNK_MAX_CHARS), name: clean[0] };
         }) });
       }
 

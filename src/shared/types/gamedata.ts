@@ -491,6 +491,8 @@ export const CATALOG_CATEGORIES = [
   'npc-stat-blocks',
   // #637: who is met on the street by time of day (Core PDF p.418-426); not purchasable
   'encounters',
+  // #502: Team Members, Backup and the Operator ranks (Core PDF p.156-162); not purchasable
+  'role-abilities',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -691,6 +693,34 @@ export interface EncounterRow {
   source?: string;
 }
 
+/** #502: the STATs a Team Member has (Core Rulebook PDF p.156-158): no LUCK. */
+export const TEAM_MEMBER_STATS = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'MOVE', 'BODY', 'EMP'] as const;
+export type TeamMemberStat = typeof TEAM_MEMBER_STATS[number];
+export const ROLE_ABILITY_KINDS = ['team-member', 'backup', 'operator'] as const;
+/** #502: a class of Team Members of an Exec. `stats[n]`: with n + 1 on the 1d6. Skill names without "(x2)". */
+export interface TeamMemberRow {
+  name: string; kind: 'team-member'; job: string; cover?: string;
+  stats: Record<TeamMemberStat, number>[]; skills: { name: string; level: number }[]; cyberware: string[]; gear: string[];
+  role?: CyberpunkRole; role_ability_rank?: number; source?: string;
+}
+/** #502: who answers a Lawman's call at the ranks `from`-`to` (PDF p.159-160). `text`: as printed; `skills`: what the Combat Number also stands for. */
+export interface BackupRow {
+  name: string; kind: 'backup'; from: number; to: number; count: number; combat_number: number;
+  sp: number; hp: number; move: number; body: number; text: string; skills?: string[]; source?: string;
+}
+/** #502: what a won haggle gives. `extra_item`: one more for free when buying `per`; `half_later`: half the price after `months`. */
+export type OperatorDeal =
+  | { type: 'percent'; percent: number }
+  | { type: 'extra_item'; per: number }
+  | { type: 'job_pay'; percent: number; dangerous?: true }
+  | { type: 'half_later'; categories: PriceCategory[]; months: number };
+/** #502: the Operator ranks of a Fixer (PDF p.161-162); Reach and Night Market are the `operator` rows of `economy`. `grease_gain`: newly gained at this band. */
+export interface OperatorRankRow {
+  name: string; kind: 'operator'; from: number; to: number; contacts: string; haggle: string; deal: OperatorDeal; grease: string;
+  grease_gain?: { cultures: number; language_level: number }; source?: string;
+}
+export type RoleAbilityRow = TeamMemberRow | BackupRow | OperatorRankRow;
+
 /** #591: `dodge_dv`: of somebody on foot; `injury`: the name of the Critical Injury everybody in the crash suffers. */
 export interface RamHazardRow { name: string; kind: 'ram'; dice: string; dodge_dv: number; injury: string; source?: string }
 export type HazardRow = RamHazardRow | FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
@@ -721,6 +751,7 @@ export interface CatalogItemMap {
   hazards: HazardRow;
   'npc-stat-blocks': NpcStatBlockRow;
   encounters: EncounterRow;
+  'role-abilities': RoleAbilityRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -733,10 +764,18 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters', 'role-abilities'] as const satisfies readonly CatalogCategory[];
 
-/** Categories whose rows are looked up by a roll on a table: a table comes from one source, and from one reading, as a whole (#260 A7, #637). */
-export const WHOLE_TABLE_CATEGORIES: ReadonlySet<CatalogCategory> = new Set<CatalogCategory>(['lifepath', 'encounters']);
+/** Categories with tables that come from one source, and from one reading, as a whole (#260 A7, #637, #502). */
+export const WHOLE_TABLE_CATEGORIES: ReadonlySet<CatalogCategory> = new Set<CatalogCategory>(['lifepath', 'encounters', 'role-abilities']);
+
+/** The table of such a category a row belongs to; undefined for a row that stands for itself (a class of Team Members). */
+export function tableOf(category: CatalogCategory, row: unknown): string | undefined {
+  if (!WHOLE_TABLE_CATEGORIES.has(category) || typeof row !== 'object' || row === null) return undefined;
+  const { table, kind } = row as Record<string, unknown>;
+  if (category === 'role-abilities') return kind === 'backup' || kind === 'operator' ? kind : undefined;
+  return typeof table === 'string' ? table : undefined;
+}
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -839,6 +878,10 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'economy' && item.kind === 'vehicle-upgrade') return typeof item.name === 'string' ? `vehicle-upgrade|${meaningNameKey(item.name)}` : undefined; // #592: many of one rank
   if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
   if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
+  if (category === 'role-abilities') {
+    if (item.kind === 'team-member') return typeof item.name === 'string' ? `team-member|${meaningNameKey(item.name)}` : undefined;
+    return typeof item.kind === 'string' && isKeyPart(item.from) ? `${item.kind}|${item.from}` : undefined;
+  }
   if (category === 'encounters') return typeof item.table === 'string' && isKeyPart(item.from) ? `${item.table}|${item.from}` : undefined;
   if (category === 'npc-stat-blocks') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
   if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
