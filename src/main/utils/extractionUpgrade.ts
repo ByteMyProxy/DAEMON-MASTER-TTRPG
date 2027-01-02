@@ -76,7 +76,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   could not be read and there are no rows. No LLM call.
  * - `encounters` (Core Rulebook only) when the metadata has no own entry for it (#637, UPGRADE_VERSION 32). No LLM call.
  * - `role-abilities` (Core Rulebook only) when the metadata has no own entry for it (#502, UPGRADE_VERSION 42), or when it has rows but none of
- *   kind `impact` (#504, 43). No LLM call.
+ *   kind `impact` (#504, 43) or none of kind `awareness` (#505, 44). No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
@@ -141,7 +141,7 @@ export function upgradeCategories(
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'hazards') || (hazards.length > 0 && !hazards.some(r => isRecord(r) && own(r, 'kind') === 'ram')))) needs.add('hazards');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'encounters')) needs.add('encounters');
   const abilities = rows('role-abilities');
-  if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'role-abilities') || (abilities.length > 0 && !abilities.some(r => isRecord(r) && own(r, 'kind') === 'impact')))) needs.add('role-abilities');
+  if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'role-abilities') || (abilities.length > 0 && ['impact', 'awareness'].some(kind => !abilities.some(r => isRecord(r) && own(r, 'kind') === kind))))) needs.add('role-abilities');
   const blocks = own(m, 'npc-stat-blocks');
   if (sourceName === CORE_SLUG && (blocks === undefined
     || (isRecord(blocks) && own(blocks, 'suspicious_reason') === SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD))) needs.add('npc-stat-blocks');

@@ -5,6 +5,7 @@ import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { copyRecovery } from '../../shared/rules/therapy.js';
 import { copyLiving } from '../../shared/rules/living.js';
 import { copyRoleRanks } from '../../shared/rules/roleRanks.js';
+import { copyAwareness } from '../../shared/rules/combatAwareness.js';
 import { copySheetFields } from '../../shared/data/sheetNotes.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 
@@ -29,6 +30,7 @@ export function overlayAuthoritativeCharacterFields(
     if (data.ip !== undefined) wsCharacter.ip = data.ip;
     if (data.skills !== undefined) wsCharacter.skills = data.skills;
     copyRoleRanks(data, wsCharacter); // #501
+    copyAwareness(data, wsCharacter); // #505
     if (data.cultural_origin !== undefined) wsCharacter.cultural_origin = data.cultural_origin; // #489: goes with the skill's name
     copySheetFields(data, wsCharacter, true);
     copyRecovery(data, wsCharacter, true); // #556

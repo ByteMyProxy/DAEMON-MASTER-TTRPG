@@ -32,6 +32,8 @@ export type Odds =
 export interface OwnFacts {
   status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored' | 'critical_injuries' | 'hurt_hand'> & Partial<Pick<CombatStatus, 'legs_out' | 'drug_effects'>> | null;
   own: Pick<CampaignCharacter, 'skillChips' | 'skillBonuses' | 'attackBonuses'> | null;
+  /** #505: what Precision Attack of a Solo adds to every attack of the character. */
+  precision?: RollModifier;
 }
 
 export interface OddsAttack extends AttackRoll {
@@ -53,7 +55,7 @@ const noStat = (missing: string, view: CombatantView, { status }: OwnFacts): Odd
 
 const UNKNOWN = { combatNumber: "The target's Combat Number is not known", defense: "The target's DEX is not known", stat: (name: string) => `The attacker's ${name} is not known` };
 
-function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFacts): AttackerSide | null {
+function attackerSide(view: CombatantView, a: OddsAttack, { status, own, precision }: OwnFacts): AttackerSide | null {
   if (view.kind === 'npc') {
     const npc = npcAttackerSide(view, a.attackKind, a.level, a.quality);
     return npc && { ...npc, hurtHand: a.hurtHand, attackGear: attackBonusTerms(a.weaponBonuses ?? [], { kind: a.attackKind, aimed: isAimed(a.location), distance: a.distance, mode: a.mode }) }; // #594
@@ -62,7 +64,7 @@ function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFa
   if (stat === null || stat === undefined) return null;
   return {
     view, stat, skill: a.level, quality: a.quality, wound: status!.wound_state, painless: status!.wound_ignored, injuries: status!.critical_injuries, hurtHand: a.hurtHand,
-    chip: attackChipTerm(own?.skillChips ?? [], a.attackKind, a.skill, a.level),
+    chip: attackChipTerm(own?.skillChips ?? [], a.attackKind, a.skill, a.level), role: precision,
     attackGear: attackBonusTerms([...(own?.attackBonuses ?? []), ...(a.weaponBonuses ?? [])], { kind: a.attackKind, aimed: isAimed(a.location), distance: a.distance, mode: a.mode }),
   };
 }

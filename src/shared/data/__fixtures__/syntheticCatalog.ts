@@ -533,6 +533,13 @@ export const SYN_ROLE_ABILITIES: readonly RoleAbilityRow[] = [
   { name: 'Single Passenger', kind: 'impact', audience: 'single', dv: 7 },
   { name: 'Small Boatload', kind: 'impact', audience: 'small', dv: 11, up_to: 4 },
   { name: 'Huge Harbor', kind: 'impact', audience: 'huge', dv: 16 },
+  // invented costs; Precision 2 a step, not the book's
+  { name: 'Hard Shell', kind: 'awareness', ability: 'deflection', cost: 5, max: 2 },
+  { name: 'Steady Wings', kind: 'awareness', ability: 'fumble', cost: 3, max: 1 },
+  { name: 'Early Bird', kind: 'awareness', ability: 'initiative', cost: 1 },
+  { name: 'Sharp Beak', kind: 'awareness', ability: 'precision', cost: 2, max: 4 },
+  { name: 'Soft Spot', kind: 'awareness', ability: 'weakness', cost: 1 },
+  { name: 'Owl Eyes', kind: 'awareness', ability: 'detection', cost: 1 },
 ];
 
 /** The whole synthetic Core catalog. No category is empty. */

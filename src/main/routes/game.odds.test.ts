@@ -10,6 +10,7 @@ import { attackOdds, grabOdds, type OddsAttack, type OwnFacts } from '../../rend
 import { attackSkillLevel, skillLookupFromMap } from '../../shared/combat/combatants.js';
 import { isAfraid } from '../../shared/combat/facedown.js';
 import { sumModifiers, type RollModifier } from '../../shared/dice/modifiers.js';
+import { awarenessTerm, awarenessView } from '../../shared/rules/combatAwareness.js';
 import { luckTerms } from '../../shared/rules/luck.js';
 import type { CombatStatus, CombatantView, EncounterView } from '../../shared/types/combat.js';
 
@@ -70,7 +71,7 @@ async function scene() {
   const read = async () => {
     const get = async (url: string) => ok(await request(app).get(url)).body;
     const [{ encounter }, status, own] = await Promise.all([get(`/api/game/encounter/${id}`), get(`/api/game/combat-status/${id}`), get(`/api/game/character/${id}`)]) as [{ encounter: EncounterView }, CombatStatus, Record<string, never>];
-    const facts: OwnFacts = { status, own: { skillChips: own.skill_chips, skillBonuses: own.skill_bonuses, attackBonuses: own.attack_bonuses } };
+    const facts: OwnFacts = { status, own: { skillChips: own.skill_chips, skillBonuses: own.skill_bonuses, attackBonuses: own.attack_bonuses }, precision: awarenessTerm(awarenessView(own.character, gameDataService.getRoleAbilities()), gameDataService.getRoleAbilities(), 'precision') };
     const [you, npc] = (['player', 'npc'] as const).map((k) => encounter.combatants.find((c) => c.kind === k)!);
     return { encounter, facts, you, npc };
   };
@@ -109,6 +110,18 @@ describe('the chance and the roll have the same numbers', () => {
     const hurt = await s.compare('you', { ...shot, dodge: true }, {}); // the target rolls instead of the DV
     expect(hurt.defense.mode).toBe('dodge');
     expect(hurt.attack.applied_modifiers!.map((t) => t.source)).toContain('wound');
+  });
+
+  it('Precision Attack of a Solo (#505): in a shot and a blow, not in the dodge or a Grab', async () => {
+    const s = await scene();
+    ok(await request(app).put(`/api/inventory/${campaignManager.getCampaignCharacterId(s.id)}/combat-awareness`).send({ split: { precision: 2 } }));
+    const shot = { attackKind: 'ranged' as const, skill: 'Handgun', quality: 'excellent' as const, distance: atDv(13), dv: 13 };
+    for (const r of [await s.compare('you', shot, {}), await s.compare('you', { attackKind: 'brawling' }, {})]) expect(r.attack.applied_modifiers).toContainEqual({ source: 'role', label: 'Sharp Beak', value: 2 });
+    const r = await s.compare('npc', { attackKind: 'brawling' }, {});
+    for (const side of [r.attack, r.defense]) expect(side.applied_modifiers!.map((t) => t.source)).not.toContain('role');
+    const { facts, you, npc } = await s.read();
+    const grab = ok(await post('/api/game/grab', { campaign_id: s.id, attacker_id: you.id, target_id: npc.id, in_reach: true, goal: 'hold' })).body as { roll: Side };
+    expect(grabOdds(you, npc, { unseen: false, afraid: false, modifiers: [] }, facts)).toMatchObject({ bonus: bonusOf(grab.roll) });
   });
 
   it('TeleOptics count from their distance on', async () => {

@@ -43,6 +43,8 @@ import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { DYING_ERRORS } from '@shared/combat/dying';
 import { isAfraid } from '@shared/combat/facedown';
+import { useAwareness } from '@/lib/combatAwareness';
+import { awarenessTerm } from '@shared/rules/combatAwareness';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { VEHICLE_TARGET_ERRORS, glassBetween, ridersOf, steers } from '@shared/combat/vehicleTarget';
 import { ATTACK_AREAS, areaProblem, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
@@ -204,7 +206,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const gmControlled = isPlayerAttacker && status?.gm_controlled === true; // #557
   const pair = `${attacker?.id ?? ''}/${target?.id ?? ''}`;
   const attackerSkills = skillLookupFromMap(attacker?.skills ?? {});
-  const facts: OwnFacts = { status, own };
+  const awareness = useAwareness(own?.character); // #505
+  const facts: OwnFacts = { status, own, precision: awarenessTerm(awareness.view, awareness.rows, 'precision') };
 
   // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
   const rides = rideWeapons(status, attacker, encounter.combatants); // #594
@@ -477,7 +480,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const sheet = { character: own?.character ?? character, chips: own?.skillChips ?? [], status };
   const inHand = isPlayerAttacker ? inOwnHand ?? [] : [];
   const others: ActionCard[] = attacker ? moreCards(attacker, {
-    encounter, status, medtech: isMedtech, coverage: traumaTier(sheet.character), weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
+    encounter, status, medtech: isMedtech, awareness: isPlayerAttacker ? awareness.view : null, coverage: traumaTier(sheet.character), weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
   }) : [];
   if (more !== '' && !others.some((c) => c.key === more)) setMore(''); // done with it, e.g. the one gun it was for is loaded
   const chooseMore = (key: string) => {

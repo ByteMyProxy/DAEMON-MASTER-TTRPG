@@ -1,4 +1,6 @@
 import type { BoughtQuality } from '../../shared/data/weaponQuality.js';
+import { AWARENESS_ERRORS } from '../../shared/rules/combatAwareness.js';
+import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { KIT_ERRORS } from '../../shared/data/vehicleKit.js';
 import { readSaleOrder, SALE_ERRORS, type SaleResult } from '../../shared/rules/selling.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
@@ -417,6 +419,29 @@ router.post('/:characterId/vehicles/:inventoryId/mount', async (req: Request, re
       svc.combatService.assertCanWork(campaignId, gun);
       return act();
     }, 'MOUNT: a weapon on a vehicle'));
+  } catch (error) { next(error); }
+});
+
+// PUT /api/inventory/:characterId/combat-awareness {split} - how a Solo splits the points of Combat Awareness (#505, Core PDF p.147): free outside a
+// fight and before Initiative, an Action once it is rolled, and in a run without a fight, where the app counts Turns too
+router.put('/:characterId/combat-awareness', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    const body = asObject(req.body);
+    const split = ownValue(body, 'split');
+    if (!body || Object.keys(body).length !== 1 || split === null || typeof split !== 'object') throw new ValidationError(AWARENESS_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const campaignId = svc.inventoryService.campaignOf(characterId);
+    const act = () => ({ combat_awareness: svc.characterManager.setAwareness(characterId, campaignId, split, svc.gameDataService.getRoleAbilities()) });
+    if (campaignId === null) { res.json(act()); return; }
+    res.json(await svc.netrunningService.ownAction(campaignId, (_counts, _scope, state) => {
+      svc.combatService.assertPlayerControls(characterId, state);
+      return act();
+    }, 'COMBAT AWARENESS: split anew', (state) => {
+      const fight = svc.encounterService.getActive(campaignId);
+      return fight ? fight.round !== null : state.netrun_state?.active === true;
+    }));
   } catch (error) { next(error); }
 });
 

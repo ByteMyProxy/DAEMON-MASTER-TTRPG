@@ -13,11 +13,12 @@ import { ApiError, apiClient } from '@/lib/api';
 import { inFight, logText, resetBoard } from '@/pages/__fixtures__/board';
 import { goButton, openChoices, pickOption } from '@/pages/__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
+import { signalCharacterChange } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { useNpcStore } from '@/state/npcStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_RANGE_TABLE, SYN_ROLE_ABILITIES, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
 import { FACEDOWN_ERRORS } from '@shared/combat/facedown';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
 import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
@@ -87,6 +88,51 @@ afterEach(() => {
   container.remove();
   setCatalogSnapshot({});
   useCatalogStore.setState({ snapshotVersion: null });
+});
+
+describe('Combat Awareness (#505)', () => {
+  const solo = { name: 'V', role: 'Solo', role_ability_rank: 5, combat_awareness: { precision: 2 }, skills: [] };
+  const put = vi.mocked(apiClient.put);
+  const step = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  beforeEach(() => {
+    act(() => { setCatalogSnapshot({ weapons: [SYN_WEAPON_PISTOL], 'range-table': SYN_RANGE_TABLE, 'role-abilities': SYN_ROLE_ABILITIES } as never); });
+    api.get.mockResolvedValue({ character: solo, campaign_character_id: 'c', encounter: null, state: null });
+    put.mockResolvedValue({});
+  });
+
+  it('splits the points anew: only what the rank pays can be chosen', async () => {
+    await show(status(), [YOU, NPC], 2);
+    await more('Combat Awareness');
+    expect(text()).toContain('1 of 5 points left');
+    expect(why()).toBe('The points are split like this already.');
+    expect([step('More Sharp Beak').disabled, step('More Owl Eyes').disabled, step('Less Owl Eyes').disabled]).toEqual([true, false, true]);
+    await click(step('More Owl Eyes'));
+    expect(step('More Owl Eyes').disabled).toBe(true);
+    expect(goButton(container).textContent).toBe('Split like this (Action)');
+    await go();
+    expect(put).toHaveBeenCalledWith('/api/inventory/c/combat-awareness', { split: { precision: 2, detection: 1 } });
+    expect(logText()).toContain('splits the points of Combat Awareness anew');
+  });
+
+  it('a draft is not taken over by another character', async () => {
+    await show(status(), [YOU, NPC], 2);
+    await more('Combat Awareness');
+    await click(step('More Owl Eyes'));
+    api.get.mockResolvedValue({ character: { ...solo, combat_awareness: {} }, campaign_character_id: 'd', encounter: null, state: null });
+    await act(async () => { signalCharacterChange(); });
+    expect(text()).toContain('5 of 5 points left');
+  });
+
+  it('is free before Initiative, off once the Action is used, and not there for an enemy', async () => {
+    await show(status(), [YOU, NPC]);
+    await more('Combat Awareness');
+    await click(step('More Owl Eyes'));
+    expect(goButton(container).textContent).toBe('Split like this');
+    await show(status(), [{ ...YOU, turn_action: USED }, NPC], 2);
+    expect(goButton(container).disabled).toBe(true);
+    act(() => useCombatStore.setState({ actorId: 'npc', targetId: 'you' }));
+    expect(cardsNow()).not.toContain('Combat Awareness');
+  });
 });
 
 describe('the cards', () => {

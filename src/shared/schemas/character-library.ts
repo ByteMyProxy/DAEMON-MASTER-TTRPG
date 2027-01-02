@@ -295,6 +295,8 @@ export const LibraryCharacterSchema = {
         }
       }
     },
+    // #505: server-owned, a client value is ignored; whether it fits is asked at use time (`awarenessView`)
+    combat_awareness: { type: 'object' as const, maxProperties: 20 },
     // #487: the player-kept sheet areas and the GM's maximum-HP override
     addictions: { type: 'array' as const, maxItems: SHEET_LIMITS.addictions, items: { type: 'string' as const, maxLength: SHEET_LIMITS.text } },
     housing: { type: 'string' as const, maxLength: SHEET_LIMITS.text },

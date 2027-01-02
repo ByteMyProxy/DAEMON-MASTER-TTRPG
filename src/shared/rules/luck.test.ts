@@ -45,8 +45,8 @@ describe('spending Luck (#494)', () => {
     expect(luckTerms(0)).toEqual([]);
     expect(luckTerms(3)).toEqual([{ source: 'luck', label: 'LUCK', value: 3 }]);
     expect(luckTerms(20).map((t) => t.value)).toEqual([10, 10]);
-    expect(MODIFIER_LIMITS.appliedCount).toBe(34);
-    expect([...MODIFIER_LIMITS.appliedSum]).toEqual([-126, 131]);
+    expect(MODIFIER_LIMITS.appliedCount).toBe(35);
+    expect([...MODIFIER_LIMITS.appliedSum]).toEqual([-126, 141]);
     expect(() => validateRequestModifiers(luckTerms(1))).toThrow('Invalid modifiers');
   });
 });

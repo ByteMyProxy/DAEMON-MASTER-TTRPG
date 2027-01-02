@@ -19,6 +19,8 @@ export interface AttackerSide {
   /** `runBy`: the row of the character who runs this Defense (#626). */
   view: CombatantView; runBy?: string; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
   chip?: RollModifier | null; painless?: boolean; attackGear?: readonly RollModifier[]; grappled?: ModifierContext['grappled'];
+  /** #505: Precision Attack of a Solo. */
+  role?: RollModifier;
   /** #532: the character's Critical Injuries, also when they run a Defense; an NPC's are on `view`. `hurtHand`: the weapon needs the hurt one. */
   injuries?: readonly ActiveCriticalInjury[]; hurtHand?: boolean;
 }
@@ -107,7 +109,7 @@ export function attackPool(attacker: AttackerSide, req: Pick<AttackRoll, 'attack
     // #468/#470: what the attack takes by itself (Aimed Shot, wound, quality), then the request terms
     terms: terms('attack', {
       combatant: attacker.view, aimed: isAimed(req.location), attackKind: req.attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
-      chip: attacker.chip, painless: attacker.painless, attackGear: attacker.attackGear, grappled: attacker.grappled, afraid: req.afraid,
+      chip: attacker.chip, painless: attacker.painless, attackGear: attacker.attackGear, role: attacker.role, grappled: attacker.grappled, afraid: req.afraid,
       injuries: attacker.injuries, ...(attacker.hurtHand ? { involves: ['hand'] as const } : {}),
     }, req.modifiers ?? []),
   };

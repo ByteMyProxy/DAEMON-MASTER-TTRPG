@@ -9,7 +9,7 @@ import { isExoticRules } from '../combat/exoticRules.js';
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { AUDIENCES, ENCOUNTER_TABLES, TEAM_MEMBER_STATS, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { AUDIENCES, AWARENESS_ABILITIES, ENCOUNTER_TABLES, TEAM_MEMBER_STATS, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -839,6 +839,10 @@ function isRoleAbilityRow(i: unknown): i is CatalogItemMap['role-abilities'] {
   if (i.kind === 'impact') {
     return ownKeys(i, ['name', 'kind', 'audience', 'dv', 'up_to', 'source']) && oneOf(i.audience, AUDIENCES) && intIn(i.dv, 1, L.dv)
       && (i.audience === 'small' ? intIn(i.up_to, 1, L.people) : i.up_to === undefined);
+  }
+  if (i.kind === 'awareness') {
+    return ownKeys(i, ['name', 'kind', 'ability', 'cost', 'max', 'source']) && oneOf(i.ability, AWARENESS_ABILITIES) && intIn(i.cost, 1, L.rank)
+      && (i.max === undefined || intIn(i.max, 1, Math.floor(L.rank / (i.cost as number))));
   }
   if (!intIn(i.from, 1, L.rank) || !intIn(i.to, i.from as number, L.rank)) return false;
   if (i.kind === 'backup') {

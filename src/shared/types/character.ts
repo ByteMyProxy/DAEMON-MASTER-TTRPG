@@ -16,6 +16,7 @@ import type { BoughtQuality } from '../data/weaponQuality.js';
 import type { KitChoices } from '../data/roleKits.js';
 import type { SheetFields } from '../data/sheetNotes.js';
 import type { RoleRank } from '../rules/roleRanks.js';
+import type { Split } from '../rules/combatAwareness.js';
 
 /** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
 export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
@@ -204,6 +205,8 @@ export interface CyberpunkCharacter extends SheetFields {
   role_ability_rank?: number;
   /** #501: server-owned. */
   role_ranks?: RoleRank[];
+  /** #505: how a Solo has split the points of Combat Awareness (`rules/combatAwareness.ts`). Server-owned. */
+  combat_awareness?: Split;
 }
 
 export interface CharacterSummary {

@@ -1,16 +1,16 @@
 /**
  * #502: reads the tables of the Role Abilities that the app cannot ship: the classes of Team Members of an Exec (Core Rulebook PDF
  * p.156-158), who answers a Lawman's call (p.159-160), what each Operator rank gives a Fixer (p.161-162) and the DVs of a
- * Rockerboy's Charismatic Impact (#504, p.145). No LLM and no book
+ * Rockerboy's Charismatic Impact (#504, p.145) and what a Solo's Combat Awareness costs (#505, p.147). No LLM and no book
  * data here. A class that is not whole is left out; of the ranks there are all ten or none (#252).
  */
 import { CATALOG_VALIDATORS, ROLE_ABILITY_LIMITS } from '../../shared/data/catalogGuards.js';
 import { CYBERPUNK_ROLES, roleAbilityName } from '../../shared/types/character.js';
-import { PRICE_CATEGORIES, TEAM_MEMBER_STATS, meaningNameKey, type BackupRow, type ImpactRow, type OperatorRankRow, type RoleAbilityRow, type TeamMemberRow } from '../../shared/types/gamedata.js';
+import { PRICE_CATEGORIES, TEAM_MEMBER_STATS, meaningNameKey, type AwarenessAbility, type AwarenessRow, type BackupRow, type ImpactRow, type OperatorRankRow, type RoleAbilityRow, type TeamMemberRow } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
-/** What a whole Core Rulebook gives: five classes, six groups of Backup, six bands of Operator, three audiences. */
-export const CORE_ROLE_ABILITY_ROW_COUNT = 20;
+/** What a whole Core Rulebook gives: five classes, six groups of Backup, six bands of Operator, three audiences, six abilities of a Solo. */
+export const CORE_ROLE_ABILITY_ROW_COUNT = 26;
 const LIMITS = { lines: 400, chars: 6000, sections: 20 } as const;
 const ROLLS = 6;
 
@@ -211,7 +211,36 @@ function impact(line: string): ImpactRow[] | null {
   ];
 }
 
-/** Every whole class once, and the ranks of Backup and Operator, each all ten or none. */
+/** The heading the abilities stand under; the example box in front of it names some of them too. */
+const AWARENESS_HEADING = 'combatawarenesssoloroleability';
+/** Each ability by its heading, with what one step of it reads like. `each`: point by point. */
+const AWARENESS: ReadonlyMap<string, { ability: AwarenessAbility; name: string; step: RegExp | 'once' | { each: RegExp } }> = new Map([
+  ['damagedeflection', { ability: 'deflection', name: 'Damage Deflection', step: /^decrease the first damage you take this Round by (\d{1,2})$/i }],
+  ['fumblerecovery', { ability: 'fumble', name: 'Fumble Recovery', step: 'once' }],
+  ['initiativereaction', { ability: 'initiative', name: 'Initiative Reaction', step: { each: /\bEach point adds a \+ ?(\d{1,2}) to Initiative rolls\b/i } }],
+  ['precisionattack', { ability: 'precision', name: 'Precision Attack', step: /^you add a \+ ?(\d{1,2}) to any Attacks made$/i }],
+  ['spotweakness', { ability: 'weakness', name: 'Spot Weakness', step: { each: /\bEach point adds a \+ ?(\d{1,2}) to the damage\b/i } }],
+  ['threatdetection', { ability: 'detection', name: 'Threat Detection', step: { each: /\bEach point adds a \+ ?(\d{1,2}) to any Perception Checks\b/i } }],
+]);
+const ONCE_RE = /\bFor (\d{1,2}) points, you ignore critical failures\b/i;
+const ANY_STEP_RE = /\bFor \d{1,3} points?\b/gi;
+const STEP_RE = /\bFor (\d{1,2}) points, ([^.]{1,80})\./gi;
+
+/** #505: what one ability costs; null when its text says it in other words, or its steps do not go up evenly by 1. */
+function awareness({ ability, name, step }: NonNullable<ReturnType<typeof AWARENESS.get>>, text: string): AwarenessRow | null {
+  if (step === 'once') {
+    const cost = Number(ONCE_RE.exec(text)?.[1] ?? 'x');
+    return Number.isInteger(cost) ? { name, kind: 'awareness', ability, cost, max: 1 } : null;
+  }
+  const steps = [...text.matchAll(STEP_RE)];
+  if (steps.length !== (text.match(ANY_STEP_RE) ?? []).length) return null; // a step in other words: nobody knows the highest one
+  if (!(step instanceof RegExp)) return steps.length === 0 && step.each.exec(text)?.[1] === '1' ? { name, kind: 'awareness', ability, cost: 1 } : null;
+  const cost = Number(steps[0]?.[1] ?? 'x');
+  const even = steps.every(([, points, what], n) => Number(points) === cost * (n + 1) && Number(step.exec(what)?.[1]) === n + 1);
+  return steps.length > 0 && even ? { name, kind: 'awareness', ability, cost, max: steps.length } : null;
+}
+
+/** Every whole class once, and the ranks of Backup and Operator, each all ten or none; the audiences and the abilities of a Solo likewise. */
 export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
   const lines = markdown.split(/\r?\n/);
   const classes = new Map<string, TeamMemberRow>();
@@ -221,6 +250,10 @@ export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
   let classesSeen = 0;
   let audiences: ImpactRow[] | null = null;
   let unclear = false; // #504: the sentence in other words, or twice with other numbers: nobody knows which counts (#252)
+  const solo = new Map<AwarenessAbility, AwarenessRow>(); // #505
+  let soloSeen = 0;
+  let soloBroken = false;
+  let underSolo = false;
   for (let i = 0; i < lines.length; i++) {
     if (!unclear && lines[i].length <= MAX_EVIDENCE_LINE_CHARS && lines[i].includes(IMPACT_START)) {
       const rows = impact(lines[i]);
@@ -237,7 +270,21 @@ export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
       if (row && CATALOG_VALIDATORS['role-abilities'](row) && !classes.has(meaningNameKey(row.name))) classes.set(meaningNameKey(row.name), row);
       continue;
     }
-    const rank = RANK_RE.exec(letters(lines[i]));
+    const heading = letters(lines[i]);
+    if (heading === AWARENESS_HEADING) {
+      underSolo = true;
+      continue;
+    }
+    const of = underSolo && !soloBroken ? AWARENESS.get(heading) : undefined;
+    if (of) {
+      const section = ++soloSeen > LIMITS.sections ? null : sectionAfter(lines, i);
+      const row = section && section.table.length === 0 ? awareness(of, section.text) : null;
+      const before = solo.get(of.ability);
+      if (!row || !CATALOG_VALIDATORS['role-abilities'](row) || (before && JSON.stringify(before) !== JSON.stringify(row))) soloBroken = true;
+      else solo.set(of.ability, row);
+      continue;
+    }
+    const rank = RANK_RE.exec(heading);
     if (!rank) continue;
     const kind = ranks[rank[1] as 'backup' | 'operator'];
     const [from, to] = [Number(rank[2]), Number(rank[3] ?? rank[2])];
@@ -248,5 +295,5 @@ export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
     else kind.rows.push(row);
   }
   const whole = (['backup', 'operator'] as const).flatMap((k) => (!ranks[k].broken && ranks[k].rows.at(-1)?.to === 10 ? ranks[k].rows : []));
-  return [...classes.values(), ...whole, ...(unclear ? [] : audiences ?? [])];
+  return [...classes.values(), ...whole, ...(unclear ? [] : audiences ?? []), ...(!soloBroken && solo.size === AWARENESS.size ? solo.values() : [])];
 }
