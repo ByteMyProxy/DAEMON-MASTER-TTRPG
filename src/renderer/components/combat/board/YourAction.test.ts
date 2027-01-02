@@ -104,6 +104,48 @@ it('a target behind bulletproof glass (#593): said, and sent only when the windo
   expect(text()).not.toContain('bulletproof glass');
 });
 
+describe('a weapon of a vehicle (#594)', () => {
+  const CAR = row('van', { defense_spot: '', stats: {}, weapons: null, hp: { current: 50, max: 50 }, vehicle: { item: 'car', move: 20, moving: true } } as Partial<CombatantView>);
+  const ride = (id: string, seat: string, more: object = {}) => gun(id, { equipped: false, rof: 1, vehicle: { item: 'car', name: '[EXAMPLE] van', seat, ...(seat === 'driver' ? { facing: 'front' } : {}) }, rounds: { count: 4, size: 8 }, loaded: '[EXAMPLE] Round', loads: [{ item_id: 'lot', name: '[EXAMPLE] Round', rounds: 30 }], ...more });
+  const guns = status(gun('own'), ride('hood', 'driver'), ride('ring', 'passenger', { hurt_hand: true, connection_problem: 'Not connected' }));
+  const wheel = { driving: { item: 'car', name: 'van', move: 20 }, aboard: 'van' } as Partial<CombatantView>;
+
+  it('is a card for the character who drives, and is not reloaded on the move', async () => {
+    await act(async () => { useCombatStore.setState({ targetId: 'npc' }); });
+    await show(guns, view(null, { ...YOU, ...wheel }, row('npc'), CAR));
+    expect(card('[EXAMPLE] hood').textContent).toContain('on the [EXAMPLE] van, front');
+    expect(card('[EXAMPLE] ring')).toBeUndefined();
+    await click(card('[EXAMPLE] hood'));
+    expect(text()).toContain('An onboard weapon is not reloaded while the vehicle moves.');
+    const reload = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Reload')!;
+    expect(reload().disabled).toBe(true);
+    expect(card('Thrown')).toBeUndefined();
+    await show(guns, view(null, { ...YOU, ...wheel }, row('npc'), { ...CAR, vehicle: { item: 'car', move: 20 } } as CombatantView));
+    expect(reload().disabled).toBe(false);
+  });
+
+  it('is offered to an NPC next to their own, sent by its row, and reloaded by them', async () => {
+    await act(async () => { useCombatStore.setState({ actorId: 'npc', targetId: 'other' }); });
+    await show(guns, view(null, YOU, row('npc', { aboard: 'van' } as Partial<CombatantView>), row('other'), CAR));
+    expect(card('[EXAMPLE] own')).toBeUndefined();
+    await click(card('[EXAMPLE] ring'));
+    expect(text()).not.toContain('Not connected');
+    await pick('range', `${atDv(13) - 3}`);
+    await click(goButton(container));
+    expect(api.post.mock.calls.at(-1)).toEqual(['/api/game/attack', expect.objectContaining({ attacker_id: 'npc', weapon_inventory_id: 'ring', weapon_damage: '2d6' })]);
+    expect(api.post.mock.calls.at(-1)![1]).not.toHaveProperty('weapon_name');
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Reload')!);
+    expect(api.post).toHaveBeenCalledWith('/api/inventory/c/weapons/ring/reload', { item_id: 'lot', combatant_id: 'npc' });
+    await act(async () => { useCombatStore.setState({ actorId: 'other', targetId: 'npc' }); });
+    await act(async () => { useCombatStore.setState({ actorId: 'npc', targetId: 'other' }); });
+    expect(text()).not.toContain('Magazine: 4 of 8'); // somebody else was picked in between
+    await click(card('[EXAMPLE] ring'));
+    expect(text()).toContain('Magazine: 4 of 8');
+    await click(card('Ranged')); // their own again
+    expect(text()).not.toContain('Magazine: 4 of 8');
+  });
+});
+
 afterEach(() => {
   resetBoard();
   act(() => { root.unmount(); });

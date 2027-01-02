@@ -1,3 +1,4 @@
+import { FACINGS } from '../data/vehicleWeapons.js';
 import { BILLS, MONTHLY_BILLS } from '../rules/livingEvents.js';
 import { TRAUMA_TIERS } from '../rules/traumaTeam.js';
 import { HOME_ACTS, LIVING_NAME_MAX } from '../rules/living.js';
@@ -187,13 +188,27 @@ export const validateHeldItem = ajv.compile({
   additionalProperties: false,
   properties: { item_id: { type: 'string', maxLength: 60 } },
 });
-/** #592: a bought upgrade for a vehicle, or one from the Family by name. */
+const FACING = { type: 'string', enum: [...FACINGS] };
+/** #592: a bought upgrade for a vehicle, or one from the Family by name; `facing`: where an onboard weapon points (#594). */
 export const validateVehicleUpgrade = ajv.compile({
+  oneOf: [
+    { type: 'object', required: ['item_id'], additionalProperties: false, properties: { item_id: { type: 'string', maxLength: 60 }, facing: FACING } },
+    { type: 'object', required: ['family'], additionalProperties: false, properties: { family: { type: 'string', minLength: 1, maxLength: 100 }, facing: FACING } },
+  ],
+});
+/** #594: a weapon onto the mount of a vehicle, or (null) off it; `combatant_id`: an NPC of the fight does it. */
+export const validateMount = ajv.compile({
   type: 'object',
-  minProperties: 1,
-  maxProperties: 1,
+  required: ['mount_id', 'weapon_id'],
   additionalProperties: false,
-  properties: { item_id: { type: 'string', maxLength: 60 }, family: { type: 'string', minLength: 1, maxLength: 100 } },
+  properties: { mount_id: { type: 'string', maxLength: 60 }, weapon_id: { type: ['string', 'null'], maxLength: 60 }, combatant_id: { type: 'string', maxLength: 60 } },
+});
+/** #594: the weapon a Nomad's Family gives, by its printed name. */
+export const validateFamilyGift = ajv.compile({
+  type: 'object',
+  required: ['weapon'],
+  additionalProperties: false,
+  properties: { weapon: { type: 'string', minLength: 1, maxLength: 100 } },
 });
 /** #592: a vehicle of the Family Motorpool, by its printed name. */
 export const validateMotorpool = ajv.compile({
@@ -208,6 +223,13 @@ export const validateHostOption = ajv.compile({
   required: ['item_id', 'on'],
   additionalProperties: false,
   properties: { item_id: { type: 'string', maxLength: 60 }, on: { type: 'boolean' } },
+});
+/** #594: the same for the Reload Action, which an NPC can take on a weapon of a vehicle. */
+export const validateReloadAction = ajv.compile({
+  type: 'object',
+  required: ['item_id'],
+  additionalProperties: false,
+  properties: { item_id: { type: ['string', 'null'], maxLength: 60 }, combatant_id: { type: 'string', maxLength: 60 } },
 });
 /** #522: the ammunition to reload with, null to empty the magazine. */
 export const validateReload = ajv.compile({

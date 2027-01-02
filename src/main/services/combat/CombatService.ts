@@ -84,6 +84,8 @@ import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseS
 import { defensePool } from '../../../shared/netrunning/defenses.js';
 import { breathUntil, diceText, fireDamage, hazardDice, HAZARD_ERRORS, readDice, vacuumKills, VACUUM_STATS, withoutVacuum, withVacuum, type HazardName, type HazardRequest } from '../../../shared/combat/hazards.js';
 import { vehicleKey } from '../../../shared/combat/vehicleTarget.js';
+import { seatProblem, workProblem, type GunPlace } from '../../../shared/combat/vehicleGunner.js';
+import { VEHICLE_WEAPON_ERRORS } from '../../../shared/data/vehicleWeapons.js';
 import { canJumpAside, crewOf, DODGE_SKILL, goesOn, RAM_ERRORS, ramKind, ramProblem, ramText, type RamRequest } from '../../../shared/combat/ramming.js';
 import { FALL_ERRORS, FALL_SKILL, fallText, fallTimes, type FallRequest } from '../../../shared/combat/falling.js';
 import { DOSE_ERRORS, doseRule, doseText, readDrugged, RESIST_SKILL, type DoseRequest, type Drugged, type DrugEndRequest } from '../../../shared/combat/doses.js';
@@ -326,6 +328,8 @@ interface AttackWeapon {
   keyed?: boolean;
   /** #532: needs the hand that is hurt. */
   hurtHand?: boolean;
+  /** #594: a vehicle holds it. */
+  mounted?: true;
 }
 
 const BATTERY_NAME = 'Battery pack';
@@ -1073,22 +1077,69 @@ export class CombatService {
    * (`attackWeapon`), not jammed (409), with damage dice when the catalog lists it (409, #662), its facts merged with the request (400 on a contradiction), and for a Poor
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
-  private checkedWeaponRow(characterId: string, hold: WeaponHold, req: WeaponRequest): CheckedWeapon {
-    const airhypo = this.airhypoAttack(characterId, hold, req);
+  private checkedWeaponRow(characterId: string, hold: WeaponHold, req: WeaponRequest, mounted = false): CheckedWeapon {
+    const airhypo = mounted ? null : this.airhypoAttack(characterId, hold, req);
     if (airhypo) return airhypo;
     const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand, charges, gear } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (gear?.connection_problem && req.attackKind === 'ranged') throw new ConflictError(gear.connection_problem); // #605
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
-    const weapon: AttackWeapon = { ...mergeWeaponFacts(facts, req), hurtHand };
+    const weapon: AttackWeapon = { ...mergeWeaponFacts(facts, req), hurtHand, ...(mounted ? { mounted } : {}) };
+    if (hold.npc) weapon.keyed = false; // #594: its key is set to the character, or to nobody
     checkFire(req.fireMode, weapon, round ?? undefined, round ? this.inventoryService.roundsLeft(characterId, row) : charges);
     const powered = charges !== undefined && req.attackKind === 'ranged'; // #603
     if (powered && charges < 1) throw new ConflictError(BATTERY_ERRORS.EMPTY);
     if (powered && !this.inventoryService.chargeFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     if (req.attackKind === 'thrown' && (round !== null) !== (req.fireMode === 'blast')) throw new ValidationError(round ? FIRE_ERRORS.BLAST_ONLY : FIRE_ERRORS.NO_BLAST); // #524
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
-    return { row, weapon, coat, rangeNames, bonuses: gear?.attack_bonuses ?? [], ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
+    return { row, weapon, coat, rangeNames, bonuses: gear?.attack_bonuses ?? [], ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round, hold.npc) } : {}) };
+  }
+
+  /**
+   * The row an attack names: the character's own weapon, or one of a vehicle of theirs (#594), which whoever sits right for it can fire, an NPC
+   * too: with their own hands, wounds and BODY, and nothing of the character but the weapon and its rounds.
+   */
+  private namedRow(campaignId: string, state: WorldState, view: CombatantView, req: WeaponRequest): { characterId: string } & CheckedWeapon {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const gun = characterId === null ? null : this.inventoryService.vehicleWeaponOf(characterId, req.weaponInventoryId as string);
+    const npc = view.kind !== 'player';
+    if (npc && (!gun || req.drugId !== undefined)) throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
+    if (characterId === null) throw new NotFoundError('Inventory item');
+    if (gun) {
+      if (req.drugId !== undefined) throw new ValidationError(DRUG_ERRORS.AIRHYPO_ONLY);
+      const problem = seatProblem(gun, view, this.encounters.getActive(campaignId)?.combatants ?? []);
+      if (problem !== null) throw new ConflictError(problem);
+      if (npc && gun.seat === 'passenger' && handsFree([], false, view.critical_injuries) === 0) throw new ConflictError(CLOSE_ERRORS.HANDS);
+    }
+    const hold: WeaponHold = npc ? { injuries: view.critical_injuries, body: view.stats.BODY ?? null, npc: true } : this.holdOf(campaignId, state);
+    return { characterId, ...this.checkedWeaponRow(characterId, hold, req, gun !== null) };
+  }
+
+  /**
+   * #594: an NPC in the fight works on a weapon of the vehicle they are in: reloads it, clears its jam, puts it on the mount or takes it off.
+   * Their Action, unless nothing was there to do (`needed`); a refusal takes all of it back.
+   */
+  async workAs<T>(campaignId: string, combatantId: string, place: () => GunPlace | null, work: (scope: string | null) => T, needed: (done: T) => boolean = () => true): Promise<T> {
+    return this.inUnit(campaignId, () => {
+      const gun = place(); // read here: it can come off its mount while this waits
+      if (!gun) throw new ValidationError(VEHICLE_WEAPON_ERRORS.NPC_WORK);
+      const fight = this.encounters.getActive(campaignId)!;
+      const problem = workProblem(gun, this.inFight(campaignId, combatantId), fight.combatants, true);
+      if (problem !== null) throw new ConflictError(problem);
+      const done = work(fight.round === null ? null : fight.id);
+      if (needed(done)) this.encounters.takeAidAction(campaignId, combatantId);
+      return done;
+    });
+  }
+
+  /** #594: whether the character can work on it where they are; outside a fight, and for what is on no vehicle, nothing is in the way. */
+  assertCanWork(campaignId: string, gun: GunPlace | null): void {
+    const fight = gun && this.encounters.getActive(campaignId);
+    if (!fight) return;
+    const me = fight.combatants.find((c) => c.kind === 'player') ?? { id: '' };
+    const problem = workProblem(gun, me, fight.combatants);
+    if (problem !== null) throw new ConflictError(problem);
   }
 
   /** #611 (Core PDF p.353): an Airhypo forces a dose on somebody with a Melee Attack of its own, without damage. Null: another weapon. */
@@ -1124,7 +1175,7 @@ export class CombatService {
     if (attackKind !== 'ranged' || !weapon?.limits) return;
     const problem = limitProblem(weapon.limits, {
       mode: fireMode === undefined ? 'single' : fireMode === 'autofire' ? 'autofire' : 'area', aimed: isAimed(location),
-      body: view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY ?? null, mounted: view.mounted === true || view.defense_spot !== null,
+      body: view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY ?? null, mounted: view.mounted === true || view.defense_spot !== null || weapon.mounted === true,
     });
     if (problem !== null) throw new ConflictError(problem);
   }
@@ -1169,11 +1220,11 @@ export class CombatService {
   }
 
   /** What a round does (#553, #522), by its catalog row; one that does not fire for this character is refused. */
-  private roundEffect(characterId: string, round: InventoryItem): AmmoEffect {
+  private roundEffect(characterId: string, round: InventoryItem, npc = false): AmmoEffect {
     const hit = this.gameDataService.getItemByKey(round.item_key);
     if (hit?.catalogCategory !== 'ammunition') return { other: true };
     const needs = readAmmoNeeds(hit.item.requirements);
-    if (needs !== undefined && !this.inventoryService.hasWorkingCyberware(characterId, needs)) throw new ConflictError(WEAPON_ERRORS.AMMO_NEEDS);
+    if (needs !== undefined && (npc || !this.inventoryService.hasWorkingCyberware(characterId, needs))) throw new ConflictError(WEAPON_ERRORS.AMMO_NEEDS);
     return readAmmoEffect(hit.item.effect, hit.item.name);
   }
 
@@ -3077,9 +3128,9 @@ export class CombatService {
     CombatService.liveOrThrow(target0);
     if ((req.luck || req.secondLuck) && attacker0.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     if (req.arrowId !== undefined && req.weaponInventoryId === undefined) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
-    if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
+    const gunner = req.weaponInventoryId !== undefined && attacker0.kind !== 'player'; // #594: an NPC in a vehicle of the character
     if (req.cyberarm !== undefined && (attackKind !== 'brawling' || attacker0.kind === 'player')) throw new ValidationError(CLOSE_ERRORS.CYBERARM);
-    CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
+    if (!gunner) CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
 
     this.checkAim(campaignId, target0, req);
 
@@ -3092,7 +3143,7 @@ export class CombatService {
     let rangeNames: readonly string[] = [];
     let state0: WorldState = DEFAULT_WORLD_STATE; // for the check of an NPC a coated weapon hits (#552)
     let npcDefender = npcSide;
-    if (attacker0.kind === 'player' || target0.kind === 'player' || attacker0.defense_spot !== null || target0.defense_spot !== null) {
+    if (attacker0.kind === 'player' || target0.kind === 'player' || attacker0.defense_spot !== null || target0.defense_spot !== null || gunner) {
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
       state0 = state;
       // #582: a drone attacks with its own weapons, through `defenseStrike` only
@@ -3100,13 +3151,14 @@ export class CombatService {
       npcDefender = (view) => this.npcDefender(campaignId, state, view);
       if (attacker0.kind !== 'player') {
         if (target0.kind !== 'player') CombatService.statOrThrow(attacker0.stats[statName]);
+        if (gunner) ({ weapon: weapon0, rangeNames } = this.namedRow(campaignId, state, attacker0, req));
+        if (gunner && target0.kind === 'player') throw new ValidationError(VEHICLE_WEAPON_ERRORS.AT_CHARACTER);
       }
       if ((attacker0.kind === 'player' || target0.kind === 'player') && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       if (attacker0.kind === 'player' && state.character) {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (req.weaponInventoryId !== undefined) {
-          if (characterId === null) throw new NotFoundError('Inventory item');
-          ({ weapon: weapon0, rangeNames } = this.checkedWeaponRow(characterId, this.holdOf(campaignId, state), req));
+          ({ weapon: weapon0, rangeNames } = this.namedRow(campaignId, state, attacker0, req));
         } else if (armed && characterId !== null) {
           throw new ValidationError(WEAPON_ERRORS.REQUIRED);
         }
@@ -3165,9 +3217,10 @@ export class CombatService {
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
       ? { autofire: { rounds: burstRounds(weapon), max: weapon!.autofire!, ...(attack.hit ? { times: autofireTimes(attack.rollResult, attack.dv, weapon!.autofire!) } : {}) } } : {});
-    const npcAttacker = (view: CombatantView): AttackerSide => {
-      const side = npcAttackerSide(view, attackKind, levelOf(burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)), CombatService.npcWeapon(view, attackKind)?.quality);
+    const npcAttacker = (view: CombatantView, gun?: CheckedWeapon | null): AttackerSide => {
+      const side = npcAttackerSide(view, attackKind, levelOf(burst ? AUTOFIRE_SKILL : gun?.weapon.skill ?? skill0, skillLookupFromMap(view.skills)), gun ? gun.weapon.quality : CombatService.npcWeapon(view, attackKind)?.quality);
       if (side === null) throw CombatService.noRoll('stat_missing');
+      if (gun) return { ...side, attackGear: attackBonusTerms(gun.bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance, mode: burst ? 'autofire' : 'single' }) }; // #594
       return { ...side, hurtHand: this.typedHurtHand(campaignId, state0, view, req) };
     };
     // #520: the dice of an unarmed attack come from the attacker's BODY as it is in the unit; refused before the attack counts
@@ -3182,7 +3235,7 @@ export class CombatService {
     };
     // #649: a Poor NPC weapon jams on a natural 1, hit or miss. True when stored on the attacker's row.
     const jamNpc = (attacker: AttackerSide, attack: AttackResolution): boolean => {
-      if (attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false; // an NPC's rounds have no second chance
+      if (gunner || attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false; // an NPC's rounds have no second chance
       const which = npcWeaponKind(attackKind);
       if (which === null) return false;
       this.encounters.markNpcJammed(campaignId, encounterId, attacker.view.id, which);
@@ -3205,10 +3258,8 @@ export class CombatService {
         // quality, jam, cap; armor equipped while the attack awaited)
         let weaponRow: { characterId: string } & CheckedWeapon | null = null;
         const unitCharacterId = playerAttack !== null ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
-        if (playerAttack !== null && req.weaponInventoryId !== undefined) {
-          const characterId = unitCharacterId;
-          if (characterId === null) throw new NotFoundError('Inventory item');
-          weaponRow = { characterId, ...this.checkedWeaponRow(characterId, this.holdOf(campaignId, state0), req) };
+        if (req.weaponInventoryId !== undefined) {
+          weaponRow = this.namedRow(campaignId, state0, attacker, req);
           if (ranged) range = this.rangeOf(req, weaponRow.rangeNames);
         }
         let side: AttackerSide;
@@ -3231,16 +3282,16 @@ export class CombatService {
             quality: (weaponRow?.weapon ?? weapon0)?.quality,
           };
         } else {
-          side = npcAttacker(attacker);
+          side = npcAttacker(attacker, weaponRow);
         }
-        this.checkGrappled(campaignId, state0, attacker, req);
+        if (!weaponRow?.weapon.mounted) this.checkGrappled(campaignId, state0, attacker, req);
         const named = this.strikeInjury(campaignId, state0, attacker, target, req);
         const dmg = weaponRow !== null && !burst ? weaponDice(weaponRow.weapon) : damageOf(side, state0);
         const coat = weaponRow?.coat ?? null;
         const own = (weaponRow?.weapon ?? weapon0)?.own;
         if (own?.shooter && !shooter) throw new ConflictError(WEAPON_ERRORS.CHANGED);
         const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own, (weaponRow?.weapon ?? weapon0)?.keyed, req.filled); // #598, #603
-        const second = this.secondRoll(campaignId, burst || isAimed(location) ? undefined : effect.second, req.secondLuck);
+        const second = this.secondRoll(campaignId, burst || gunner || isAimed(location) ? undefined : effect.second, req.secondLuck);
         this.checkLimits(campaignId, state0, attacker, weaponRow?.weapon ?? weapon0, req);
         const dose = req.drugId !== undefined && weaponRow ? this.inventoryService.drugDose(weaponRow.characterId, req.drugId) : null; // #611
         if (dose) this.checkDrug(campaignId, state0, target, dose);
@@ -3491,7 +3542,7 @@ export class CombatService {
     const dice = blast ? weaponDice(weapon) : SHELL.dice;
     // #598; #599: a grenade or rocket nobody has a row for is the standard one, unless an exotic weapon's text may say otherwise
     const effect = weaponEffect(own?.ammo ?? (blast && (!weapon.own || weapon.own.read) ? this.standardBlast(attackKind === 'thrown' ? 'grenade' : range!.weapon) : {}), weapon.own, weapon.keyed);
-    const second = this.secondRoll(campaignId, blast ? effect.second : undefined, req.secondLuck);
+    const second = this.secondRoll(campaignId, blast && attacker.kind === 'player' ? effect.second : undefined, req.secondLuck);
     const unseen = this.encounters.unseen(campaignId); // #528
     const targets = this.withoutHeld(campaignId, state, this.inArea(campaignId, state, encounterId, req.targets, { kind: attackKind, attackerId }, unseen), blast);
 
@@ -3646,25 +3697,24 @@ export class CombatService {
     const blast = req.mode === 'blast';
     const attackKind = req.attackKind ?? 'ranged';
     if ((req.luck || req.secondLuck) && !player) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
-    if (req.weaponInventoryId !== undefined && !player) throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     if (player && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-    const npcWeapon = attackKind === 'thrown' ? null : CombatService.npcWeapon(view, attackKind); // refuses one that is jammed or on the ground; a grenade is neither of its weapons
+    const npcWeapon = attackKind === 'thrown' || req.weaponInventoryId !== undefined ? null : CombatService.npcWeapon(view, attackKind); // refuses one that is jammed or on the ground; a grenade is neither of its weapons
     const { weaponInventoryId, weaponDamage, weaponSkill } = req;
     const asked: WeaponRequest = { weaponInventoryId, attackKind, location: 'body', fireMode: req.mode, ...(blast ? { weaponDamage, weaponSkill } : {}) };
     const characterId = player ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
     if (characterId !== null && weaponInventoryId === undefined) throw new ValidationError(WEAPON_ERRORS.REQUIRED);
-    if (characterId === null && weaponInventoryId !== undefined) throw new NotFoundError('Inventory item');
-    const own = characterId === null ? undefined
-      : { characterId, ...this.checkedWeaponRow(characterId, this.holdOf(campaignId, state), asked) };
+    const own = weaponInventoryId === undefined ? undefined : this.namedRow(campaignId, state, view, asked);
     const { weapon, rangeNames } = own ?? this.areaWeapon(req, asked);
     if (!own) this.checkGrappled(campaignId, state, view, req);
     this.checkLimits(campaignId, state, view, weapon, asked);
     if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(weapon.skill ?? '')) throw new ValidationError(RANGED_SKILL_ERROR);
     const range = blast ? this.rangeOf({ attackKind, fireMode: req.mode, weaponType: req.weaponType, distance: req.distance }, rangeNames) : undefined;
     const statName = attackStatName(attackKind);
+    const fitted = { kind: attackKind, aimed: false, distance: req.distance, mode: blast ? 'single' : req.mode === 'shell' ? 'shell' : 'suppressive' } as const;
     if (!player) {
-      const side = npcAttackerSide(view, attackKind, attackSkillLevel(attackKind, weapon.skill, skillLookupFromMap(view.skills)), npcWeapon?.quality);
+      const side = npcAttackerSide(view, attackKind, attackSkillLevel(attackKind, weapon.skill, skillLookupFromMap(view.skills)), own ? weapon.quality : npcWeapon?.quality);
       if (side === null) throw CombatService.noRoll('stat_missing');
+      if (own) return { weapon, own, range, side: { ...side, attackGear: attackBonusTerms(own.bonuses, fitted) } }; // #594
       return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, range, side: { ...side, hurtHand: this.typedHurtHand(campaignId, state, view, req) } };
     }
     const { ref, dex, skills, wound, armorPenalty, chips, painless, grappled, injuries } = this.characterSide(campaignId, state, view);
@@ -3672,7 +3722,7 @@ export class CombatService {
     return { weapon, own, range, side: {
       view, quality: weapon.quality, stat: CombatService.statOrThrow(statName === 'REF' ? ref : dex), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], attackKind, weapon.skill, skill), painless, grappled, injuries,
       hurtHand: own ? weapon.hurtHand : this.typedHurtHand(campaignId, state, view, req),
-      attackGear: this.gearTerms(campaignId, own?.bonuses, { kind: attackKind, aimed: false, distance: req.distance, mode: blast ? 'single' : req.mode === 'shell' ? 'shell' : 'suppressive' }),
+      attackGear: this.gearTerms(campaignId, own?.bonuses, fitted),
     } };
   }
 
@@ -6102,11 +6152,18 @@ export class CombatService {
     });
   }
 
+  /** #594: an NPC clears the jam of a weapon on the mount of the vehicle they are in: their Action, when there was one. */
+  async clearJamAs(campaignId: string, combatantId: string, inventoryId: string): Promise<ClearJamResult> {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return this.workAs(campaignId, combatantId, () => (characterId ? this.inventoryService.vehicleWeaponOf(characterId, inventoryId) : null), () => this.inventoryService.clearJam(characterId!, inventoryId), (done) => done.was_jammed);
+  }
+
   /** POST /api/game/clear-jam (#470): clear one weapon row's jam; no campaign character -> 404 like a foreign row. */
   async clearJam(campaignId: string, inventoryId: string): Promise<ClearJamResult> {
     await this.validateCampaign(campaignId);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) throw new NotFoundError('Inventory item');
+    this.assertCanWork(campaignId, this.inventoryService.vehicleWeaponOf(characterId, inventoryId));
     return this.inventoryService.clearJam(characterId, inventoryId);
   }
 }

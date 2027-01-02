@@ -2,7 +2,8 @@ import { readShorted } from '../../../shared/data/cyberwareCondition.js';
 import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { deckPlace } from '../../../shared/netrunning/deck.js';
-import { MAX_PER_VEHICLE, countedNames, isFamily, onVehicle, upgradesByVehicle } from '../../../shared/data/vehicleUpgrades.js';
+import { MAX_PER_VEHICLE, countedNames, isFamily, upgradesByVehicle } from '../../../shared/data/vehicleUpgrades.js';
+import { FACING_KEY, gunSeat, isFacing, type Facing } from '../../../shared/data/vehicleWeapons.js';
 import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import type { FrameView } from '../../../shared/data/linearFrame.js';
@@ -48,6 +49,8 @@ interface GMInventoryItem {
   concealable?: false;
   /** The implant a weapon or a vial is in (#552), or the weapon an attachment is on (#604). */
   held_in?: string;
+  /** #594: which way a weapon of a vehicle points. */
+  faces?: Facing;
   /** What is in the magazine of a weapon (#522), e.g. "5 of 12, Basic Ammunition". */
   magazine?: string;
   /** #607: a weapon that is not of standard quality. */
@@ -135,7 +138,7 @@ export function projectInventoryForGM(
     room -= text.length;
     return text || undefined;
   };
-  return items.map(({ id, item_name, item_category, quantity, equipped, slot, item_data, item_key }) => {
+  return items.map(({ id, item_name, item_category, quantity, equipped, slot, item_data, item_key }, index) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
     if (item_category !== 'cyberware' && readShorted(parseJsonObject(item_data))) projected.condition = 'shorted out'; // #601
@@ -195,8 +198,10 @@ export function projectInventoryForGM(
       if (upgrades.length > 0) projected.upgrades = countedNames(upgrades.map((u) => stripInvisible(u.item_name).slice(0, 100))).slice(0, MAX_PER_VEHICLE);
       if (isFamily(item_data)) projected.family_owned = true;
     }
-    const rideOn = onVehicle({ item_category, item_data }, ammunition);
+    const rideOn = gunSeat(ammunition[index], ammunition)?.vehicle; // #594: a weapon on its mount too
     if (rideOn) projected.held_in = stripInvisible(rideOn.item_name).slice(0, 100);
+    const facing = rideOn && item_category === 'gear' ? ownValue(parseJsonObject(item_data), FACING_KEY) : undefined;
+    if (isFacing(facing)) projected.faces = facing;
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
     const frame = frames.find((f) => f.id === id);
@@ -204,7 +209,7 @@ export function projectInventoryForGM(
     if (gloveSide({ item_category, equipped, slot, item_data }) !== null) projected.concealable = false; // #609 (Core PDF p.348)
     // A popup option is concealed with whatever is on its weapon (Core PDF p.366)
     if (!holder && attachments.some((a) => endsConcealment(attachment({ item_key: a.item_key ?? '' })))) projected.concealable = false;
-    const size = (isWeapon || on) && item_key ? magazineSize({ id, item_key }) : null;
+    const size = (isWeapon || on || (rideOn && item_category === 'gear')) && item_key ? magazineSize({ id, item_key }) : null;
     if (size !== null) {
       const inside = loadedRows(ammunition, id);
       projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;

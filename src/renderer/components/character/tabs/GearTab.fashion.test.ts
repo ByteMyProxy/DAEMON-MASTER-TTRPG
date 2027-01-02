@@ -7,6 +7,7 @@ import { GearTab } from './GearTab';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
+import { GUN_AMMO, GUN_ROWS, GUN_WEAPONS } from '@shared/data/__fixtures__/vehicleWeapons';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { FIT_ERRORS } from '@shared/data/attachments';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
@@ -279,4 +280,25 @@ it('a vehicle shows what is left of it (#588)', async () => {
   expect(container.textContent).toContain('SDP 5/12, Major Damage');
   expect(container.textContent).toContain('SDP 8/9, Minor Damage');
   expect(container.textContent).toContain('SDP 0/12, Destroyed: cannot move, no cover');
+});
+
+it('an onboard weapon has its magazine on its own row, and a weapon on a mount says where it is (#594)', async () => {
+  setCatalogSnapshot({ weapons: GUN_WEAPONS, ammunition: GUN_AMMO, economy: [...GUN_ROWS] } as never);
+  const reloadWeapon = vi.fn(async () => ({ loaded: true }));
+  const of = (id: string, category: string, name: string, data: object = {}) => ({
+    character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 1, quantity: 1, id, item_key: `${category}:${name.toLowerCase()}`, item_name: name, item_category: category, item_data: JSON.stringify(data),
+  });
+  useInventoryStore.setState({
+    items: [of('v', 'vehicles', 'Tin Car'), of('h', 'gear', 'Hood Burster', { on_vehicle: 'v' }), of('r', 'gear', 'Roof Ring', { on_vehicle: 'v' }), of('g', 'weapons', 'Tin Rifle', { on_mount: 'r' }), of('b', 'ammunition', 'Basic Ammunition', { ammo_type: 'rifle', rounds_per_unit: 10 })],
+    fetchInventory: async () => {}, reloadWeapon,
+  } as never);
+  useCombatStore.setState({ status: null, statusFor: null } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  expect(container.textContent).toContain('0/24 empty');
+  expect(container.textContent!.match(/On Tin Car/g)).toHaveLength(3);
+  expect(container.querySelector('[title="Equip"]')).toBeNull();
+  await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === 'Hood Burster')!.click(); });
+  await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent === 'Reload')!.click(); });
+  expect(reloadWeapon).toHaveBeenCalledWith('c', 'h', 'b');
 });

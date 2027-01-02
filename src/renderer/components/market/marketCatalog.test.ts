@@ -56,6 +56,14 @@ describe('the weapons ammunition is bought for (#606)', () => {
     expect(found.map((w) => [w.name, w.feed.type])).toEqual([['Test Pistol', 'heavy_pistol'], ['Under', 'grenade']]);
     expect([fitsWeapon({ name: 'Boom', ammoType: 'grenade' }, found[1].feed), fitsWeapon({ name: 'Boom', ammoType: 'rifle' }, found[1].feed)]).toEqual([true, false]);
   });
+  it('knows the weapons of a vehicle (#594), and no mount', async () => {
+    const { GUN_ROWS, GUN_WEAPONS } = await import('@shared/data/__fixtures__/vehicleWeapons');
+    await load({ weapons: GUN_WEAPONS, economy: [...GUN_ROWS] } as never);
+    const { ammoWeapons } = await import('./marketCatalog');
+    const own = (item_name: string) => ({ item_key: `gear:${item_name.toLowerCase()}`, item_name, item_category: 'gear' });
+    const found = ammoWeapons(['Hood Burster', 'Hood Tube', 'Hood Blade', 'Roof Ring', 'Tin Horn'].map(own), () => undefined as never);
+    expect(found.map((w) => [w.name, w.feed.type])).toEqual([['Hood Burster', 'rifle'], ['Hood Tube', 'rocket']]);
+  });
 });
 
 // #474 Phase 3: ammunition is one entry per purchasable type; attachments carry their slot cost.

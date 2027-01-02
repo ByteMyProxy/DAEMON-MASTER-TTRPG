@@ -155,6 +155,8 @@ export interface CyberpunkCharacter extends SheetFields {
   addiction_recovery?: AddictionRecovery[];
   /** #616: the paid Lifestyle and the home; server-owned, read it with `readLiving`. */
   living?: Living;
+  /** #594: a Nomad's Family has given its weapon for the first mount; server-owned. */
+  family_gift?: boolean;
   /** The GM plays the character (#557, `isGmControlled`); server-owned, always stored with `humanity`. */
   gm_controlled?: boolean;
   /** What is left of the LUCK STAT this game session (#488); absent = full. Set on the server: read it with `currentLuck`. */

@@ -33,7 +33,7 @@ export function unarmedDice(kind: AttackKind, body: number | null | undefined, c
 type Injury = { name?: unknown; effect?: unknown; treated?: unknown; quick_fixed?: unknown; side?: unknown };
 
 /** What decides whether a weapon can be held, next to the inventory. */
-export interface WeaponHold { injuries: readonly Injury[]; body: number | null; /** #605: sets of Interface Plugs that are plugged into something else. */ plugsInUse?: number }
+export interface WeaponHold { injuries: readonly Injury[]; body: number | null; /** #605: sets of Interface Plugs that are plugged into something else. */ plugsInUse?: number; /** #594: somebody else uses a weapon of the character's vehicle. */ npc?: true }
 
 type Arm = Pick<CyberwareState, 'name' | 'installed' | 'side' | 'working' | 'destroyed' | 'shorted' | 'inactiveReason'>;
 

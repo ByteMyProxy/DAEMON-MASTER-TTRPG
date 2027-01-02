@@ -55,7 +55,7 @@ const UNKNOWN = { combatNumber: "The target's Combat Number is not known", defen
 function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFacts): AttackerSide | null {
   if (view.kind === 'npc') {
     const npc = npcAttackerSide(view, a.attackKind, a.level, a.quality);
-    return npc && { ...npc, hurtHand: a.hurtHand };
+    return npc && { ...npc, hurtHand: a.hurtHand, attackGear: attackBonusTerms(a.weaponBonuses ?? [], { kind: a.attackKind, aimed: isAimed(a.location), distance: a.distance, mode: a.mode }) }; // #594
   }
   const stat = status?.effective_stats?.[attackStatName(a.attackKind)];
   if (stat === null || stat === undefined) return null;

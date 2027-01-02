@@ -545,7 +545,8 @@ export function npcWeaponFor(c: CombatantView | undefined, kind: AttackKind): Np
 }
 
 /** #649: what the server will apply to an NPC's attack, e.g. `REF 4 (6, armor -2) · Poor weapon · Jammed`; '' for nothing. */
-export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
+/** `byRow`: with a weapon of a vehicle (#594), so nothing of their own weapon is said. */
+export function npcAttackLine(c: CombatantView, kind: AttackKind, byRow = false): string {
   const parts: string[] = [];
   const stat = attackStatName(kind);
   const base = c.stats[stat];
@@ -554,7 +555,7 @@ export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
   if (base !== undefined && why.length > 0) {
     parts.push(`${stat} ${effectiveStat(stat, base, { armorPenalty: c.armor_penalty, timed: c.timed_penalties })} (${base}, ${why.join(', ')})`);
   }
-  const weapon = npcWeaponFor(c, kind);
+  const weapon = byRow ? null : npcWeaponFor(c, kind);
   if (weapon && weapon.quality !== 'standard') parts.push(`${QUALITY_LABELS[weapon.quality]} weapon`);
   if (weapon?.jammed) parts.push('Jammed');
   if (weapon?.dropped) parts.push(weapon.taken_by ? 'Out of their hands' : 'On the ground');

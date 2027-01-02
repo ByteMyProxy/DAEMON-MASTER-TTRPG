@@ -295,6 +295,8 @@ export const LibraryCharacterSchema = {
     },
     // #557: server-owned, a client value is ignored
     gm_controlled: { type: 'boolean' as const },
+    // #594: likewise
+    family_gift: { type: 'boolean' as const },
     // #616: likewise
     living: {
       type: 'object' as const, additionalProperties: false,

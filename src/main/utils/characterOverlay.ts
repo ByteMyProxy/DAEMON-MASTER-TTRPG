@@ -32,6 +32,7 @@ export function overlayAuthoritativeCharacterFields(
     copySheetFields(data, wsCharacter, true);
     copyRecovery(data, wsCharacter, true); // #556
     copyLiving(data, wsCharacter, true); // #616
+    if (data.family_gift === true) wsCharacter.family_gift = true; else delete wsCharacter.family_gift; // #594
   }
   if (!data || !copyLuck(data, wsCharacter)) delete wsCharacter.current_luck;
   mirrorHumanity(data, wsCharacter);
