@@ -7,10 +7,10 @@ import { chunkHasEvidence } from './extractorRules.js';
 import { GameDataExtractor, NPC_BLOCK_GUARD_ERROR, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { SUSPICIOUS_REASON_STAT_BLOCKS, SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD, projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { CATALOG_VALIDATORS, NPC_BLOCK_LIMITS } from '../../shared/data/catalogGuards.js';
 import { SYN_STAT_BLOCKS } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { precedenceKey, type NpcStatBlockRow } from '../../shared/types/gamedata.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'npc-stat-blocks';
 const [ROWDY, CAPTAIN, GHOST, TWIN, BOSS] = SYN_STAT_BLOCKS;
@@ -165,15 +165,14 @@ function extractor(statBlockPages?: Reader): GameDataExtractor {
 }
 
 describe('npc-stat-blocks extraction', () => {
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   const MD = '# Example\n\n## M ooks and grunts\n\nPictures only.\n';
   const DOC = '12345678-1234-4234-8234-123456789012';
   const CORE = 'cyberpunk-red';
-  const output = (slug: string) => path.join(EXPANSIONS, `${slug}.json`);
+  const output = (slug: string) => bookFiles(slug).output;
   const TEN = [...Array.from({ length: 10 }, (_, i) => print({ ...ROWDY, name: `Rowdy ${String.fromCharCode(65 + i)}lpha` }))].map((b) => HEAD + b);
   async function extract(o: { slug?: string; md?: string; read?: Reader; cats?: 'all' | string[]; previous?: unknown; keep?: boolean } = {}): Promise<Record<string, any>> {
     const slug = o.slug ?? CORE;
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
+    const { staging } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, o.md ?? MD, 'utf-8');
     if (o.previous) await fs.writeFile(output(slug), JSON.stringify(o.previous), 'utf-8');
@@ -218,7 +217,7 @@ describe('npc-stat-blocks extraction', () => {
   });
 
   const failing: Reader = async () => { throw new Error('/secret/path.pdf timed out'); };
-  const entries = Object.fromEntries(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'encounters', 'skills', 'weapons'].map((c) => [c, { status: 'success', count: 0 }]));
+  const entries = Object.fromEntries(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'encounters', 'role-abilities', 'skills', 'weapons'].map((c) => [c, { status: 'success', count: 0 }]));
   const book = (meta: Record<string, unknown>, rows: unknown[] = []) => ({ sourcebook: CORE, [CAT]: rows, extraction_metadata: { ...entries, extracted_at: '2026-01-01T00:00:00.000Z', normalization_version: 4, ...meta } });
 
   it.each([true, false])('a failed read keeps the rows the file had (upgrade run: %s)', async (keep) => {

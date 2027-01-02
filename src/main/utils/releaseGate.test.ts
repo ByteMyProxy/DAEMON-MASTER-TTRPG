@@ -14,7 +14,7 @@ import {
   dumpAllowed, evaluateRun, guardMessage, otherBookIds, parseAllowlist, parseManifest, parseTargets, probeSettings, staleRegressions,
   validateCorrectionsDump, type EvaluateInput, type TableColumn,
 } from '../../../scripts/release-gate.js';
-import { SYN_ECONOMY, SYN_HAZARDS, SYN_ITEM_REPAIR, SYN_MEDICAL, SYN_NET_ARCHITECTURE, SYN_RANGE_TABLE, SYN_SPECIAL_MOVES, SYN_ENCOUNTERS, SYN_STAT_BLOCKS, SYN_ROLE_TEMPLATES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_ECONOMY, SYN_HAZARDS, SYN_ITEM_REPAIR, SYN_MEDICAL, SYN_NET_ARCHITECTURE, SYN_RANGE_TABLE, SYN_SPECIAL_MOVES, SYN_ENCOUNTERS, SYN_ROLE_ABILITIES, SYN_STAT_BLOCKS, SYN_ROLE_TEMPLATES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 const repoFile = (rel: string): string => fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
 const readJson = (rel: string): unknown => JSON.parse(fs.readFileSync(repoFile(rel), 'utf-8'));
@@ -31,6 +31,7 @@ function goodRow(cat: CatalogCategory): Record<string, unknown> {
   if (cat === 'special-moves') return { ...SYN_SPECIAL_MOVES[0] }; // #527: likewise
   if (cat === 'economy') return { ...SYN_ECONOMY[0] }; // #616: likewise
   if (cat === 'encounters') return { ...SYN_ENCOUNTERS[0] }; // #637: likewise
+  if (cat === 'role-abilities') return { ...SYN_ROLE_ABILITIES[0] }; // #502: likewise
   if (cat === 'npc-stat-blocks') return { ...SYN_STAT_BLOCKS[0] }; // #634: likewise
   if (cat === 'hazards') return { ...SYN_HAZARDS[0] }; // #537: likewise
   if (cat === 'lifepath') {
@@ -80,7 +81,7 @@ describe('release gate: tracked inputs', () => {
   it('targets.json parses to the owner baseline counts', () => {
     expect(parseTargets(readJson('scripts/release-gate/targets.json'))).toEqual({
       weapons: 29, armor: 9, cyberware: 96, gear: 56, fashion: 90, programs: 39, vehicles: 14, skills: 66,
-      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 20, 'net-architecture': 74, 'item-repair': 11, 'medical-services': 12, 'range-table': 10, 'special-moves': 6, economy: 85, hazards: 16, 'npc-stat-blocks': 10, encounters: 55,
+      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 20, 'net-architecture': 74, 'item-repair': 11, 'medical-services': 12, 'range-table': 10, 'special-moves': 6, economy: 85, hazards: 16, 'npc-stat-blocks': 10, encounters: 55, 'role-abilities': 17,
     });
   });
 

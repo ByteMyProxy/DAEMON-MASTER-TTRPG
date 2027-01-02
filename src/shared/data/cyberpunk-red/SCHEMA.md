@@ -588,6 +588,28 @@ The three street encounter tables of the Core Rulebook (PDF p.418-426), one row 
 
 ---
 
+## Role Abilities (`role-abilities`, extracted, #502)
+
+What the Role Abilities Teamwork, Backup and Operator print as tables (Core Rulebook PDF p.156-162), one row per class or band of ranks. No rows ship. Not purchasable. Read through `getRoleAbilities()`. Reach, Night Market and the percent of a sale stay in the `operator` rows of `economy`.
+
+| `kind` | Fields |
+|--------|--------|
+| `team-member` | `name` (`Company <class>`), `job`, `cover?`, `stats[6]` (index + 1 is the 1d6; no LUCK), `skills[] { name, level }` (names without "(x2)"), `cyberware[]`, `gear[]` (as printed), `role?` with `role_ability_rank` |
+| `backup` | `name` (who comes), `from`, `to`, `count`, `combat_number`, `sp`, `hp`, `move`, `body`, `text` (as printed: weapons, armor, vehicle), `skills[]?` (what the Combat Number also stands for) |
+| `operator` | `name` (`Operator Rank <from>-<to>`), `from`, `to`, `contacts`, `haggle`, `grease` (as printed), `deal`, `grease_gain? { cultures, language_level }` (newly gained at this band) |
+
+`deal.type`: `percent { percent }`, `extra_item { per }`, `job_pay { percent, dangerous? }`, `half_later { categories, months }`.
+
+```json
+{ "name": "Operator Rank 3-5", "kind": "operator", "from": 3, "to": 5, "contacts": "[EXAMPLE] The ferry guild", "haggle": "[EXAMPLE] ...", "deal": { "type": "extra_item", "per": 8 }, "grease": "[EXAMPLE] ...", "grease_gain": { "cultures": 2, "language_level": 3 } }
+```
+
+- **No LLM**: `parseRoleAbilities` (`src/main/services/roleAbilityTables.ts`) reads the markdown before it is normalized. A class with one unclear part is left out; of Backup and of Operator there are all ten ranks or none.
+- **Precedence**: a class by its name; `backup` and `operator` each belong as a whole to the first source that has them.
+- **Existing installs**: `UPGRADE_VERSION` 42 re-extracts this category for the Core Rulebook when its file has no `role-abilities` metadata entry (no LLM call).
+
+---
+
 ## Usage in Production
 
 ### Developer reference
@@ -605,7 +627,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy`, `hazards` and `npc-stat-blocks`, `encounters`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy`, `hazards` and `npc-stat-blocks`, `encounters`, `role-abilities`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

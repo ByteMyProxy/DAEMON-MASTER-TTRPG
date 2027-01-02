@@ -3,8 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
-import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, WHOLE_TABLE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, VehicleRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, WHOLE_TABLE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey, tableOf } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, EconomyRow, EncounterRow, RoleAbilityRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, VehicleRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { batteryPackRows } from '../../shared/data/battery.js';
 import { oneNomadBook, soldUpgrades, withVehicleUpgrades } from '../../shared/data/vehicleUpgrades.js';
 import { spareStripRows } from '../../shared/data/vehicleEffects.js';
@@ -86,8 +86,8 @@ const EXPANSION_VALIDATORS = CATALOG_VALIDATORS;
 
 /** The table a row belongs to, as a key of `tableOwner`; two categories can have tables of the same name. */
 function ownedTable(category: CatalogCategory, item: unknown): string | undefined {
-  const table = (item as Record<string, unknown>).table;
-  return WHOLE_TABLE_CATEGORIES.has(category) && typeof table === 'string' ? `${category}|${table}` : undefined;
+  const table = tableOf(category, item);
+  return table === undefined ? undefined : `${category}|${table}`;
 }
 
 export class GameDataService {
@@ -757,6 +757,11 @@ export class GameDataService {
   /** The street encounter tables (#637), each of them from one book. */
   getEncounters(): EncounterRow[] {
     return (this.getAll().encounters as EncounterRow[]).filter(r => r.source !== 'template');
+  }
+
+  /** Team Members, Backup and the Operator ranks (#502); each of the last two from one book. */
+  getRoleAbilities(): RoleAbilityRow[] {
+    return (this.getAll()['role-abilities'] as RoleAbilityRow[]).filter(r => r.source !== 'template');
   }
 
   /** #527: the Martial Arts Special Moves (Core PDF p.179-181). */

@@ -7,11 +7,11 @@ import { chunkHasEvidence } from './extractorRules.js';
 import { ENCOUNTER_GUARD_ERROR, GameDataExtractor, UPGRADE_VERSION, withPreviousRows } from './GameDataExtractor.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
-import { getDataDir } from '../utils/dataDir.js';
 import { SYN_ENCOUNTERS, SYN_HAZARDS } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { completeTables } from '../../shared/combat/encounters.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { CATALOG_CATEGORIES, type EncounterRow } from '../../shared/types/gamedata.js';
+import { bookFiles } from './__fixtures__/bookFiles.js';
 
 /** Three full tables of one entry. */
 const hostile = (body: string): string => ['Daytime', 'Evening', 'Midnight'].map((t) => `## ${t} Encounters in X\n${`(1-5) A : ${body}\n`.repeat(100)}`).join('');
@@ -258,7 +258,6 @@ describe('the second roll', () => {
 describe('encounters extraction', () => {
   const CAT = 'encounters';
   const CORE = 'cyberpunk-red';
-  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
   const BOOK = ['Daytime', 'Evening', 'Midnight'].map((t) => `## ${t} Encounters in HArbor City\n\n(1-50) [EXAMPLE] Gulls : Divers equal to the Players. (Use Rowdies.)\n\n(51-00) [EXAMPLE] Crabs : Loud. (Use Nobody Known.)`).join('\n\n');
   const complete = vi.fn(async () => { throw new Error('no LLM call is allowed'); });
   const extractor = () => {
@@ -266,8 +265,7 @@ describe('encounters extraction', () => {
     return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
   };
   async function extract(slug: string, text: string, before?: object): Promise<Record<string, any>> {
-    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
-    const output = path.join(EXPANSIONS, `${slug}.json`);
+    const { staging, output } = bookFiles(slug);
     await fs.mkdir(path.dirname(staging), { recursive: true });
     await fs.writeFile(staging, text, 'utf-8');
     if (before) await fs.writeFile(output, JSON.stringify(before), 'utf-8');

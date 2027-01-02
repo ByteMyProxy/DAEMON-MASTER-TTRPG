@@ -5,6 +5,7 @@ import { GameDataService } from '../../main/services/GameDataService.js';
 import {
   SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD, SYN_ICE, SYN_PROGRAM_BOOSTER, SYN_WEAPON_PISTOL,
   SYN_CYBER_FOUNDATION, SYN_SKILL_X1, SYN_SKILL_X2, SYN_INJURY_CRACKED_SKULL, synInjury, writeSyntheticCore,
+  SYN_ROLE_ABILITIES,
 } from './__fixtures__/syntheticCatalog.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import {
@@ -24,7 +25,7 @@ import {
   getCriticalInjury,
   getSkillCostMultiplier,
   getLifepath,
-  getSituationalModifiers,
+  getRoleAbilities, getSituationalModifiers,
 } from './GameDataLoader.js';
 
 // The loader starts empty (#250): seed it from the synthetic Core catalog (#255) through GameDataService, in a dir
@@ -462,5 +463,14 @@ describe('GameDataLoader situational modifiers (#468)', () => {
     expect(getSituationalModifiers()).toEqual([row]);
     setCatalogSnapshot({});
     expect(getSituationalModifiers()).toEqual([]);
+  });
+});
+
+describe('GameDataLoader Role Ability tables (#502)', () => {
+  afterAll(() => { setCatalogSnapshot(baseCatalog); });
+
+  it('keeps valid rows, drops invalid ones and filters template rows', () => {
+    setCatalogSnapshot({ 'role-abilities': [...SYN_ROLE_ABILITIES, { ...SYN_ROLE_ABILITIES[2], from: 11 }, { ...SYN_ROLE_ABILITIES[0], source: 'template' }] });
+    expect(getRoleAbilities()).toEqual(SYN_ROLE_ABILITIES);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cellText, isRecordCategory, recordColumns, recordRow } from './catalogRecordColumns';
-import { SYN_AMMO, SYN_AMMO_MIXED, SYN_AMMO_UNTYPED } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_AMMO, SYN_AMMO_MIXED, SYN_AMMO_UNTYPED, SYN_ROLE_ABILITIES } from '@shared/data/__fixtures__/syntheticCatalog';
 
 describe('recordColumns', () => {
   it('skills: name, stat, category', () => {
@@ -34,6 +34,16 @@ describe('recordColumns', () => {
     expect(recordRow(row, cols, (n) => n === 'Rowdies')).toEqual(['Evening 1-5: [EXAMPLE]', 'Porters (Rowdies): the Players +2, Moon Folk (not in the catalog): 6, Rowdies: the GM says how many, Whoever: roll again', '1d10 for each side']);
     expect(recordRow({ name: 'x', groups: 'many' }, cols)).toEqual(['x', '—', '—']);
     expect(recordRow({ name: 'x', sides: 2, groups: [{ block: 'Moon Folk', size: { count: 1 } }] }, cols)).toEqual(['x', 'Moon Folk: 1 (on both sides)', '—']);
+  });
+
+  it('role-abilities: which Role Ability, its ranks and what it gives (#502)', () => {
+    const cols = recordColumns('role-abilities');
+    expect(cols.map((c) => c.header)).toEqual(['Name', 'Kind', 'Ranks', 'Notes']);
+    expect(SYN_ROLE_ABILITIES.filter((_r, i) => [0, 2, 6].includes(i)).map((r) => recordRow(r, cols))).toEqual([
+      ['Company Gardener', 'Team Member', '—', '[EXAMPLE] Waters the roof.'],
+      ['[EXAMPLE] Harbor Wardens', 'Backup', '1-6', '3 with Combat Number 7, SP 4, HP 22'],
+      ['Operator Rank 6', 'Operator', '6', '[EXAMPLE] More pay.'],
+    ]);
   });
 
   it('weapon-attachments: name, cost, slots, effect', () => {

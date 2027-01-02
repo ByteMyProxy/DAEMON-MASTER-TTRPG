@@ -23,6 +23,7 @@
     "economy": 85,
     "hazards": 16,
     "npc-stat-blocks": 10,
-    "encounters": 55
+    "encounters": 55,
+    "role-abilities": 17
   }
 }
