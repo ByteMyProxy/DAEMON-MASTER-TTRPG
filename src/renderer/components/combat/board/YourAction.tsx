@@ -4,7 +4,7 @@ import { catalogAvailability, withoutTemplates } from '@/components/catalog/cata
 import { findCatalogByName } from '@/components/character/create/compliance';
 import { AreaTargets } from '@/components/combat/AreaTargets';
 import { DefenseAttack, droneWeapon } from '@/components/combat/DefenseAttack';
-import { InTheWay } from '@/components/combat/InTheWay';
+import { BehindGlass, InTheWay } from '@/components/combat/InTheWay';
 import { LoadGun } from '@/components/combat/LoadGun';
 import { KeyLine } from '@/components/combat/KeyLine';
 import { MagazineLine } from '@/components/combat/MagazineLine';
@@ -42,7 +42,7 @@ import { useNetrunningStore } from '@/state/netrunningStore';
 import { DYING_ERRORS } from '@shared/combat/dying';
 import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
-import { ridersOf } from '@shared/combat/vehicleTarget';
+import { VEHICLE_TARGET_ERRORS, glassBetween, ridersOf } from '@shared/combat/vehicleTarget';
 import { ATTACK_AREAS, areaProblem, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
@@ -151,6 +151,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const own = useCampaignCharacter(campaignId);
   const pool = useLuckPoolOf(own);
   const [chosenFor, setChosenFor] = useState<string | undefined>();
+  const [openFor, setOpenFor] = useState<string | undefined>(); // #593: whose bulletproof glass is not in the way
   const [avoidOf, setAvoidOf] = useState<string | undefined>();
   const [errorOf, setErrorOf] = useState<string | undefined>();
   const [droneArm, setDroneArm] = useState('');
@@ -310,6 +311,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const canDodge = !wide && usesRange(activeKind) && target !== undefined && dodges(target);
   const dodge = canDodge && avoid === 'dodge';
   const shield = !wide && !surprised && !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
+  const glass = !wide && target ? glassBetween(target, attacker) : null; // #593
+  const noGlass = glass !== null && openFor === target?.id;
   const cannotShield = shield && attacker ? shieldProblem(shield, { kind: activeKind, head: location === 'head', attackerId: attacker.id }) : null; // #526
   const interpose = shield !== null && cannotShield === null && avoid === 'shield';
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
@@ -371,6 +374,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     ranged && (rows.length === 0 ? 'The range table is missing.' : !shot.row ? 'Choose the weapon type.' : !shot.band && `${RANGE_REQUIRED}.`),
     blast && encounter.blast && `${FIRE_ERRORS.BLAST_WAITS}.`,
     blast && coverProblem(areaPick, inArea) && `${coverProblem(areaPick, inArea)}.`,
+    suppress && inArea.some((c) => areaPick.hit.has(c.id) && !areaPick.open?.has(c.id) && glassBetween(c, attacker)) && `${VEHICLE_TARGET_ERRORS.BEHIND}.`, // #593
     wide ? !blast && inFront.length === 0 && 'Say who is in the area.' : !target && 'Nobody to attack.', // a blast can go off where nobody stands
     closeUp && !inReach && `${CLOSE_ERRORS.OUT_OF_REACH}.`,
   ].find((r): r is string => typeof r === 'string' && r !== '') || '';
@@ -603,7 +607,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
       if (!target) return;
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
-        location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose,
+        location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose, noGlass,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers, luck: spend, secondLuck, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
         arrowId: arrow?.item_id, autofire: burst, filled: filled && !wide,
@@ -696,7 +700,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
       </div>}
       {wide && attacking && (
         <AreaTargets
-          cover={blast} shield={!suppress}
+          cover={blast} shield={!suppress} attacker={attacker}
           label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
           note={suppress ? willNote : undefined}
           onChange={(pick) => setArea({ of: weaponOf, pick })}
@@ -834,6 +838,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
               nameOf={(id) => encounter.combatants.find((c) => c.id === id)?.name}
             />
           )}
+          {glass && <BehindGlass glass={glass} open={noGlass} onChange={(open) => setOpenFor(open ? target?.id : undefined)} />}
           {activeKind === 'brawling' && !isPlayerAttacker && attacker && (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox

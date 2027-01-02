@@ -35,6 +35,8 @@ import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, DoseResult, DrugEndResult, FallResult, HazardResult, RamResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
+import { windowHitText } from '../../../shared/data/vehicleState.js';
+import type { EjectResult } from '../../../shared/combat/vehicleSecurity.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
@@ -137,7 +139,7 @@ export interface DefenseInput {
 
 /** #582: an attack of a drone that is due. `combatantId`: its row in the tracker. */
 export interface DefenseAttackInput {
-  combatantId: string; weapon: string; dv?: number; dodge: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RollModifier[];
+  combatantId: string; weapon: string; dv?: number; dodge: boolean; interpose?: boolean; /** #593 */ noGlass?: boolean; location: 'head' | 'body'; modifiers?: RollModifier[];
   /** One target, or everybody in the area of a grenade, rocket or shell (#773). */
   targetId?: string; targets?: AreaTarget[];
 }
@@ -256,8 +258,9 @@ function resistNote({ dv, skill, dice, injuries, flash, immune, machine, sleep, 
 const woundsLine = (list: readonly { name: string; side?: unknown }[], fell: readonly string[] = []): string =>
   `Critical Injury: ${list.map((i) => plainText(injuryTitle(i), 70)).join(', ')}${fell.length > 0 ? ` (${fellText(fell.map((n) => plainText(n, 60) || 'something'))})` : ''}`;
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, resist, ignited, shield, human_shield: body, stabilization_lost: worse }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, resist, ignited, shield, human_shield: body, window, stabilization_lost: worse }: CombatResult, left?: number): string {
   const said: string[] = [];
+  if (window) said.push(plainText(windowHitText(window), 200));
   if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
   if (body) said.push(`${plainText(body.name, 60)} is held in the way and takes it${body.hp_after === 0 ? ', at 0 HP' : ''}`);
   if (damage && damage.kind === 'attack') said.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP`);
@@ -265,7 +268,7 @@ function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, 
   if (resist) said.push(resistNote(resist));
   if (ignited) said.push(`on fire: ${ignited} straight to HP at the end of each of their Turns`);
   // #525: a round the shield stopped does nothing more
-  const besides = !shield && arm.effect.other;
+  const besides = !shield && !window && arm.effect.other;
   if (attack.hit && besides) said.push(`what ${arm.ammo ? plainText(arm.ammo, 60) : 'it'} does besides is yours to settle`);
   if (attack.hit && hp === 0) said.push('at 0 HP');
   if (worse || body?.stabilization_lost) said.push(STABILIZATION_LOST);
@@ -280,7 +283,9 @@ function areaStrikeLine(arm: DefenseArm, { attack, targets, waiting, ammo }: Are
     if (t.dodged) did.push('out of the way');
     else if (t.open) did.push('yours to settle');
     else if (t.cover && t.cover.left > 0) did.push('the cover holds');
+    else if (t.window && t.window.hp_after > 0) did.push('the bulletproof glass holds');
     else {
+      if (t.window) did.push('the bulletproof glass breaks');
       if (t.shield) did.push(`${plainText(t.shield.name, 60)}${t.shield.destroyed ? ' is destroyed' : ' holds'}`);
       if (t.human_shield) did.push(`${plainText(t.human_shield.name, 60)} is held in the way and takes it`);
       if (t.damage && !t.resist) did.push(`${t.damage.penetrating_damage + (t.damage.bonus_damage ?? 0)} to HP`);
@@ -2691,6 +2696,17 @@ ${table}`;
     let result!: FallResult;
     await this.changeWorld(campaignId, (state) => {
       result = this.combatService.fall(campaignId, state, request, rng);
+      return true;
+    }, rng);
+    return result;
+  }
+
+  /** #593: somebody leaves a vehicle on an ejector seat. */
+  async eject(campaignId: string, combatantId: string, rotor: boolean, rng?: RngFn): Promise<EjectResult> {
+    await this.validateCampaign(campaignId);
+    let result!: EjectResult;
+    await this.changeWorld(campaignId, (state) => {
+      result = this.combatService.eject(campaignId, state, combatantId, rotor, rng);
       return true;
     }, rng);
     return result;

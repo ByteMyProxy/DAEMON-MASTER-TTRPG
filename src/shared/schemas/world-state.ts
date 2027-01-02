@@ -310,6 +310,16 @@ export const WorldStateSchema = {
         additionalProperties: false
       }
     },
+    vehicles_done: { // #593
+      type: 'array' as const,
+      maxItems: TOLD_MAX,
+      items: {
+        type: 'object' as const,
+        required: ['text', 'at'] as const,
+        properties: { text: { type: 'string' as const, maxLength: TOLD_TEXT_MAX }, at: { type: 'string' as const, maxLength: 40 } },
+        additionalProperties: false
+      }
+    },
     doses_done: { // #539
       type: 'array' as const,
       maxItems: TOLD_MAX,

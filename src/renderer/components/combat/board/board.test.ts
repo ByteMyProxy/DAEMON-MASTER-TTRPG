@@ -70,12 +70,14 @@ it('contacts: the player is none of them, the defeated come last', () => {
 });
 
 it('what is asked before a vehicle joins (#590)', () => {
-  const f = { name: ' Van ', sdp: '40', sp: '', move: '' };
+  const f = { name: ' Van ', sdp: '40', sp: '', move: '', glass: '' };
   expect(vehicleRequest('own:x', f)).toEqual({ inventory_id: 'x' });
   expect(vehicleRequest('catalog:Cart', { ...f, sp: '7' })).toEqual({ catalog: 'Cart', sp: 7 });
   expect(vehicleRequest('other', f)).toEqual({ name: 'Van', sdp: 40 });
   expect(vehicleRequest('other', { ...f, move: '20' })).toEqual({ name: 'Van', sdp: 40, move: 20 });
-  for (const bad of [{ name: ' ' }, { sdp: '' }, { sdp: '0' }, { sdp: '1001' }, { sdp: '4.5' }, { sp: '51' }, { move: '101' }]) expect(typeof vehicleRequest('other', { ...f, ...bad }), JSON.stringify(bad)).toBe('string');
+  expect(vehicleRequest('catalog:Cart', { ...f, glass: '15' })).toEqual({ catalog: 'Cart', glass: 15 }); // #593
+  expect(vehicleRequest('other', { ...f, glass: '15' })).toEqual({ name: 'Van', sdp: 40, glass: 15 });
+  for (const bad of [{ glass: '0' }, { glass: '101' }, { name: ' ' }, { sdp: '' }, { sdp: '0' }, { sdp: '1001' }, { sdp: '4.5' }, { sp: '51' }, { move: '101' }]) expect(typeof vehicleRequest('other', { ...f, ...bad }), JSON.stringify(bad)).toBe('string');
   expect(typeof vehicleRequest('', f)).toBe('string');
 });
 
@@ -143,6 +145,28 @@ describe('the board', () => {
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/van/condition'), { moving: false });
     await click(labelled('[EXAMPLE] you is in [EXAMPLE] van'));
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/you/condition'), { aboard: 'van' });
+  });
+
+  it('#593: the windows of a vehicle and who sits behind them, damage to one, and the ejector seat', async () => {
+    const van = npc('van', { sort: 3, stats: {}, weapons: null, defense_spot: '', hp: { current: 30, max: 50 }, vehicle: { move: 9, cloaked: true, glass: { max: 9, lost: { 2: 4 } } } } as Partial<CombatantView>);
+    const ann = npc('ann', { aboard: 'van', glass: { vehicle_id: 'van', vehicle: '[EXAMPLE] van', window: 2, left: 5, max: 9 } } as Partial<CombatantView>);
+    await board(view([YOU, ann, van]));
+    await click(labelled('Details of [EXAMPLE] van'));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    for (const part of ['ann, behind window 2 (HP 5/9)', 'Bulletproof glass, HP 9 per window (window 2: 5/9)', 'Cloaked while it stands still']) expect(dialog.textContent).toContain(part);
+    api.post.mockResolvedValue({ vehicle: '[EXAMPLE] van', window: 1, hp_before: 9, hp_after: 6, max: 9 });
+    await act(async () => {
+      const input = labelled('HP the window loses') as unknown as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '3');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Damage window')!);
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/vehicle-damage', { campaign_id: CAMPAIGN, vehicle_id: 'van', window: 1, amount: 3 });
+    api.post.mockResolvedValue({ combatant_id: 'ann', name: '[EXAMPLE] ann', vehicle: '[EXAMPLE] van' });
+    await click(labelled('[EXAMPLE] ann is ejected into the rotor of [EXAMPLE] van'));
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/ann/eject'), { rotor: true });
+    await click(labelled('[EXAMPLE] ann is ejected from [EXAMPLE] van'));
+    expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/ann/eject'), {});
   });
 
   it('has the character in its first line', async () => {

@@ -5,6 +5,7 @@
  */
 import type { CombatantView } from '../types/combat.js';
 import { VEHICLE_LIMITS } from '../data/catalogGuards.js';
+import { readLost, windowLeft, type Lost } from '../data/vehicleWindows.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { isValidUUID } from '../utils/uuid.js';
 import { COMBATANT_LIMITS } from './combatants.js';
@@ -13,7 +14,9 @@ import { DRIVING_ERRORS } from './driving.js';
 /** #591: what it hit in a Round (0: before Initiative), and whether that ended its movement. */
 export interface Crash { round: number; ids: string[]; stopped?: true }
 /** The mark of a vehicle's row. `item`: the character's own, whose SDP is on that inventory row (#588); `move`: of anybody else's. */
-export interface VehicleMark { item?: string; move?: number; moving?: true; crash?: Crash }
+export interface VehicleMark { item?: string; move?: number; moving?: true; crash?: Crash; /** #593: HP of each bulletproof window and what some have lost; of an owned vehicle a copy of its upgrade's row. */ glass?: { max: number; lost?: Lost }; /** #593: hidden while it stands still. */ cloaked?: true }
+/** #593 (Core PDF p.164): the bulletproof window between somebody inside and whoever attacks them. */
+export interface GlassView { vehicle_id: string; vehicle: string; window: number; left: number; max: number }
 
 /** What a Melee Attack at the weak point of a moving vehicle has to beat, and what gets past its SP counts so many times. */
 export const WEAK_POINT = { dv: 13, times: 2 } as const;
@@ -24,7 +27,14 @@ export const VEHICLE_TARGET_ERRORS = {
   VEHICLE_ID: 'vehicle_id must name a vehicle of the fight',
   ONE_ID: 'Say either inventory_id or vehicle_id',
   CONDITION: 'aboard must be the id of a vehicle or null, outside goes with that id, and moving is true or false',
+  GLASS: 'no_glass is for somebody in a vehicle only',
+  WINDOW: 'window must be a seat number from 1 to 30 of a vehicle with bulletproof glass',
   /** 409s */
+  NO_WINDOW: 'This vehicle has no bulletproof glass',
+  BEHIND: 'Somebody behind bulletproof glass is in cover: Suppressive Fire does nothing to them',
+  NOT_IN_ONE: 'They are in no vehicle',
+  NO_EJECTOR: 'This vehicle has no ejector seats',
+  NO_ROTOR: 'The catalog has no weapon that hits like a rotor blade: import the Core Rulebook or extract it again',
   AREA: 'A vehicle can only be aimed at a weak point',
   NO_WEAK_POINT: 'Only a vehicle has a weak point',
   NO_ACTION: 'A vehicle does nothing by itself: whoever is in it acts',
@@ -46,6 +56,10 @@ export const VEHICLE_TARGET_ERRORS = {
 
 const isMove = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= VEHICLE_LIMITS.combat_move.min && v <= VEHICLE_LIMITS.combat_move.max;
 
+/** HP of a window, as the table enters it for somebody else's vehicle (invented bounds). */
+export const GLASS_HP = [1, 100] as const;
+const isGlass = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= GLASS_HP[0] && v <= GLASS_HP[1];
+
 function readCrash(value: unknown): Crash | undefined {
   const o = asObject(value);
   const [round, ids] = [ownValue(o, 'round'), ownValue(o, 'ids')];
@@ -65,8 +79,10 @@ export function markIn(mark: VehicleMark | undefined, round: number | null): Veh
 export function readVehicleMark(value: unknown): VehicleMark | undefined {
   const o = asObject(value);
   if (o === null) return undefined;
-  const [item, move, crash] = [ownValue(o, 'item'), ownValue(o, 'move'), readCrash(ownValue(o, 'crash'))];
-  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}), ...(crash ? { crash } : {}) };
+  const [item, move, crash, pane] = [ownValue(o, 'item'), ownValue(o, 'move'), readCrash(ownValue(o, 'crash')), asObject(ownValue(o, 'glass'))];
+  const max = ownValue(pane, 'max');
+  const glass = isGlass(max) ? { max, lost: readLost(ownValue(pane, 'lost'), max) } : undefined;
+  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}), ...(crash ? { crash } : {}), ...(glass ? { glass } : {}), ...(ownValue(o, 'cloaked') === true ? { cloaked: true as const } : {}) };
 }
 
 /** What `Driving.item` names: the inventory row of an owned vehicle, else the row of the fight. */
@@ -75,9 +91,9 @@ export const vehicleKey = ({ id, vehicle }: Pick<CombatantView, 'id' | 'vehicle'
 /** At 0 SDP: no cover, and it does not move. */
 export const isWreck = ({ vehicle, hp }: Pick<CombatantView, 'vehicle' | 'hp'>): boolean => vehicle !== undefined && hp?.current === 0;
 
-export type NewVehicle = { inventory_id: string } | { catalog: string; sp?: number } | { name: string; sdp: number; sp?: number; move?: number };
+export type NewVehicle = { inventory_id: string } | { catalog: string; sp?: number; glass?: number } | { name: string; sdp: number; sp?: number; move?: number; glass?: number };
 
-const SHAPES: readonly (readonly string[])[] = [['inventory_id'], ['catalog', 'sp'], ['name', 'sdp', 'sp', 'move']];
+const SHAPES: readonly (readonly string[])[] = [['inventory_id'], ['catalog', 'sp', 'glass'], ['name', 'sdp', 'sp', 'move', 'glass']];
 
 /** The body of `POST .../vehicles`, or null: exactly one of the three shapes and no other key. */
 export function readNewVehicle(body: unknown): NewVehicle | null {
@@ -93,10 +109,12 @@ export function readNewVehicle(body: unknown): NewVehicle | null {
     const v = ownValue(o, key);
     return v === undefined ? undefined : typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
   };
+  const glass = whole('glass', ...GLASS_HP);
   const [sp, sdp, move] = [whole('sp', ...COMBATANT_LIMITS.sp), whole('sdp', VEHICLE_LIMITS.sdp.min, VEHICLE_LIMITS.sdp.max), whole('move', VEHICLE_LIMITS.combat_move.min, VEHICLE_LIMITS.combat_move.max)];
-  if (sp === null || sdp === null || move === null) return null;
-  if (shape[0] === 'catalog') return { catalog: text, ...(sp === undefined ? {} : { sp }) };
-  return sdp === undefined ? null : { name: text, sdp, ...(sp === undefined ? {} : { sp }), ...(move === undefined ? {} : { move }) };
+  if (sp === null || sdp === null || move === null || glass === null) return null;
+  const pane = glass === undefined ? {} : { glass };
+  if (shape[0] === 'catalog') return { catalog: text, ...(sp === undefined ? {} : { sp }), ...pane };
+  return sdp === undefined ? null : { name: text, sdp, ...pane, ...(sp === undefined ? {} : { sp }), ...(move === undefined ? {} : { move }) };
 }
 
 /** Everybody in this vehicle, and on top of it (#591: `outside`). */
@@ -108,12 +126,34 @@ export const vehicleOf = <T extends Pick<CombatantView, 'id' | 'vehicle'>>(rider
 
 /** `aboard` only counts while that row is a vehicle of the same fight. */
 export function withRiders(views: CombatantView[]): CombatantView[] {
-  const vehicles = new Set(views.filter((v) => v.vehicle && !v.defeated).map((v) => v.id));
+  const vehicles = new Map(views.filter((v) => v.vehicle && !v.defeated).map((v) => [v.id, v]));
   return views.map((v) => {
-    if (v.aboard === undefined || (vehicles.has(v.aboard) && v.defense_spot === null)) return v;
-    const { aboard: _gone, outside: _off, ...rest } = v;
+    if (v.aboard === undefined) return v;
+    const ride = vehicles.get(v.aboard);
+    if (ride && v.defense_spot === null) {
+      const glass = glassOf(v, ride);
+      return glass ? { ...v, glass } : v;
+    }
+    const { aboard: _gone, outside: _off, seat: _seat, ...rest } = v;
     return rest;
   });
+}
+
+/** #593: the whole window at the seat of somebody inside. A Destroyed vehicle is no cover (p.192), and neither is a broken window. */
+function glassOf({ outside, seat = 1 }: Pick<CombatantView, 'outside' | 'seat'>, ride: CombatantView): GlassView | null {
+  const glass = ride.vehicle?.glass;
+  if (!glass || outside || isWreck(ride)) return null;
+  const left = windowLeft(glass, seat);
+  return left > 0 ? { vehicle_id: ride.id, vehicle: ride.name, window: seat, left, max: glass.max } : null;
+}
+/** #593: what an attack meets first; nothing from inside the same vehicle. Who shoots out of one has their own window down. */
+export const glassBetween = (target: Pick<CombatantView, 'glass' | 'aboard'>, attacker: Pick<CombatantView, 'aboard' | 'outside'> | undefined): GlassView | null =>
+  (target.glass && !(attacker?.aboard === target.aboard && !attacker?.outside) ? target.glass : null);
+/** #593: the lowest seat nobody in it has. */
+export function freeSeat(taken: readonly (number | undefined)[]): number {
+  let seat = 1;
+  while (taken.includes(seat)) seat++;
+  return seat;
 }
 
 /** Why somebody cannot get in now, besides their Action; null: they can. */

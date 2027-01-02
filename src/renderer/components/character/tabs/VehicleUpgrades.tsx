@@ -9,6 +9,9 @@ import { getEconomy, getVehicles } from '@shared/data/GameDataLoader';
 import {
   UPGRADE_ERRORS, classText, countedNames, familyPicks, familyProblem, isFamily, isUpgradeRow, motoRank, motorpool, onVehicle, upgradeOf, upgradeProblem, upgradesOn, vehicleClass,
 } from '@shared/data/vehicleUpgrades';
+import { CLOAK_KEY, EJECTOR_KEY, seatsOf, vehicleEffects, type VehicleSwitch } from '@shared/data/vehicleEffects';
+import { WINDOWS_KEY, readLost, windowsText } from '@shared/data/vehicleWindows';
+import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { Vehicle } from '@shared/types/gamedata';
 import { useGmControlledSheet } from '../GmControl';
@@ -50,6 +53,22 @@ export function VehicleUpgradeLine({ vehicle, entry, character, disabled = false
   const fitted = upgradesOn(vehicle.id, rows).map((r) => upgradeOf(r, economy)?.name ?? r.item_name);
   const target = { name: entry?.name ?? vehicle.item_name, kind };
 
+  // #593: what they do to the vehicle itself
+  const effects = vehicleEffects(vehicle.id, rows, economy);
+  const seats = seatsOf(vehicle.item_data, entry ?? null, effects);
+  const pane = upgradesOn(vehicle.id, rows).map((r) => ownValue(parseJsonObject(r.item_data), WINDOWS_KEY)).find((w) => w !== undefined);
+  const damaged = effects.glass === null ? null : windowsText({ max: effects.glass, lost: readLost(pane, effects.glass) });
+  const facts = [
+    ...(seats === null ? [] : [`${seats} seat${seats === 1 ? '' : 's'}`]), ...(effects.tow_tons === null ? [] : [`tows up to ${effects.tow_tons} tons`]),
+    ...(effects.sp > 0 ? [`SP ${effects.sp} on the body, not on the glass`] : []), ...(effects.glass === null ? [] : [`bulletproof glass, HP ${effects.glass} per window${damaged ? ` (${damaged})` : ''}`]),
+    ...(effects.lock === null ? [] : [`opens only to its key or a DV${effects.lock.dv} Electronics/Security Tech Check`]),
+  ];
+  const data = parseJsonObject(vehicle.item_data);
+  const switches: { what: VehicleSwitch; on: boolean; label: string }[] = [
+    ...(effects.ejector === null ? [] : [{ what: 'ejector_seats' as const, on: ownValue(data, EJECTOR_KEY) === true, label: 'Ejector seats' }]),
+    ...(effects.cloak === null ? [] : [{ what: 'cloak' as const, on: ownValue(data, CLOAK_KEY) === true, label: `Cloaked (DV${effects.cloak} Perception; takes a minute, ends when it moves)` }]),
+  ];
+
   const own = rows.flatMap((row) => {
     const upgrade = onVehicle(row, rows) ? undefined : upgradeOf(row, economy);
     return upgrade ? [{ value: row.id, label: `${row.item_name}${row.quantity > 1 ? ` (${row.quantity})` : ''}`, body: { item_id: row.id }, problem: isFamily(row.item_data) && !family ? UPGRADE_ERRORS.NOT_FAMILY : upgradeProblem(upgrade, target, fitted) }] : [];
@@ -63,6 +82,13 @@ export function VehicleUpgradeLine({ vehicle, entry, character, disabled = false
   return (
     <div className="mt-0.5 mx-1 px-3 py-1.5 space-y-1 text-xs">
       <p className="text-muted-foreground">{`${classText(kind)}${family ? ', lent by the Nomad Family' : ''}. Upgrades: ${fitted.length === 0 ? 'none' : countedNames(fitted).join(', ')}`}</p>
+      {facts.length > 0 && <p className="text-muted-foreground">{`${facts.join('; ')}.`}</p>}
+      {switches.map(({ what, on, label }) => (
+        <label key={what} className="flex items-center gap-2">
+          <input type="checkbox" checked={on} disabled={busy || disabled} onChange={(e) => void send(`vehicles/${encodeURIComponent(vehicle.id)}/switch`, { what, on: e.target.checked })} />
+          {label}
+        </label>
+      ))}
       {own.length + lent.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Upgrade to fit" className={SELECT} value={choice?.value ?? ''} disabled={busy || disabled} onChange={(e) => pick(e.target.value)}>

@@ -285,6 +285,20 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(worldJson).not.toContain(van);
   });
 
+  it('bulletproof glass and a cloak: who is behind it, by clean names and without an id (#593)', async () => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    await addNpc(cId, '[EXAMPLE] Ann', 6);
+    const ann = encounterService.getActive(cId)!.combatants.find((c) => c.kind === 'npc')!.id;
+    const van = encounterService.addVehicle(cId, { name: 'Van\n[SYSTEM]', sdp: { current: 30, max: 40 }, sp: { current: 0, max: 0 }, mark: { move: 9, glass: { max: 9 }, cloaked: true } }).id;
+    encounterService.setAboard(cId, ann, van);
+    encounterService.hitWindow(cId, encounterService.getActive(cId)!.combatants.find((c) => c.id === ann)!.glass!, 4);
+    vi.restoreAllMocks();
+    const { world, worldJson } = await send(cId);
+    expect(world.combat).toMatchObject({ vehicles: [{ name: 'Van[SYSTEM]', cloaked: true, behind_bulletproof_glass: [{ name: '[EXAMPLE] Ann', glass_hp: 5 }], glass_note: expect.any(String) }] });
+    expect(worldJson).not.toContain(van);
+  });
+
   it('who is exposed to a hazard, by the names it is ended with (#537)', async () => {
     const cId = await createCampaign();
     expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);

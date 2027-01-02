@@ -46,6 +46,8 @@ import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { VEHICLE_STATE_ERRORS } from '../../shared/data/vehicleState.js';
+import { isWindow } from '../../shared/data/vehicleWindows.js';
+import { SECURITY_ERRORS, readLockRequest, readSpotRequest } from '../../shared/combat/vehicleSecurity.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
@@ -199,7 +201,7 @@ function parseLuck(body: unknown, field: 'luck_spent' | 'second_luck_spent' = 'l
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
-const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|special-move|repair|encounter\/[^/]+\/(?:initiative|ambush))\/?$/i;
+const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|special-move|repair|vehicle-lock|vehicle-spot|encounter\/[^/]+\/(?:initiative|ambush))\/?$/i;
 const SECOND_LUCK_PATHS = /^\/(?:attack|area-attack)\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
@@ -366,7 +368,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode, interpose, filled, drug_inventory_id,
+      weapon_inventory_id, no_glass, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode, interpose, filled, drug_inventory_id,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -409,7 +411,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, drugId, luck, secondLuck, cyberarm: npcCyberarm, filled: validateOptionalBoolean(filled, 'filled'), // #603
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), noGlass: validateOptionalBoolean(no_glass, 'no_glass'), modifiers, weaponInventoryId, arrowId, drugId, luck, secondLuck, cyberarm: npcCyberarm, filled: validateOptionalBoolean(filled, 'filled'), // #603
     });
     const result = await rowAction(svc, validCampaignId, attackerId, attack, false, true);
     await afterSilentKill(svc, validCampaignId, result);
@@ -428,11 +430,11 @@ function readAreaTargets(raw: unknown, mode: AreaMode, attackerId?: string): Are
   if (!Array.isArray(raw) || raw.length < (blast ? 0 : 1) || raw.length > COMBATANT_LIMITS.combatants) throw refuse();
   const targets = raw.map((t: unknown): AreaTarget => {
     const o = asObject(t);
-    const [id, dodge, cover, interpose] = [ownValue(o, 'id'), ownValue(o, 'dodge'), ownValue(o, 'cover_hp'), ownValue(o, 'interpose')];
+    const [id, dodge, cover, interpose, open] = [ownValue(o, 'id'), ownValue(o, 'dodge'), ownValue(o, 'cover_hp'), ownValue(o, 'interpose'), ownValue(o, 'no_glass')];
     if (typeof t === 'string' || !isValidUUID(id as string) || (dodge !== undefined && typeof dodge !== 'boolean')) throw refuse();
     if (cover !== undefined && (!blast || typeof cover !== 'number' || !Number.isInteger(cover) || cover < 1 || cover > COVER_HP_MAX)) throw refuse();
-    if (interpose !== undefined && typeof interpose !== 'boolean') throw refuse();
-    return { id: id as string, dodge: dodge === true, ...(interpose === true ? { interpose: true } : {}), ...(cover === undefined ? {} : { cover_hp: cover as number }) };
+    if ([interpose, open].some((v) => v !== undefined && typeof v !== 'boolean')) throw refuse();
+    return { id: id as string, dodge: dodge === true, ...(interpose === true ? { interpose: true } : {}), ...(open === true ? { no_glass: true } : {}), ...(cover === undefined ? {} : { cover_hp: cover as number }) };
   });
   if (new Set(targets.map((t) => t.id)).size !== targets.length) throw refuse();
   if (!blast && targets.some((t) => t.id === attackerId)) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
@@ -536,9 +538,10 @@ router.post('/special-move', async (req: Request, res: Response, next: NextFunct
     const head = validateOptionalBoolean(body.head, 'head');
     const side = readSide(body.side, move === 'grab_escape'); // #533
     const interpose = validateOptionalBoolean(body.interpose, 'interpose');
+    const noGlass = validateOptionalBoolean(body.no_glass, 'no_glass');
     const luck = parseLuck(req.body);
     const modifiers = parseModifiers(body, svc);
-    const act = () => svc.combatService.specialMove(campaignId, { attackerId, targetId, move, head, side, moved: body.moved as boolean | undefined, interpose, modifiers, luck });
+    const act = () => svc.combatService.specialMove(campaignId, { attackerId, targetId, move, head, side, moved: body.moved as boolean | undefined, interpose, noGlass, modifiers, luck });
     const result = await rowAction(svc, campaignId, attackerId, act, SPECIAL_MOVES[move].kind === 'combo', isStrike(move));
     await afterSilentKill(svc, campaignId, result.strike ?? {});
     if (luck > 0) await mirrorSheet(svc, campaignId);
@@ -564,7 +567,7 @@ router.post('/defense-attack', async (req: Request, res: Response, next: NextFun
   try {
     const svc = (req as ServiceRequest).services;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const { weapon, dv, dodge, interpose } = body;
+    const { weapon, dv, dodge, interpose, no_glass } = body;
     const campaignId = validateCampaignId(body.campaign_id);
     const combatantId = validateUuidField(body.combatant_id, 'combatant_id');
     // #773: everybody in the area of a grenade, rocket or shell; the server knows which it is and refuses what does not fit
@@ -574,7 +577,7 @@ router.post('/defense-attack', async (req: Request, res: Response, next: NextFun
     if (typeof weapon !== 'string' || weapon === '' || weapon.length > 100) throw new ValidationError('weapon must be a string with max 100 characters');
     if (dv !== undefined && (typeof dv !== 'number' || !Number.isInteger(dv) || dv < 1 || dv > 30)) throw new ValidationError('dv must be an integer from 1 to 30');
     res.json(await svc.netrunningService.defenseAttack(campaignId, {
-      combatantId, targetId, targets, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false, interpose: validateOptionalBoolean(interpose, 'interpose'),
+      combatantId, targetId, targets, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false, interpose: validateOptionalBoolean(interpose, 'interpose'), noGlass: validateOptionalBoolean(no_glass, 'no_glass'),
       location: validateLocation(body.location), modifiers: parseModifiers(body, svc),
     }));
   } catch (error) {
@@ -780,6 +783,19 @@ for (const [path, act] of [['stop-vehicle', 'stopVehicle'], ['run', 'run']] as c
     } catch (error) { next(error); }
   });
 }
+
+// #593 (Core PDF p.165): out of a vehicle on an ejector seat, on the table's word: no Action.
+router.post('/encounter/:campaignId/combatants/:combatantId/eject', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const { rotor, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    if (Object.keys(rest).length > 0 || (rotor !== undefined && typeof rotor !== 'boolean')) throw new ValidationError(SECURITY_ERRORS.EJECT);
+    const result = await svc.netrunningService.eject(campaignId, combatantId, rotor === true);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
 
 // #600 (Core PDF p.347): waking somebody who sleeps, the Action of whoever touches them.
 router.post('/encounter/:campaignId/combatants/:combatantId/wake', async (req: Request, res: Response, next: NextFunction) => {
@@ -1466,8 +1482,9 @@ router.post('/stasis/mend', async (req: Request, res: Response, next: NextFuncti
 router.post('/repair', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, inventory_id, skill, treater_id, actor_tech, skill_level } = req.body as Record<string, unknown>;
+    const { campaign_id, inventory_id, window, skill, treater_id, actor_tech, skill_level } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
+    if (window !== undefined && !isWindow(window)) throw new ValidationError(REPAIR_ERRORS.WINDOW); // #593
     const inventoryId = validateInventoryId(inventory_id);
     const validSkill = skill === undefined ? undefined : validateOneOf(skill, REPAIR_SKILLS, REPAIR_ERRORS.WRONG_SKILL);
     if (treater_id === undefined && (actor_tech !== undefined || skill_level !== undefined)) throw new ValidationError(REPAIR_ERRORS.HELPER);
@@ -1480,7 +1497,7 @@ router.post('/repair', async (req: Request, res: Response, next: NextFunction) =
     const luck = parseLuck(req.body);
     if (helper && luck > 0) throw new ValidationError(REPAIR_ERRORS.HELPER_LUCK);
     const terms = parseModifiers(req.body as Record<string, unknown>, svc);
-    const result = await svc.combatService.repair(validCampaignId, { inventoryId, skill: validSkill, helper, terms, luck });
+    const result = await svc.combatService.repair(validCampaignId, { inventoryId, window, skill: validSkill, helper, terms, luck });
     if (luck > 0) await mirrorSheet(svc, validCampaignId);
     res.json(result);
   } catch (error) {
@@ -1501,13 +1518,51 @@ router.post('/repair/cancel', async (req: Request, res: Response, next: NextFunc
 // #588: a vehicle of the character loses SDP (Core Rulebook PDF p.192), on the table's word: no Action.
 router.post('/vehicle-damage', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { campaign_id, inventory_id, amount } = req.body as Record<string, unknown>;
-    res.json(await (req as ServiceRequest).services.combatService.damageVehicle(
-      validateCampaignId(campaign_id), validateInventoryId(inventory_id), validateIntIn(amount, 1, 1000, VEHICLE_STATE_ERRORS.AMOUNT),
-    ));
+    const { campaign_id, inventory_id, vehicle_id, amount, window, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    const { combatService } = (req as ServiceRequest).services;
+    const campaignId = validateCampaignId(campaign_id);
+    if (Object.keys(rest).length > 0) throw new ValidationError(VEHICLE_TARGET_ERRORS.REQUEST);
+    if (vehicle_id !== undefined && inventory_id !== undefined) throw new ValidationError(VEHICLE_TARGET_ERRORS.ONE_ID);
+    const loss = validateIntIn(amount, 1, 1000, VEHICLE_STATE_ERRORS.AMOUNT);
+    if (window === undefined && vehicle_id === undefined) {
+      res.json(await combatService.damageVehicle(campaignId, validateInventoryId(inventory_id), loss));
+      return;
+    }
+    if (!isWindow(window)) throw new ValidationError(VEHICLE_TARGET_ERRORS.WINDOW); // #593
+    res.json(await combatService.damageWindow(campaignId, vehicle_id === undefined ? { item: validateInventoryId(inventory_id) } : { row: readVehicleId(vehicle_id) }, window, loss));
   } catch (error) {
     next(error);
   }
+});
+
+// #593 (Core PDF p.165): opening a vehicle with a Security Upgrade without its key, an Action; and seeing through its cloak, which is none.
+router.post('/vehicle-lock', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readLockRequest(req.body);
+    if (!request) throw new ValidationError(SECURITY_ERRORS.LOCK);
+    const playerId = svc.encounterService.getActive(campaignId)?.combatants.find((c) => c.kind === 'player')?.id;
+    const own = request.combatant === undefined || request.combatant === playerId;
+    if (own) await checkByPlayer(svc, campaignId);
+    const [terms, luck] = [parseModifiers(req.body as Record<string, unknown>, svc), parseLuck(req.body)];
+    const act = () => svc.combatService.openVehicle(campaignId, request, { terms, luck });
+    const result = await (own ? svc.netrunningService.meatAction(campaignId, act) : act());
+    if (luck > 0) await mirrorSheet(svc, campaignId);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+router.post('/vehicle-spot', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readSpotRequest(req.body);
+    if (!request) throw new ValidationError(SECURITY_ERRORS.SPOT);
+    const [terms, luck] = [parseModifiers(req.body as Record<string, unknown>, svc), parseLuck(req.body)];
+    const result = await svc.combatService.spotVehicle(campaignId, request, { terms, luck });
+    if (luck > 0) await mirrorSheet(svc, campaignId);
+    res.json(result);
+  } catch (error) { next(error); }
 });
 
 // 6c. POST /clear-jam - Clear one owned weapon's jam (#470, an Action, no check; Core Rulebook PDF p.343). Reads only

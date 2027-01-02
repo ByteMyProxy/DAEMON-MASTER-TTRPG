@@ -13,6 +13,7 @@ import { readPersonnelEffect } from '@shared/netrunning/programEffects';
 import { getProgramByName } from '@shared/data/GameDataLoader';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
 import type { AreaAttackResult, CombatResult } from '@shared/types/combat';
+import type { AreaTargetBody } from '@/lib/fireModes';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { isDefenseOrder, type DefenseOrder } from '@shared/netrunning/defenses';
 import { useDiceStore } from '@/state/diceStore';
@@ -94,7 +95,7 @@ interface NetrunningState {
 }
 
 export interface DefenseAttackBody {
-  combatant_id: string; /** One target, or `targets` for what hits an area (#773). */ target_id?: string; targets?: { id: string; dodge: boolean; cover_hp?: number; interpose?: true }[]; weapon: string; dv?: number; dodge?: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RequestTerm[];
+  combatant_id: string; /** One target, or `targets` for what hits an area (#773). */ target_id?: string; targets?: AreaTargetBody[]; weapon: string; dv?: number; dodge?: boolean; interpose?: boolean; /** #593 */ no_glass?: true; location: 'head' | 'body'; modifiers?: RequestTerm[];
 }
 
 /** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */

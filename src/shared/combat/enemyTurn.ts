@@ -187,11 +187,11 @@ const named = (c: CombatantView): string => plainLine(c.name, ENEMY_NAME_MAX);
 /** #590: of a vehicle: what is left of it, and who is in it. */
 function vehicleNote(v: CombatantView, all: readonly CombatantView[]): string {
   const riders = ridersOf(v.id, all).slice(0, 10).map((r) => `${named(r)}${r.outside ? ' on top of it' : ''}`);
-  return ['a vehicle', `${v.hp!.current} of ${v.hp!.max} SDP`, v.vehicle!.moving ? 'moving' : 'standing still', riders.length > 0 ? `with it: ${riders.join(' and ')}` : 'nobody in it'].join(', ');
+  return ['a vehicle', `${v.hp!.current} of ${v.hp!.max} SDP`, v.vehicle!.moving ? 'moving' : 'standing still', ...(v.vehicle!.cloaked ? ['hidden by its cloak'] : []), riders.length > 0 ? `with it: ${riders.join(' and ')}` : 'nobody in it'].join(', ');
 }
 const inside = (c: CombatantView, all: readonly CombatantView[]): string => {
   const v = vehicleOf(c, all);
-  return v ? (c.outside ? `is on top of ${named(v)}` : `sits in ${named(v)}, which is no cover`) : '';
+  return v ? (c.outside ? `is on top of ${named(v)}` : `sits in ${named(v)}, ${c.glass ? `behind bulletproof glass with ${c.glass.left} HP` : 'which is no cover'}`) : '';
 };
 
 /** What the active NPC can do now. `handFree`, `taken`: what the server knows about their hands and about what somebody took from them. */
@@ -315,6 +315,7 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   const tried = reaction === 'dodge' ? `, ${target} tried to dodge` : reaction === 'shield' ? `, ${target} held something in the way` : '';
   const out: string[] = [];
   if (!r.attack.hit) out.push(reaction === 'dodge' ? 'it missed: they got out of the way' : 'it missed');
+  else if (r.window) out.push(`it hit the bulletproof glass${r.window.hp_after === 0 ? ', which breaks' : ', which holds'}, nobody was hurt`); // #593
   else if (r.shield) out.push(`it hit what was in the way (${plainLine(r.shield.name, 100)})${r.shield.destroyed ? ', which is destroyed' : ''}, nobody was hurt`);
   else if (r.human_shield) out.push('it hit the person held in the way');
   else if (r.resist?.disables && r.resist.passed === false) out.push(`it hit: an EMP puts ${r.resist.disables} of ${target}'s pieces out of order for a minute`);

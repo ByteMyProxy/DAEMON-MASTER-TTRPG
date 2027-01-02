@@ -114,7 +114,21 @@ describe('RepairPanel', () => {
     expect(container.textContent).toContain(REPAIR_ERRORS.NO_TABLE);
     expect(button('Roll the repair check')).toBeUndefined();
     await panel([]);
-    expect(container.textContent).toContain('No damaged armor, shield, cyberware or vehicle.');
+    expect(container.textContent).toContain('No damaged armor, shield, cyberware, vehicle or bulletproof glass.');
+  });
+
+  it('#593: one window of bulletproof glass at a time', async () => {
+    api.post.mockResolvedValue(ANSWER);
+    await panel([vest({ kind: 'glass', skill: 'Land Vehicle Tech', state: 'window 2: 1/9, window 4: 0/9', windows: [2, 4] })]);
+    await act(async () => {
+      const s = container.querySelector('select')!;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(s, '4');
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click('Roll the repair check');
+    expect(api.post.mock.calls.find(([url]) => url === '/api/game/repair')![1]).toMatchObject({ inventory_id: 'vest', window: 4, skill: 'Land Vehicle Tech' });
+    await panel([vest({ kind: 'glass', windows: [4], job: { hours: 3, by: 'self', window: 4 } })]);
+    expect(container.textContent).toContain('Vest, window 4: 3 hours of work left');
   });
 
   it('open work: the hours left, letting them pass, and stopping', async () => {

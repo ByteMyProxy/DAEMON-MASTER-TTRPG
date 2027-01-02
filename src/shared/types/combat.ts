@@ -1,6 +1,6 @@
 import type { Driving, OnTop } from '../combat/driving.js';
-import type { VehicleView } from '../data/vehicleState.js';
-import type { VehicleMark } from '../combat/vehicleTarget.js';
+import type { VehicleView, WindowHit } from '../data/vehicleState.js';
+import type { GlassView, VehicleMark } from '../combat/vehicleTarget.js';
 import type { FrameView } from '../data/linearFrame.js';
 import type { TraumaTier } from '../rules/traumaTeam.js';
 import type { HazardIntensity } from './gamedata.js';
@@ -132,6 +132,8 @@ export interface CombatResult {
   shield?: ShieldInterposeResult;
   /** #526: the person the target held in the way took the hit instead. */
   human_shield?: HumanShieldHit;
+  /** #593: the bulletproof glass of their vehicle took the hit instead. */
+  window?: WindowHit;
   /** #472: true when this hit damaged a stabilized player, which cleared `stabilized`; absent otherwise. */
   stabilization_lost?: boolean;
   /** Encounter attacks (#272): how the defender resisted; `attack.dv` is the threshold beaten (DV or defense total). */
@@ -182,6 +184,8 @@ export interface AreaTargetResult extends Pick<CombatResult, 'vehicle' | 'damage
   shield?: ShieldInterposeResult;
   /** #526 */
   human_shield?: HumanShieldHit;
+  /** #593: a blast that breaks it hurts them as well. */
+  window?: WindowHit;
   /** #524: a blast without damage against somebody in cover, or any against somebody behind a Human Shield (#526): whether it reaches them is the GM's to say. */
   open?: true;
 }
@@ -342,8 +346,12 @@ export interface CombatantView {
   moved: number;
   /** #590: this row is a vehicle; its HP are its SDP. */
   vehicle?: VehicleMark;
-  /** #590: the row of the vehicle they are in, which is no cover. */
+  /** #590: the row of the vehicle they are in, which is no cover by itself. */
   aboard?: string;
+  /** #593: with `aboard`: their seat, whose window is theirs. */
+  seat?: number;
+  /** #593: the bulletproof window next to them, while it holds. */
+  glass?: GlassView;
   /** #591: on top of it, not in it. Only with `aboard`. */
   outside?: true;
   /** #589: the vehicle they drive: its MOVE is theirs. */

@@ -14,6 +14,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { UPGRADE_ERRORS } from '../../shared/data/vehicleUpgrades.js';
+import { SWITCHES, SWITCH_ERRORS } from '../../shared/data/vehicleEffects.js';
 import { FIT_ERRORS } from '../../shared/data/attachments.js';
 import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
@@ -378,6 +379,21 @@ router.post('/:characterId/vehicles/:inventoryId/upgrade', byPlayer, async (req:
     if ('item_id' in from && !isValidUUID(from.item_id)) throw new ValidationError(UPGRADE_ERRORS.INVALID);
     const { combatService, inventoryService } = (req as ServiceRequest).services;
     res.json(await combatService.workOnVehicles(characterId, () => inventoryService.upgradeVehicle(characterId, inventoryId, from)));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/vehicles/:inventoryId/switch - ejector seats or the cloak on or off (#593, Core PDF p.165)
+router.post('/:characterId/vehicles/:inventoryId/switch', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    const { what, on, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    const which = SWITCHES.find((s) => s === what);
+    if (!which || typeof on !== 'boolean' || Object.keys(rest).length > 0) throw new ValidationError(SWITCH_ERRORS.INVALID);
+    const { combatService } = (req as ServiceRequest).services;
+    if (on) await combatService.checkPlayer(characterId); // off is never refused
+    res.json(await combatService.switchVehicle(characterId, inventoryId, which, on));
   } catch (error) { next(error); }
 });
 

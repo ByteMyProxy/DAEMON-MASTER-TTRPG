@@ -26,6 +26,7 @@ const shorted = (r: Pick<CombatResult, 'resist'>) => (r.resist?.disables && r.re
 
 const attackTag = (r: CombatResult): string => {
   if (!r.attack.hit) return 'MISS';
+  if (r.window) return r.window.hp_after === 0 ? 'GLASS BROKEN' : 'GLASS HELD'; // #593
   if (r.shield) return 'SHIELD';
   if (r.human_shield) return `${lost(r.human_shield.hp_before, r.human_shield.hp_after) ?? 'NO DAMAGE'}, IN THE WAY`;
   if (r.unconscious) return 'UNCONSCIOUS'; // #603
@@ -58,7 +59,7 @@ export function resultTag(r: CombatActionResult | null): string | undefined {
 
 /** The damage of a hit, for its log line; '' when something else says it (a shield, a poison) or nothing was dealt. */
 export function hitDamageText(r: CombatResult): string {
-  return r.damage && !r.resist && !r.shield && !r.human_shield ? damageSummary(r) : '';
+  return r.damage && !r.resist && !r.shield && !r.human_shield && !r.window ? damageSummary(r) : '';
 }
 
 /** What a GM's own damage or healing did; undefined for an answer that does not say it. */

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
-import { InTheWay } from '@/components/combat/InTheWay';
+import { BehindGlass, InTheWay } from '@/components/combat/InTheWay';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ambushStops, isUnseen } from '@/lib/ambush';
 import { apiClient } from '@/lib/api';
@@ -13,6 +13,7 @@ import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
 import { INJURY_ERRORS, INJURY_SIDES, openSides, type InjurySide } from '@shared/combat/injuredParts';
 import { shieldProblem } from '@shared/combat/grapple';
 import { shieldUp } from '@shared/combat/shield';
+import { glassBetween } from '@shared/combat/vehicleTarget';
 import { MOVE_ERRORS, SPECIAL_MOVES, isStrike, type SpecialMoveId } from '@shared/combat/specialMoves';
 import { getSpecialMoves } from '@shared/data/GameDataLoader';
 import type { SpecialMoveResult } from '@shared/types/combat';
@@ -21,7 +22,7 @@ import { Chips } from './Chips';
 import { firstOf, type MoreProps } from './MoreAction';
 
 /** What is said for one try: another combatant, target or move starts over. */
-const NOTHING_SAID: { of: string; reach: boolean; head: boolean; moved: boolean; interpose: boolean; side: InjurySide | '' } = { of: '', reach: true, head: false, moved: false, interpose: false, side: '' };
+const NOTHING_SAID: { of: string; reach: boolean; head: boolean; moved: boolean; interpose: boolean; open: boolean; side: InjurySide | '' } = { of: '', reach: true, head: false, moved: false, interpose: false, open: false, side: '' };
 
 /** #527: the Special Moves of the forms whoever acts knows (Core PDF p.179-181). The server rolls and decides. */
 export function SpecialMoveAction({ campaignId, encounter, status, sheet, actor, target, out, gm, extras, luck, busy, run }: MoreProps) {
@@ -49,12 +50,13 @@ export function SpecialMoveAction({ campaignId, encounter, status, sheet, actor,
   );
   const cover = strike && target && !isUnseen(encounter, target.id) && !target.unconscious && shieldUp(target.shield) ? target.shield : null; // #528
   const coverProblem = cover && shieldProblem(cover, { kind: 'martial_arts', head: said.head, attackerId: actor.id });
+  const glass = strike && target ? glassBetween(target, actor) : null; // #593
   const interpose = said.interpose && cover !== null && coverProblem === null;
 
   const go = () => target && run(async () => {
     const result = await apiClient.post<SpecialMoveResult>('/api/game/special-move', {
       campaign_id: campaignId, attacker_id: actor.id, target_id: target.id, move, in_reach: true,
-      ...(said.head ? { head: true } : {}), ...(said.moved ? { moved: true } : {}), ...(interpose ? { interpose: true } : {}), ...(arms && said.side ? { side: said.side } : {}),
+      ...(said.head ? { head: true } : {}), ...(said.moved ? { moved: true } : {}), ...(interpose ? { interpose: true } : {}), ...(glass && said.open ? { no_glass: true } : {}), ...(arms && said.side ? { side: said.side } : {}),
       ...(extras.terms.length > 0 ? { modifiers: extras.terms } : {}), ...(extras.spend > 0 ? { luck_spent: extras.spend } : {}),
     });
     setSaid(NOTHING_SAID);
@@ -91,6 +93,7 @@ export function SpecialMoveAction({ campaignId, encounter, status, sheet, actor,
               chips={[{ value: '' as const, label: 'Rolled' }, ...INJURY_SIDES.map((s) => ({ value: s, label: s === 'left' ? 'Left' : 'Right', ...(arms.includes(s) ? {} : { off: 'Broken or gone' }) }))]}
             />
           )}
+          {glass && <BehindGlass glass={glass} open={said.open} onChange={(open) => say({ open })} />}
           {cover && <InTheWay shield={cover} problem={coverProblem} checked={interpose} onChange={(on) => say({ interpose: on })} nameOf={(id) => encounter.combatants.find((c) => c.id === id)?.name} />}
         </>
       )}

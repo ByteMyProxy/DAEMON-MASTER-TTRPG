@@ -156,7 +156,7 @@ import { AIM_ERRORS, areaProblem, hasWholeLeg, hitLocation, isAimed, isAreaWeapo
 import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
-import { isWreck, rowStartProblem, VEHICLE_TARGET_ERRORS, WEAK_POINT, type NewVehicle } from '../../../shared/combat/vehicleTarget.js';
+import { isWreck, rowStartProblem, VEHICLE_TARGET_ERRORS, glassBetween, vehicleOf, type GlassView, WEAK_POINT, type NewVehicle } from '../../../shared/combat/vehicleTarget.js';
 import { DRIVING_ERRORS, vehicleMove, wheelHands, wheelPlugs } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, type HelperSkill, type TreaterRecord, careName, isInFight } from '../../../shared/combat/care.js';
@@ -172,7 +172,11 @@ import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, 
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { REPLACEMENT_ERRORS, SHORTED_ERRORS, injuredCyberware, lostPartFoundation, lostPartHasSide, readReplacement, readShorted, settledShorted, type InjuredCyberware } from '../../../shared/data/cyberwareCondition.js';
-import { vehicleState, type VehicleHit } from '../../../shared/data/vehicleState.js';
+import { vehicleState, type VehicleHit, type WindowHit } from '../../../shared/data/vehicleState.js';
+import { MELEE_CLASSES } from '../../../shared/data/catalogGuards.js';
+import { NO_EFFECTS, readUpgradeEffect, type VehicleLock, type VehicleSwitch } from '../../../shared/data/vehicleEffects.js';
+import { isUpgradeRow } from '../../../shared/data/vehicleUpgrades.js';
+import { LOCK_SKILL, SECURITY_ERRORS, SPOT_SKILL, ejectText, lockText, spotText, type EjectResult, type LockRequest, type LockResult, type SpotRequest, type SpotResult, type VehicleCheck } from '../../../shared/combat/vehicleSecurity.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -223,6 +227,8 @@ export interface AttackRequest {
   dodge: boolean;
   /** #525: the target puts their shield in the way instead of dodging. */
   interpose?: boolean;
+  /** #593: the target's bulletproof window is open, as the table says. */
+  noGlass?: boolean;
   /**
    * #470: the player's inventory weapon row (required for a ranged/melee player attack in a campaign with a linked
    * character). Quality, damage, skill and kind come from the row (catalog first), re-read inside the atomic unit.
@@ -261,17 +267,17 @@ export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | '
   attackKind?: 'ranged' | 'thrown';
   targets: readonly AreaTarget[];
 }
-/** `cover_hp` (#524): the HP of what they are behind, as the GM says; only a blast reads it. `interpose` (#525): their own shield instead. */
-export interface AreaTarget { id: string; dodge: boolean; cover_hp?: number; interpose?: boolean }
+/** `cover_hp` (#524): the HP of what they are behind, as the GM says; only a blast reads it. `interpose` (#525): their own shield instead. `no_glass` (#593): their bulletproof window is open. */
+export interface AreaTarget { id: string; dodge: boolean; cover_hp?: number; interpose?: boolean; no_glass?: boolean }
 
 /** Somebody in an area, read before anything is spent. */
-interface InArea { view: CombatantView; defender: DefenderSide; /** The roll of whoever dodges. */ evades: Pool | null; cover?: number; interpose?: boolean }
+interface InArea { view: CombatantView; defender: DefenderSide; /** The roll of whoever dodges. */ evades: Pool | null; cover?: number; interpose?: boolean; glass: GlassView | null }
 
 /** STAT, Skill level and named terms of one roll, before the die. */
 interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
 
 /** #527. `head` and `interpose` are for a strike only, `moved` for a Flying Kick. */
-export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | 'targetId' | 'interpose' | 'modifiers' | 'luck'> {
+export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | 'targetId' | 'interpose' | 'noGlass' | 'modifiers' | 'luck'> {
   move: SpecialMoveId;
   head?: boolean;
   /** #533: which arm a Grab Escape breaks; absent: rolled. */
@@ -422,6 +428,8 @@ export interface DefenseStrike {
   dodge: boolean;
   /** #525 */
   interpose?: boolean;
+  /** #593 */
+  noGlass?: boolean;
   location: 'head' | 'body';
   modifiers?: RollModifier[];
 }
@@ -621,7 +629,9 @@ export class CombatService {
     this.livingService = new LivingService(db, inventoryService);
     this.encounters = encounterService;
     this.beforeUnit = options.beforeUnit;
-    this.encounters.onVehicleHit = (campaignId, item, loss) => this.vehicleHit(campaignId, item, loss); // #590
+    this.encounters.onVehicleHit = (campaignId, item, loss, sp) => this.ofOwned(() => this.hitVehicle(campaignId, item, loss, sp)); // #590
+    this.encounters.onWindowHit = (campaignId, item, window, loss) => this.ofOwned(() => this.inventoryService.damageWindow(this.ownerOf(campaignId), item, window, loss)); // #593
+    this.encounters.onVehicleMoves = (campaignId, item) => this.ofOwned(() => this.inventoryService.switchVehicle(this.ownerOf(campaignId), item, 'cloak', false));
   }
 
   private getWorldStatePath(campaignId: string): string {
@@ -1007,6 +1017,14 @@ export class CombatService {
     if (person.kind === 'player' ? !state.character : person.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
   }
 
+  /** #593 (Core PDF p.164): the bulletproof glass an attack meets before anything else, of somebody in a vehicle. `open`: the table says the window is. */
+  private glassFor(campaignId: string, targetId: string, attackerId: string, open = false): GlassView | null {
+    const all = this.encounters.getActive(campaignId)?.combatants ?? [];
+    const target = all.find((c) => c.id === targetId);
+    if (open && (target?.aboard === undefined || target.outside)) throw new ValidationError(VEHICLE_TARGET_ERRORS.GLASS);
+    return open || !target ? null : glassBetween(target, all.find((c) => c.id === attackerId));
+  }
+
   /** #528: whoever does not sense an attack does nothing against it. */
   private static checkUnseen(unseen: readonly string[], id: string, { dodge, interpose }: { dodge: boolean; interpose?: boolean }): void {
     if ((dodge || interpose) && unseen.includes(id)) throw new ConflictError(AMBUSH_ERRORS.UNSEEN);
@@ -1025,9 +1043,10 @@ export class CombatService {
 
   /**
    * What is in the way takes the hit, written at once, inside the attack unit: a shield or a body loses HP, and what it cannot take is lost
-   * (#525); a person takes it on the body as anybody would (#526, Core PDF p.185).
+   * (#525); a person takes it on the body as anybody would (#526, Core PDF p.185). Glass (#593) is the outermost.
    */
-  private hitInTheWay(campaignId: string, state: WorldState, view: CombatantView, dice: { rolls: number[]; sides: number; times?: number; attackKind: AttackKind }, effect: AmmoEffect, rng?: RngFn): Pick<CombatResult, 'shield' | 'human_shield'> {
+  private hitInTheWay(campaignId: string, state: WorldState, view: CombatantView, dice: { rolls: number[]; sides: number; times?: number; attackKind: AttackKind }, effect: AmmoEffect, glass: GlassView | null, rng?: RngFn): Pick<CombatResult, 'shield' | 'human_shield' | 'window'> {
+    if (glass) return { window: this.encounters.hitWindow(campaignId, glass, effect.noDamage ? 0 : sum(dice.rolls) * (dice.times ?? 1)) };
     const inside = this.stasisOf(campaignId, state, view); // #540: whatever else they could hold in the way
     if (inside) return { shield: this.hitDevice(campaignId, state, view, inside, effect.noDamage ? 0 : sum(dice.rolls) * (dice.times ?? 1)) };
     const held = this.shieldOf(campaignId, state, view)!;
@@ -1428,7 +1447,7 @@ export class CombatService {
    * The rolls of one attack, shared by every attack (#272, #582): the defender's d10, if they roll one, then the attacker's (FAQ p.13:
    * a dodge is rolled first and is the DV), both with criticals; the caller rolls the damage. Synchronous.
    */
-  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean; at?: readonly string[]; second?: SecondRoll }, rng?: RngFn): RolledAttack {
+  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean; at?: readonly string[]; second?: SecondRoll; glass?: boolean }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
     const by = attacker.runBy ?? attacker.view.id; // #626: a Defense is not afraid, the character who runs it is
     const afraid = this.afraid(campaignId, by, req.at ?? [defender.view.id]);
@@ -1466,7 +1485,7 @@ export class CombatService {
       ({ attack, defense } = roll(() => ({ stat: second.adds, skill: 0, terms: second.luck() }))); // #599: nothing else of the first roll counts
       attack.second_chance = missed;
     }
-    if (isMeleeAttack(attackKind)) this.encounters.logMelee(campaignId, attacker.view.id, defender.view.id, attackKind, { hit: attack.hit, landed: attack.hit && !req.interpose }); // #527
+    if (isMeleeAttack(attackKind)) this.encounters.logMelee(campaignId, attacker.view.id, defender.view.id, attackKind, { hit: attack.hit, landed: attack.hit && !req.interpose && !req.glass }); // #527
     return { attack, defense, fumble, attacker_id: attacker.view.id, target_id: defender.view.id, target_kind: defender.view.kind };
   }
 
@@ -1513,16 +1532,17 @@ export class CombatService {
     const wrong = areaProblem(location, target);
     if (wrong) throw new ConflictError(wrong); // #590
     this.checkInterpose(campaignId, state, target, strike, { kind: arm.kind, head: isAimed(location), attackerId: view.id });
+    const glass = this.glassFor(campaignId, target.id, view.id, strike.noGlass);
 
     const attacker = this.defenseAttacker(campaignId, state, view, strike);
     const defender = target.kind === 'player' ? this.characterSide(campaignId, state, target) : this.npcDefender(campaignId, state, target);
-    const { fumble: _first, ...r } = this.rollAttack(campaignId, attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, dv: strike.dv, modifiers: strike.modifiers }, rng);
+    const { fumble: _first, ...r } = this.rollAttack(campaignId, attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, glass: glass !== null, dv: strike.dv, modifiers: strike.modifiers }, rng);
 
     const hpBefore = target.kind === 'player' ? this.getCharacterHp(state).current : target.hp!.current;
     const result: CombatResult = { ...r, hp_before: hpBefore, hp_after: hpBefore, death_save_required: false };
     if (!r.attack.hit) return result;
     const rolls = arm.effect.noDamage ? [] : rollDamage(count, sides, rng).rolls;
-    if (strike.interpose || target.stasis) return { ...result, ...this.hitInTheWay(campaignId, state, target, { rolls, sides, attackKind: arm.kind }, arm.effect, rng) };
+    if (glass || strike.interpose || target.stasis) return { ...result, ...this.hitInTheWay(campaignId, state, target, { rolls, sides, attackKind: arm.kind }, arm.effect, glass, rng) };
     this.touched(campaignId, target.id, arm.kind);
     return { ...result, ...this.landRound(campaignId, state, target, { rolls, sides, location, attackKind: arm.kind }, arm.effect, rng) };
   }
@@ -1603,9 +1623,10 @@ export class CombatService {
   }
 
   /** #603 (Core PDF p.350): Unconscious at 1 HP, for a minute as after a Choke. There is nobody in a Defense to go out. After the hit is written. */
-  private knockOut(campaignId: string, view: Pick<CombatantView, 'id' | 'defense_spot'>, { stunned }: HitOutcome): Pick<CombatResult, 'unconscious'> {
-    if (!stunned || view.defense_spot !== null) return {};
-    this.encounters.setUnconscious(campaignId, view.id, true);
+  private knockOut(campaignId: string, view: Pick<CombatantView, 'id' | 'defense_spot'>, { stunned }: HitOutcome, state?: WorldState): Pick<CombatResult, 'unconscious'> {
+    if (!stunned || typeof view.defense_spot === 'string') return {};
+    if (state?.character && !this.playerRow(campaignId)) state.character.unconscious = { at: new Date().toISOString(), minutes: UNCONSCIOUS_MINUTES }; // #593: outside a fight the character keeps it
+    else this.encounters.setUnconscious(campaignId, view.id, true);
     return { unconscious: true };
   }
 
@@ -2716,6 +2737,7 @@ export class CombatService {
       treatments: careForGM(state.care_done, since), // #534
       falls: toldForGM(state.falls_done, since), // #538
       crashes: toldForGM(state.rams_done, since), // #591
+      vehicleNews: toldForGM(state.vehicles_done, since), // #593
       doses: toldForGM(state.doses_done, since), // #539
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
@@ -2992,7 +3014,7 @@ export class CombatService {
       const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
       const fell = applied.finalize();
       return {
-        ...fell, ...this.knockOut(campaignId, target, applied.outcome), damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
+        ...fell, ...this.knockOut(campaignId, target, applied.outcome, state), damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
         death_save_required: applied.outcome.hpAfter <= 0, ...(applied.stabilizationLost ? { stabilization_lost: true } : {}),
       };
     }
@@ -3136,8 +3158,9 @@ export class CombatService {
       this.encounters.killUnseen(campaignId, targetId);
       return true;
     };
+    let glass: GlassView | null = null; // #593: read in the unit, before the attack counts
     const roll = (attacker: AttackerSide, defender: DefenderSide, unseen: boolean, luck: readonly RollModifier[] = [], second?: SecondRoll) => this.rollAttack(
-      campaignId, attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, dv: range?.dv, unseen, modifiers: [...(req.modifiers ?? []), ...luck], second }, rng,
+      campaignId, attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, glass: glass !== null, dv: range?.dv, unseen, modifiers: [...(req.modifiers ?? []), ...luck], second }, rng,
     );
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
@@ -3176,6 +3199,7 @@ export class CombatService {
         const drop = this.checkAim(campaignId, target, req);
         const unseen = checkSurprise();
         this.checkInterpose(campaignId, state0, target, req, inTheWay);
+        glass = this.glassFor(campaignId, targetId, attackerId, req.noGlass);
 
         // #470 (A4): the weapon row and the worn-armor penalty re-read here are authoritative (character id, facts,
         // quality, jam, cap; armor equipped while the attack awaited)
@@ -3255,13 +3279,13 @@ export class CombatService {
 
         if (dose && weaponRow) { // #611: used up by a hit, whatever it lands in
           this.inventoryService.useDose(weaponRow.characterId, req.drugId!);
-          if (req.interpose) common.dose_wasted = dose.name; // a person held in the way stops no Melee Attack
+          if (req.interpose || glass) common.dose_wasted = dose.name; // a person held in the way stops no Melee Attack
           else common.dosed = this.giveDrug(campaignId, state0, target, dose);
         }
         let hit: HitInput | null;
-        if (req.interpose || target.stasis) { // #525, #540: neither the poison nor what the round does gets past the shield
+        if (glass || req.interpose || target.stasis) { // #525, #540, #593: neither the poison nor what the round does gets past the shield
           const dice = { rolls: effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times, attackKind };
-          return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, rng), hp_after: hpBefore, death_save_required: false } };
+          return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, glass, rng), hp_after: hpBefore, death_save_required: false } };
         }
         this.touched(campaignId, targetId, attackKind); // before what is on the blade, which may put them to sleep again
         if (own?.noDamage && !own.check && effect.lowersSp === undefined && !dose) common.gm_effect = true;
@@ -3320,6 +3344,7 @@ export class CombatService {
       const drop = this.checkAim(campaignId, target, req);
       const unseen = checkSurprise();
       this.checkInterpose(campaignId, state, target, req, inTheWay);
+      glass = this.glassFor(campaignId, targetId, attackerId, req.noGlass);
       this.checkGrappled(campaignId, state, attacker, req);
 
       const hp = this.getCharacterHp(state);
@@ -3344,9 +3369,9 @@ export class CombatService {
 
       const effect = weaponEffect({}, weapon0?.own, weapon0?.keyed, req.filled); // #598, #603
       const rolls = effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls;
-      if (req.interpose || target.stasis) {
+      if (glass || req.interpose || target.stasis) {
         result = {
-          ...common, ...this.hitInTheWay(campaignId, state, target, { rolls, sides: dmg.sides, times: common.autofire?.times, attackKind }, effect, rng),
+          ...common, ...this.hitInTheWay(campaignId, state, target, { rolls, sides: dmg.sides, times: common.autofire?.times, attackKind }, effect, glass, rng),
           hp_after: hp.current, death_save_required: false,
         };
         if (jamNpc(side, r.attack)) result.weapon_jammed = true;
@@ -3501,7 +3526,7 @@ export class CombatService {
   /** Who is in the area: there, standing, with HP to lose, and quick enough when they mean to dodge; else the whole attack is refused. */
   private inArea(campaignId: string, state: WorldState, encounterId: string, targets: readonly AreaTarget[], attack: InTheWay, unseen: readonly string[]): InArea[] {
     return targets.map((target) => {
-      const { id, dodge, cover_hp, interpose } = target;
+      const { id, dodge, cover_hp, interpose, no_glass } = target;
       const view = this.encounters.getCombatant(campaignId, encounterId, id);
       CombatService.liveOrThrow(view);
       if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
@@ -3512,7 +3537,8 @@ export class CombatService {
       this.checkInterpose(campaignId, state, view, target, attack);
       const evades = dodge ? defensePlan(defender, { aimed: false, attackKind: attack.kind }, buildAppliedModifiers) : undefined;
       if (evades === null) throw CombatService.noRoll('stat_missing');
-      return { view, defender, evades: evades ?? null, cover: cover_hp, interpose };
+      const glass = this.glassFor(campaignId, id, attack.attackerId, no_glass);
+      return { view, defender, evades: evades ?? null, cover: cover_hp, interpose, glass: cover_hp === undefined ? glass : null }; // #593: what the GM says they are behind takes its place
     });
   }
 
@@ -3527,17 +3553,21 @@ export class CombatService {
     const { sides } = dice;
     const rolls = effect.noDamage || targets.length === 0 ? [] : rollDamage(dice.count, sides, rng).rolls;
     const damage = sum(rolls);
-    return { ...(rolls.length > 0 ? { damage_rolls: rolls } : {}), targets: targets.map(({ view, cover: coverHp, interpose }, i): AreaTargetResult => {
+    return { ...(rolls.length > 0 ? { damage_rolls: rolls } : {}), targets: targets.map(({ view, cover: coverHp, interpose, glass }, i): AreaTargetResult => {
       const defense = dodges[i];
       const hp = view.kind === 'player' ? this.getCharacterHp(state).current : view.hp!.current;
       const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(view.vehicle ? { vehicle: { destroyed: hp === 0 } } : {}), ...(defense ? { defense } : {}) };
       if (defense && (mode === 'blast' ? defense.total! > total : defense.total! >= total)) return { ...who, dodged: true };
       const inside = view.stasis !== null; // #540
-      if ((coverHp !== undefined || ((interpose || inside) && mode === 'blast')) && effect.noDamage) return { ...who, open: true };
+      if ((coverHp !== undefined || ((glass || interpose || inside) && mode === 'blast')) && effect.noDamage) return { ...who, open: true };
+      if (glass && this.encounters.hasGlass(campaignId, glass.vehicle_id)) { // #593: cover like any other, so only a blast that breaks it goes on
+        who.window = this.encounters.hitWindow(campaignId, glass, damage);
+        if (mode !== 'blast' || who.window.hp_after > 0) return who;
+      }
       if (interpose && mode === 'blast' && this.shieldOf(campaignId, state, view)?.kind === 'human') return { ...who, open: true }; // #526
       const cover = coverHp === undefined ? {} : { cover: { hp: coverHp, left: coverLeft(coverHp, damage) } };
       if (cover.cover && cover.cover.left > 0) return { ...who, ...cover };
-      const shield = interpose || inside ? this.hitInTheWay(campaignId, state, view, { rolls, sides, attackKind }, effect, rng) : {};
+      const shield = interpose || inside ? this.hitInTheWay(campaignId, state, view, { rolls, sides, attackKind }, effect, null, rng) : {};
       if (shield.human_shield || (shield.shield && (mode !== 'blast' || !shield.shield.destroyed))) return { ...who, ...cover, ...shield };
       return { ...who, ...cover, ...shield, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind }, effect, rng) };
     }) };
@@ -3575,7 +3605,7 @@ export class CombatService {
     const hurtHand = own ? own.weapon.hurtHand : this.typedHurtHand(campaignId, state, attacker, req);
     const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers, req.targets.map((t) => t.id), hurtHand ? ['hand'] : []);
     if (shooter === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-    const targets = req.targets.map(({ id, dodge, interpose }) => {
+    const targets = req.targets.map(({ id, dodge, interpose, no_glass }) => {
       if (dodge || interpose) throw new ValidationError(FIRE_ERRORS.NO_DODGE);
       const view = this.encounters.getCombatant(campaignId, req.encounterId, id);
       CombatService.liveOrThrow(view);
@@ -3583,6 +3613,7 @@ export class CombatService {
       if (view.unconscious) throw new ConflictError(FIRE_ERRORS.UNCONSCIOUS); // #526
       if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       if (this.canInterpose(campaignId, state, view)) throw new ConflictError(SHIELD_ERRORS.BEHIND);
+      if (this.glassFor(campaignId, id, req.attackerId, no_glass)) throw new ConflictError(VEHICLE_TARGET_ERRORS.BEHIND); // #593
       return { view, pool: this.ownPool(campaignId, state, view, { stat: 'WILL', skill: SUPPRESSION.skill }) };
     });
 
@@ -4915,7 +4946,7 @@ export class CombatService {
    */
   async repair(
     campaignId: string,
-    opts: { inventoryId: string; skill?: RepairSkill; helper?: { treaterId: string; actorTech?: number; skillLevel?: number }; terms: readonly RollModifier[]; luck?: number },
+    opts: { inventoryId: string; /** #593 */ window?: number; skill?: RepairSkill; helper?: { treaterId: string; actorTech?: number; skillLevel?: number }; terms: readonly RollModifier[]; luck?: number },
     rng?: RngFn,
   ): Promise<RepairResult> {
     await this.validateCampaign(campaignId);
@@ -4933,7 +4964,7 @@ export class CombatService {
           const { tech, level, terms: own } = this.careRoll(campaignId, state, skill, opts.helper ?? {});
           const luck = opts.helper ? [] : spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check');
           return CombatService.repairCheck(tech, level, [...combineTerms([...own, ...opts.terms]), ...luck], dv, rng);
-        });
+        }, opts.window);
         result = { inventory_id: view.inventory_id, name: view.name, skill, check, rule, success: check.success, job };
         return state;
       })(),
@@ -4956,22 +4987,173 @@ export class CombatService {
     return this.hitVehicle(campaignId, inventoryId, loss);
   }
 
+  /** #593: one window of bulletproof glass loses HP on the table's word: of a vehicle of the character, or of one in the fight. */
+  async damageWindow(campaignId: string, which: { item: string } | { row: string }, window: number, loss: number): Promise<WindowHit> {
+    await this.validateCampaign(campaignId);
+    return this.db.getDatabase().transaction(() => {
+      if ('row' in which) {
+        const view = this.inFight(campaignId, which.row);
+        if (!view.vehicle) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE);
+        return this.encounters.hitWindow(campaignId, { vehicle_id: view.id, vehicle: view.name, window, left: 0, max: 0 }, loss);
+      }
+      const characterId = this.ownerOf(campaignId);
+      const hit = this.inventoryService.damageWindow(characterId, which.item, window, loss);
+      this.ofOwned(() => this.encounters.syncVehicle(campaignId, which.item, this.inventoryService.vehicleInFight(characterId, which.item)));
+      return hit;
+    })();
+  }
+
+  /** #593: ejector seats or the cloak on, outside a fight and a run (the cloak takes a minute, p.165), or off, which is never refused. */
+  async switchVehicle(characterId: string, inventoryId: string, what: VehicleSwitch, on: boolean): Promise<{ items: InventoryItem[] }> {
+    const work = (): { items: InventoryItem[] } => {
+      this.inventoryService.switchVehicle(characterId, inventoryId, what, on);
+      return { items: this.inventoryService.getInventory(characterId) };
+    };
+    if (on) return this.workOnVehicles(characterId, work);
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    return this.db.getDatabase().transaction(() => {
+      const done = work();
+      if (campaignId !== null) this.ofOwned(() => this.encounters.syncVehicle(campaignId, inventoryId, this.inventoryService.vehicleInFight(characterId, inventoryId)));
+      return done;
+    })();
+  }
+
+  /** #593: the Security Upgrade of a vehicle of the character, or the one the catalog knows, for a vehicle of somebody else. */
+  private securityOf(campaignId: string, item: string | undefined): { vehicle: string; lock: VehicleLock | null; cloak: number | null; cloaked: boolean } {
+    if (item !== undefined) {
+      const { name, effects } = this.inventoryService.vehicleEffectsOf(this.ownerOf(campaignId), item);
+      return { vehicle: name, lock: effects.lock, cloak: effects.cloak, cloaked: this.inventoryService.vehicleOf(this.ownerOf(campaignId), item)?.cloak?.on === true };
+    }
+    const known = this.gameDataService.getEconomy().filter(isUpgradeRow).map(readUpgradeEffect).find((e) => e.lock && e.cloak);
+    if (!known) throw new ConflictError(SECURITY_ERRORS.NO_DATA);
+    return { vehicle: 'the vehicle', lock: known.lock!, cloak: known.cloak!, cloaked: true };
+  }
+
+  /** #593: who tries something on a vehicle, on their feet; `row` null: the character, outside a fight. */
+  private whoTries(campaignId: string, state: WorldState, combatant: string | undefined, luck: number): { row: CombatantView | null; target: CombatantView } {
+    const { row, target } = this.victim(campaignId, state, combatant === undefined ? undefined : { id: combatant });
+    if (row && row.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
+    if (row?.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+    if (target.kind === 'player') this.assertPlayerAwake(campaignId, state);
+    else if (luck > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+    else if (target.unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+    return { row, target };
+  }
+
+  private static vehicleCheck(dv: number, { total, d10Roll = 0, explodingD10, penaltyD10, applied_modifiers = [] }: SuppressionRoll): VehicleCheck {
+    return { dv, total, d10Roll, ...(explodingD10 === undefined ? {} : { explodingD10 }), ...(penaltyD10 === undefined ? {} : { penaltyD10 }), applied_modifiers };
+  }
+
+  /**
+   * #593 (Core PDF p.165): opening a vehicle with a Security Upgrade without its key, an Action: TECH + Electronics/Security Tech against the DV of
+   * the upgrade's text. A failure, or the wrong key, near the vehicle is a hit of the weapon that text names on the body of whoever tried. Every
+   * refusal comes before the Action, the Luck and the die.
+   */
+  async openVehicle(campaignId: string, req: LockRequest, { terms = [], luck = 0 }: { terms?: readonly RollModifier[]; luck?: number } = {}, rng?: RngFn): Promise<LockResult> {
+    return this.inCareWrite(campaignId, (state) => {
+      const { row, target } = this.whoTries(campaignId, state, req.combatant, luck);
+      if (req.wrongKey && (terms.length > 0 || luck > 0)) throw new ValidationError(SECURITY_ERRORS.NO_ROLL);
+      const { vehicle, lock } = this.securityOf(campaignId, req.item);
+      if (!lock) throw new ConflictError(SECURITY_ERRORS.NO_LOCK);
+      if (!namedWeapon(this.gameDataService.getAll().weapons as Weapon[], lock.weapon)) throw new ConflictError(SECURITY_ERRORS.NO_WEAPON);
+      const { weapon } = this.namedCatalogWeapon(lock.weapon, { attackKind: 'melee', location: 'body' });
+      this.hpOrThrow(state, target);
+      const pool = req.wrongKey ? null : this.ownPool(campaignId, state, target, { stat: 'TECH', skill: LOCK_SKILL }, terms);
+      if (!req.wrongKey && pool === null) throw new ConflictError(SECURITY_ERRORS.STAT);
+
+      if (row) this.encounters.takeAidAction(campaignId, row.id);
+      const spent = spendLuck(this.db.getDatabase(), campaignId, luck, 'skill_check');
+      const check = pool ? CombatService.vehicleCheck(lock.dv, CombatService.rollOwn({ ...pool, terms: [...pool.terms, ...spent] }, rng)) : undefined;
+      const opened = check !== undefined && checkAgainstDV(check.total, lock.dv);
+      const result: LockResult = { combatant_id: row?.id ?? null, name: target.name, vehicle, opened, ...(check ? { check } : {}) };
+      if (!opened && req.near) {
+        const { count, sides } = weaponDice(weapon);
+        const effect = weaponEffect({}, weapon.own, weapon.keyed);
+        const rolls = effect.noDamage ? [] : aside('vehicle-lock', () => rollDamage(count, sides, rng).rolls);
+        const hit = this.landRound(campaignId, state, row ? this.inFight(campaignId, row.id) : target, { rolls, sides, location: 'body', attackKind: 'melee' }, effect, rng);
+        result.shock = { ...hit, weapon: lock.weapon, hp_after: hit.hp_after ?? this.hpNow(state, target) };
+      }
+      state.vehicles_done = tell(state.vehicles_done, lockText(result));
+      return result;
+    });
+  }
+
+  private hpNow(state: WorldState, target: CombatantView): number {
+    return target.kind === 'player' ? this.getCharacterHp(state).current : target.hp?.current ?? 0;
+  }
+
+  /** #593 (Core PDF p.165): seeing through the cloak of a vehicle that stands still: INT + Perception against the DV of its text. No Action. */
+  async spotVehicle(campaignId: string, req: SpotRequest, { terms = [], luck = 0 }: { terms?: readonly RollModifier[]; luck?: number } = {}, rng?: RngFn): Promise<SpotResult> {
+    return this.inCareWrite(campaignId, (state) => {
+      const { row, target } = this.whoTries(campaignId, state, req.combatant, luck);
+      const { vehicle, cloak, cloaked } = this.securityOf(campaignId, req.item);
+      if (cloak === null) throw new ConflictError(SECURITY_ERRORS.NO_LOCK);
+      if (!cloaked) throw new ConflictError(SECURITY_ERRORS.NOT_CLOAKED);
+      const pool = this.ownPool(campaignId, state, target, { stat: 'INT', skill: SPOT_SKILL }, terms);
+      if (pool === null) throw new ConflictError(SECURITY_ERRORS.STAT);
+      const spent = spendLuck(this.db.getDatabase(), campaignId, luck, 'skill_check');
+      const check = CombatService.vehicleCheck(cloak, asOpponent(target.id, () => CombatService.rollOwn({ ...pool, terms: [...pool.terms, ...spent] }, rng)));
+      const result: SpotResult = { combatant_id: row?.id ?? null, name: target.name, vehicle, seen: checkAgainstDV(check.total, cloak), check };
+      state.vehicles_done = tell(state.vehicles_done, spotText(result));
+      return result;
+    });
+  }
+
+  /**
+   * #593 (Core PDF p.165): somebody leaves a vehicle on an ejector seat, on the table's word: no Action. A driver drives no more, and the vehicle goes
+   * on. `rotor`: a blade hits them on the way out, like the weapon class the upgrade's text names. Every refusal comes before anything happens.
+   * Synchronous, inside the caller's transaction.
+   */
+  eject(campaignId: string, state: WorldState, id: string, rotor: boolean, rng?: RngFn): EjectResult {
+    const view = this.inFight(campaignId, id);
+    if (view.kind === 'player') this.assertAlive(state);
+    if (view.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+    const vehicle = view.outside ? undefined : vehicleOf(view, this.encounters.getActive(campaignId)!.combatants);
+    if (!vehicle) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_IN_ONE);
+    const item = vehicle.vehicle?.item;
+    if (item !== undefined) { // of anybody else's vehicle the table knows what seats it has
+      const seats = this.inventoryService.vehicleOf(this.ownerOf(campaignId), item)?.ejector_seats;
+      if (seats !== true) throw new ConflictError(seats === undefined ? VEHICLE_TARGET_ERRORS.NO_EJECTOR : SECURITY_ERRORS.SEATS_OFF);
+    }
+    const blade = !rotor ? undefined : this.gameDataService.getEconomy().filter(isUpgradeRow).map(readUpgradeEffect).find((e) => e.ejector)?.ejector;
+    const cls = blade && MELEE_CLASSES.find((c) => blade.toLowerCase() === `${c.replace('_', ' ')} melee weapon`);
+    const weapon = cls && classWeapon(this.gameDataService.getAll().weapons as Weapon[], cls);
+    if (rotor && (!weapon || !blade)) throw new ConflictError(VEHICLE_TARGET_ERRORS.NO_ROTOR);
+    if (rotor) this.hpOrThrow(state, view);
+
+    this.encounters.leaveSeat(campaignId, id);
+    const result: EjectResult = { combatant_id: id, name: view.name, vehicle: vehicle.name };
+    if (weapon) {
+      const { count, sides } = parseWeaponDamage(weapon.damage);
+      const { rolls } = aside(`eject/${id}`, () => rollDamage(count, sides, rng));
+      result.rotor = { ...this.land(campaignId, state, this.inFight(campaignId, id), { kind: 'attack', damage: { rolls, sides }, location: 'body', attackKind: 'melee' }, rng), weapon: blade! };
+    }
+    state.vehicles_done = tell(state.vehicles_done, ejectText(result));
+    return result;
+  }
+
   /** #588, #589: a vehicle of the campaign's character loses SDP; Destroyed, nobody drives it any more. Synchronous, in one transaction (a savepoint inside the caller's). */
-  hitVehicle(campaignId: string, inventoryId: string, loss: number): VehicleHit {
+  hitVehicle(campaignId: string, inventoryId: string, loss: number, sp?: number): VehicleHit {
     return this.db.getDatabase().transaction(() => {
       const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
       if (!characterId) throw new NotFoundError('Inventory item');
-      const hit = this.inventoryService.damageVehicle(characterId, inventoryId, loss);
-      this.encounters.syncVehicle(campaignId, inventoryId, { current: hit.after, max: hit.max }); // #590
+      const hit = this.inventoryService.damageVehicle(characterId, inventoryId, loss, sp);
+      this.encounters.syncVehicle(campaignId, inventoryId, this.inventoryService.vehicleInFight(characterId, inventoryId)); // #590
       if (hit.destroyed) this.encounters.vehicleStopped(campaignId, inventoryId);
       return hit;
     })();
   }
 
-  /** #590: the row of an owned vehicle was hit. When the vehicle is gone, or nobody knows its SDP any more, the row stands alone: a hit or a fire never stops a Turn. */
-  private vehicleHit(campaignId: string, item: string, loss: number): void {
+  private ownerOf(campaignId: string): string {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new NotFoundError('Inventory item');
+    return characterId;
+  }
+
+  /** #590: something happened to the row of an owned vehicle. When the vehicle is gone, or nobody knows its SDP any more, the row stands alone: a hit or a fire never stops a Turn. */
+  private ofOwned(write: () => unknown): void {
     try {
-      this.hitVehicle(campaignId, item, loss);
+      write();
     } catch (err) {
       if (!(err instanceof NotFoundError) && !(err instanceof ConflictError)) throw err;
     }
@@ -4984,9 +5166,9 @@ export class CombatService {
     for (const { vehicle } of this.encounters.getActive(campaignId)?.combatants ?? []) {
       if (vehicle?.item === undefined) continue;
       try {
-        const { sdp } = this.inventoryService.vehicleInFight(characterId, vehicle.item);
-        this.encounters.syncVehicle(campaignId, vehicle.item, sdp);
-        if (sdp.current === 0) this.encounters.vehicleStopped(campaignId, vehicle.item);
+        const facts = this.inventoryService.vehicleInFight(characterId, vehicle.item);
+        this.encounters.syncVehicle(campaignId, vehicle.item, facts);
+        if (facts.sdp.current === 0) this.encounters.vehicleStopped(campaignId, vehicle.item);
       } catch (err) { // gone with the restore, or of unknown SDP: the row stands alone
         if (!(err instanceof NotFoundError) && !(err instanceof ConflictError)) throw err;
       }
@@ -5001,16 +5183,16 @@ export class CombatService {
   private ownVehicle(campaignId: string, item: string): Parameters<EncounterService['addVehicle']>[1] {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) throw new NotFoundError('Inventory item');
-    const { name, sdp, sp } = this.inventoryService.vehicleInFight(characterId, item);
-    return { name, sdp, sp, mark: { item } };
+    const { name, sdp, sp, ...mark } = this.inventoryService.vehicleInFight(characterId, item);
+    return { name, sdp, sp, mark: { item, ...mark } };
   }
 
   private otherVehicle(wanted: Exclude<NewVehicle, { inventory_id: string }>): Parameters<EncounterService['addVehicle']>[1] {
-    const of = (name: string, max: number, move: number | null, sp = 0) => ({ name, sdp: { current: max, max }, sp: { current: sp, max: sp }, mark: move === null ? {} : { move } });
+    const of = (name: string, max: number, move: number | null, sp = 0) => ({ name, sdp: { current: max, max }, sp: { current: sp, max: sp }, mark: { ...(move === null ? {} : { move }), ...(wanted.glass === undefined ? {} : { glass: { max: wanted.glass } }) } });
     if ('name' in wanted) return of(wanted.name, wanted.sdp, wanted.move ?? null, wanted.sp);
     const key = dedupNameKey(wanted.catalog);
     const row = (this.gameDataService.getAll().vehicles as { name: string }[]).find((v) => dedupNameKey(v.name) === key);
-    const state = row ? vehicleState(null, row) : null;
+    const state = row ? vehicleState(null, row, NO_EFFECTS) : null;
     if (!row || !state) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_IN_CATALOG);
     return of(row.name, state.sdp.max, vehicleMove(null, row), wanted.sp);
   }
@@ -5873,10 +6055,11 @@ export class CombatService {
       const encounterId = this.encounters.getActive(campaignId)?.id;
       if (encounterId === undefined) throw new NotFoundError('Encounter');
       return { ...said, strike: await this.resolveAttack(campaignId, {
-        encounterId, attackerId, targetId, location: head ? 'head' : 'body', attackKind: 'martial_arts', dodge: false, interpose: req.interpose, modifiers, luck, move: { id: move, moved: req.moved === true },
+        encounterId, attackerId, targetId, location: head ? 'head' : 'body', attackKind: 'martial_arts', dodge: false, interpose: req.interpose, noGlass: req.noGlass, modifiers, luck, move: { id: move, moved: req.moved === true },
       }, rng) };
     }
     if (req.interpose) throw new ValidationError(MOVE_ERRORS.NO_SHIELD);
+    if (req.noGlass) throw new ValidationError(MOVE_ERRORS.NO_GLASS); // #593: like a Grab, these go by who is within reach
     return this.inUnit(campaignId, (state) => {
       const [me, target] = [this.inFight(campaignId, attackerId), this.inFight(campaignId, targetId)];
       for (const c of [me, target]) {

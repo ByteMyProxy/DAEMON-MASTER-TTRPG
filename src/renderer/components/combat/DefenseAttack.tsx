@@ -1,3 +1,4 @@
+import { windowHitText } from '@shared/data/vehicleState';
 import { useState } from 'react';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -17,13 +18,14 @@ import { ambushStops } from '@/lib/ambush';
 import { areaLogText, areaTargets, coverProblem, NOBODY, type AreaPick } from '@/lib/fireModes';
 import { hitDamageText } from '@/lib/combatLog';
 import { humanShieldText } from '@/lib/grapple';
-import { InTheWay } from './InTheWay';
+import { BehindGlass, InTheWay } from './InTheWay';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { AreaAttackResult, CombatResult, CombatantView } from '@shared/types/combat';
 import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
 import { useGmControlled } from '@/components/character/GmControl';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import { AreaTargets } from './AreaTargets';
+import { glassBetween } from '@shared/combat/vehicleTarget';
 import { ActionBar, ChanceLine, GoButton } from './board/ActionFrame';
 import { Chips } from './board/Chips';
 
@@ -56,6 +58,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
   const [area, setArea] = useState<{ of?: string; pick: AreaPick }>({ pick: NOBODY });
 
   const [chosenFor, setChosenFor] = useState(target?.id);
+  const [openFor, setOpenFor] = useState<string | undefined>(); // #593
   if (chosenFor !== target?.id) { // another target: nobody has said what they do
     setChosenFor(target?.id);
     setAvoid(null);
@@ -81,6 +84,8 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
   const dodge = canDodge && avoids === 'dodge';
   const shield = !areaAttack && !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
+  const glass = !areaAttack && target ? glassBetween(target, attacker) : null; // #593
+  const noGlass = glass !== null && openFor === target?.id;
   const cannot = shield && weapon ? shieldProblem(shield, { kind: weapon.kind ?? 'melee', head: location === 'head', attackerId: attacker.id }) : null;
   const interpose = shield !== null && cannot === null && avoids === 'shield';
   const ambushed = encounter ? ambushStops(encounter, attacker.id, null) : ''; // #528: no Defense attacks from an ambush
@@ -100,7 +105,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
     try {
       const done = await attack(campaignId, {
         combatant_id: attacker.id, ...(areaAttack ? { targets: hit } : { target_id: target!.id }), weapon: weapon.name, location, ...(needsDv ? { dv: n } : {}),
-        ...(canDodge ? { dodge } : {}), ...(interpose ? { interpose } : {}), ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
+        ...(canDodge ? { dodge } : {}), ...(interpose ? { interpose } : {}), ...(noGlass ? { no_glass: true } : {}), ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
       });
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
@@ -110,7 +115,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
         await onAttacked();
         return;
       }
-      const also = [defenseLogText(done), hitDamageText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done), done.stabilization_lost && STABILIZATION_LOST].filter(Boolean).join('; ');
+      const also = [defenseLogText(done), hitDamageText(done), done.window && windowHitText(done.window), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done), done.stabilization_lost && STABILIZATION_LOST].filter(Boolean).join('; ');
       setLastResult(done, `${attacker.name.slice(0, 100)} → ${target!.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} ${againstText(done)})${also ? `; ${also}` : ''}`, campaignId, encounter?.id);
       await onAttacked();
     } catch (err) {
@@ -157,7 +162,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
         <>
           <AreaTargets
             label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`}
-            targets={inArea} canDodge={dodges} cover={blast} shield value={pick} onChange={(next) => setArea({ of: weapon.name, pick: next })}
+            targets={inArea} canDodge={dodges} cover={blast} shield attacker={attacker} value={pick} onChange={(next) => setArea({ of: weapon.name, pick: next })}
           />
           <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.{blast ? ' One roll of the damage for everybody in it; cover holds unless the damage destroys it. A miss still goes off, where the GM says.' : ''}</p>
         </>
@@ -172,6 +177,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
       {shield && (
         <InTheWay shield={shield} problem={cannot} checked={interpose} onChange={(on) => setAvoid(on ? { of: target?.id, how: 'shield' } : null)} nameOf={(id) => targets.find((c) => c.id === id)?.name} />
       )}
+      {glass && <BehindGlass glass={glass} open={noGlass} onChange={(open) => setOpenFor(open ? target?.id : undefined)} />}
       {error && <p className="text-danger text-sm" role="alert">{error}</p>}
     </>
   );

@@ -1,3 +1,4 @@
+import { windowHitText } from '@shared/data/vehicleState';
 import type { CombatResult } from '@shared/types/combat';
 import { injuryTitle } from '@shared/combat/injuredParts';
 import { rangeText } from '@/lib/attackRange';
@@ -33,6 +34,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       )}
       {ammo && <div>{ammo}</div>}
       {result.shield && <div>{shieldText(result.shield)}</div>}
+      {result.window && <div className="text-warning">{windowHitText(result.window)}</div>}
       {result.human_shield && <div className="text-warning">{humanShieldText(result.human_shield)}</div>}
       {resisted && <div className="text-warning">{resisted}</div>}
       {result.damage?.armor_lowered && <div>The hit: {loweredText(result.damage)}</div>}

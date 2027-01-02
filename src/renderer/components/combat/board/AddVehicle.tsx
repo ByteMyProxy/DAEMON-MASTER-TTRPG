@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { COMBATANT_LIMITS } from '@shared/combat/combatants';
-import type { NewVehicle } from '@shared/combat/vehicleTarget';
+import { GLASS_HP, type NewVehicle } from '@shared/combat/vehicleTarget';
 import { VEHICLE_LIMITS } from '@shared/data/catalogGuards';
 import { getVehicles } from '@shared/data/GameDataLoader';
 import type { EncounterView } from '@shared/types/combat';
@@ -14,7 +14,7 @@ import type { EncounterView } from '@shared/types/combat';
 const OWN = 'own:';
 const CATALOG = 'catalog:';
 const OTHER = 'other';
-const EMPTY = { name: '', sdp: '', sp: '', move: '' };
+const EMPTY = { name: '', sdp: '', sp: '', move: '', glass: '' };
 
 /** A typed whole number inside the range; undefined: left empty, null: wrong. */
 const whole = (text: string, [lo, hi]: readonly [number, number]): number | undefined | null => {
@@ -29,14 +29,17 @@ export function vehicleRequest(choice: string, fields: typeof EMPTY): NewVehicle
   if (choice.startsWith(OWN)) return { inventory_id: choice.slice(OWN.length) };
   const sp = whole(fields.sp, COMBATANT_LIMITS.sp);
   if (sp === null) return `SP must be a whole number from ${COMBATANT_LIMITS.sp[0]} to ${COMBATANT_LIMITS.sp[1]}`;
-  if (choice.startsWith(CATALOG)) return { catalog: choice.slice(CATALOG.length), ...(sp === undefined ? {} : { sp }) };
+  const glass = whole(fields.glass, GLASS_HP);
+  if (glass === null) return `The HP of the glass must be a whole number from ${GLASS_HP[0]} to ${GLASS_HP[1]}`;
+  const armored = { ...(sp === undefined ? {} : { sp }), ...(glass === undefined ? {} : { glass }) };
+  if (choice.startsWith(CATALOG)) return { catalog: choice.slice(CATALOG.length), ...armored };
   if (choice !== OTHER) return 'Choose a vehicle';
   const { sdp: s, combat_move: m } = VEHICLE_LIMITS;
   const [sdp, move] = [whole(fields.sdp, range(s)), whole(fields.move, range(m))];
   if (!fields.name.trim()) return 'It needs a name';
   if (sdp === null || sdp === undefined) return `SDP must be a whole number from ${s.min} to ${s.max}`;
   if (move === null) return `MOVE must be a whole number from ${m.min} to ${m.max}`;
-  return { name: fields.name.trim(), sdp, ...(sp === undefined ? {} : { sp }), ...(move === undefined ? {} : { move }) };
+  return { name: fields.name.trim(), sdp, ...armored, ...(move === undefined ? {} : { move }) };
 }
 
 /** #590: a vehicle joins the fight: the character's own, one of the catalog, or one the table describes. */
@@ -87,10 +90,11 @@ export function AddVehicle({ campaignId, encounter }: { campaignId: string; enco
           </Select>
           {choice === OTHER && field('name', 'Name', 'Delivery van')}
           {(choice === OTHER || choice.startsWith(CATALOG)) && (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 items-end gap-2">
               {choice === OTHER && field('sdp', 'SDP', 'needed')}
               {field('sp', 'SP (blank = 0)', '0')}
               {choice === OTHER && field('move', 'MOVE (blank = unknown)', '')}
+              {field('glass', 'Bulletproof glass, HP per window (blank = none)', '')}
             </div>
           )}
           <p className="text-xs text-muted-foreground">It has no Turn of its own. Say in its details who sits in it already; getting in later is an Action.</p>

@@ -10,6 +10,10 @@ import { FallForm } from '@/components/combat/Falling';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, unitOf, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
+import { apiClient } from '@/lib/api';
+import { ejectText, type EjectResult } from '@shared/combat/vehicleSecurity';
+import { WINDOWS_MAX, windowsText } from '@shared/data/vehicleWindows';
+import { windowHitText, type WindowHit } from '@shared/data/vehicleState';
 import { isWreck, ridersOf, vehicleOf, type VehicleMark } from '@shared/combat/vehicleTarget';
 import { activeHazards, HAZARD_CHOICES, hazardResultText, type HazardChoice } from '@/lib/hazards';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -167,6 +171,16 @@ function Hazards({ campaignId, combatant }: { campaignId: string; combatant: Com
 /** #590: what the table says of a vehicle: whether it moves, who is in it, and that a fire is out. */
 function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: string; encounter: EncounterView; vehicle: CombatantView; act: (what: Promise<unknown>) => void }) {
   const { setCondition, changeHazard } = useCombatStore.getState();
+  const owned = useCombatStore((s) => (s.statusFor === campaignId ? s.status?.vehicles?.find((v) => v.inventory_id === vehicle.vehicle?.item) : undefined));
+  const ejects = vehicle.vehicle?.item === undefined || owned?.ejector_seats === true; // #593: of anybody else's the table knows
+  const eject = async (id: string, rotor: boolean) => {
+    const { setLastResult, refreshFight } = useCombatStore.getState();
+    try {
+      setLastResult(null, ejectText(await apiClient.post<EjectResult>(`/api/game/encounter/${campaignId}/combatants/${id}/eject`, rotor ? { rotor } : {})), campaignId, encounter.id);
+    } finally {
+      await refreshFight(campaignId);
+    }
+  };
   const riders = ridersOf(vehicle.id, encounter.combatants);
   const moving = vehicle.vehicle?.moving === true;
   const outside = encounter.combatants.filter((c) => c.defense_spot === null && !c.defeated && (c.aboard !== vehicle.id || c.outside) && !c.driving);
@@ -180,7 +194,13 @@ function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: s
         {riders.length === 0 && <li className="text-muted-foreground">Nobody is in it.</li>}
         {riders.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center justify-between gap-2">
-            <span>{r.name}{r.driving ? ' drives it' : r.outside ? ' is on top of it' : ''}</span>
+            <span>{r.name}{r.driving ? ' drives it' : r.outside ? ' is on top of it' : ''}{r.glass ? `, behind window ${r.glass.window} (HP ${r.glass.left}/${r.glass.max})` : ''}</span>
+            {ejects && !r.outside && (
+              <span className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => act(eject(r.id, false))} aria-label={`${r.name} is ejected from ${vehicle.name}`}>Eject</Button>
+                <Button size="sm" variant="outline" onClick={() => act(eject(r.id, true))} aria-label={`${r.name} is ejected into the rotor of ${vehicle.name}`}>Into the rotor</Button>
+              </span>
+            )}
             {!r.driving && <Button size="sm" variant="outline" onClick={() => act(setCondition(campaignId, r.id, { aboard: null }))} aria-label={`${r.name} is not in ${vehicle.name}`}>Out</Button>}
           </li>
         ))}
@@ -191,8 +211,47 @@ function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: s
           {outside.map((c) => <Button key={c.id} size="sm" variant="outline" onClick={() => act(setCondition(campaignId, c.id, { aboard: vehicle.id }))} aria-label={`${c.name} is in ${vehicle.name}`}>{c.name}</Button>)}
         </div>
       )}
+      {vehicle.vehicle?.cloaked && <p>Cloaked while it stands still. Who looks for it rolls in "Care and repairs", Repair.</p>}
+      {vehicle.vehicle?.glass && <WindowDamage campaignId={campaignId} vehicle={vehicle} glass={vehicle.vehicle.glass} />}
       {!isWreck(vehicle) && <OutOfControl campaignId={campaignId} encounter={encounter} vehicle={vehicle} />}
     </div>
+  );
+}
+
+/** #593: one window of bulletproof glass loses HP on the table's word; an attack does it by itself. */
+function WindowDamage({ campaignId, vehicle, glass }: { campaignId: string; vehicle: CombatantView; glass: NonNullable<VehicleMark['glass']> }) {
+  const [window, setWindow] = useState(1);
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const hit = async () => {
+    const parsed = parseDamageAmount(amount);
+    if (parsed === null) return setError(DAMAGE_AMOUNT_ERROR);
+    setError('');
+    setBusy(true);
+    const { addLogEntry, refreshFight, logFor } = useCombatStore.getState();
+    try {
+      addLogEntry(windowHitText(await apiClient.post<WindowHit>('/api/game/vehicle-damage', { campaign_id: campaignId, vehicle_id: vehicle.id, window, amount: parsed })), campaignId, undefined, logFor);
+      setAmount('');
+    } catch (err) {
+      setError(failure(err));
+    } finally {
+      await refreshFight(campaignId);
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="space-y-1" aria-label={`Bulletproof glass of ${vehicle.name}`} onSubmit={(e) => { e.preventDefault(); void hit(); }}>
+      <p>{`Bulletproof glass, HP ${glass.max} per window${windowsText(glass) ? ` (${windowsText(glass)})` : ''}.`}</p>
+      <div className="flex flex-wrap gap-2">
+        <select className="bg-transparent border border-border py-1 pl-2 pr-8" aria-label="Window" value={window} disabled={busy} onChange={(e) => setWindow(Number(e.target.value))}>
+          {Array.from({ length: WINDOWS_MAX }, (_, i) => <option key={i} value={i + 1}>window {i + 1}</option>)}
+        </select>
+        <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="HP lost" aria-label="HP the window loses" className="w-24" disabled={busy} />
+        <Button type="submit" size="sm" variant="outline" disabled={busy}>Damage window</Button>
+      </div>
+      {error && <p className="text-danger" role="alert">{error}</p>}
+    </form>
   );
 }
 
@@ -316,7 +375,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
 
       {!isPlayer && <NpcDamage campaignId={campaignId} id={id} name={name} hp={row.hp} vehicle={combatant.vehicle} />}
       {combatant.vehicle && !row.defeated && <VehicleOnBoard campaignId={campaignId} encounter={encounter} vehicle={combatant} act={act} />}
-      {inside && <p>{combatant.outside ? `On top of ${inside.name}.` : `In ${inside.name}${combatant.driving ? ', driving it' : ''}. Ordinary glass is no cover.`}</p>}
+      {inside && <p>{combatant.outside ? `On top of ${inside.name}.` : `In ${inside.name}${combatant.driving ? ', driving it' : ''}. ${combatant.glass ? `The bulletproof glass (window ${combatant.glass.window}, HP ${combatant.glass.left}/${combatant.glass.max}) takes the hits at them; damage typed here got past it.` : 'No glass of it is cover for them.'}`}</p>}
 
       {!isPlayer && !row.defense && <NpcFacedown key={`${combatant.stats.COOL ?? ''}/${combatant.reputation ?? ''}`} campaignId={campaignId} combatant={combatant} />}
       {encounter.fears?.filter((f) => f.by === id).map((f) => (

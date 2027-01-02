@@ -4,6 +4,7 @@ import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, SUPPRESSION, tooFewText, type AreaMode } from '@shared/combat/fireModes';
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import { shieldUp } from '@shared/combat/shield';
+import { windowHitText } from '@shared/data/vehicleState';
 import { ammoText, defenseLogText, fireText, poolBreakdown, resistText, shieldText, shooterText } from '@/pages/combatHelpers';
 import { KNOCKED_OUT, loweredText, spText, unitOf } from '@/lib/damageText';
 import { humanShieldText } from '@/lib/grapple';
@@ -30,7 +31,8 @@ export const burstProblem = (own: Pick<InventoryWeaponStatus, 'rounds' | 'untrac
   (own?.rounds && !own.untracked && own.rounds.count < takes ? tooFewText(takes) : '');
 
 /** Who stands in the area, who of them dodges, puts a shield in the way (#525), and the HP of what they are behind, as typed (#524). */
-export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>; shield: ReadonlySet<string>; cover: ReadonlyMap<string, string> }
+export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>; shield: ReadonlySet<string>; cover: ReadonlyMap<string, string>; /** #593: whose bulletproof window is open or not in the way. */ open?: ReadonlySet<string> }
+export interface AreaTargetBody { id: string; dodge: boolean; cover_hp?: number; interpose?: true; no_glass?: true }
 export const NOBODY: AreaPick = { hit: new Set(), dodge: new Set(), shield: new Set(), cover: new Map() };
 
 /** Why these cover HP cannot be sent; '' when they can. An empty field is no cover, and who is no longer there, or behind a shield, has none. */
@@ -41,9 +43,12 @@ export const coverProblem = (pick: AreaPick, there: readonly Pick<CombatantView,
 export const behindShield = (pick: AreaPick, c: Pick<CombatantView, 'id' | 'shield' | 'unconscious'>): boolean => pick.shield.has(c.id) && !c.unconscious && shieldUp(c.shield);
 
 /** The `targets` of an area attack: only who is still there, a dodge only of who can, and cover where it was asked for. */
-export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): { id: string; dodge: boolean; cover_hp?: number; interpose?: true }[] =>
-  there.filter((c) => pick.hit.has(c.id)).map((c) => (behindShield(pick, c) ? { id: c.id, dodge: false, interpose: true }
-    : { id: c.id, dodge: pick.dodge.has(c.id) && canDodge(c), ...(pick.cover.get(c.id) ? { cover_hp: Number(pick.cover.get(c.id)) } : {}) }));
+export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): AreaTargetBody[] =>
+  there.filter((c) => pick.hit.has(c.id)).map((c) => ({
+    ...(behindShield(pick, c) ? { id: c.id, dodge: false, interpose: true as const }
+      : { id: c.id, dodge: pick.dodge.has(c.id) && canDodge(c), ...(pick.cover.get(c.id) ? { cover_hp: Number(pick.cover.get(c.id)) } : {}) }),
+    ...(c.glass && pick.open?.has(c.id) ? { no_glass: true as const } : {}),
+  }));
 
 /** What a burst spent, and on a hit what its dice were multiplied by; '' for another attack. */
 export function burstText({ autofire }: Pick<CombatResult, 'autofire'>): string {
@@ -57,11 +62,13 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
   const defense = t.defense ? defenseLogText({ defense: t.defense, attack }) : null;
   if (t.dodged) return `${t.name}: out of the way${defense ? ` (${defense})` : ''}`;
   if (t.open) return `${t.name}: ${t.cover || t.shield ? 'in cover' : 'behind something or somebody'}; the GM says whether it reaches them`;
+  if (t.window && !(blast && t.window.hp_after === 0)) return `${t.name}: unhurt, ${windowHitText(t.window)}`; // #593
   if (t.human_shield) return `${t.name}: unhurt; ${humanShieldText(t.human_shield)}`;
   if (t.cover && t.cover.left > 0) return `${t.name}: unhurt, the cover holds (${t.cover.left} of ${t.cover.hp} HP left)`;
   if (t.shield && !t.damage && !t.resist && !(t.shield.destroyed && blast)) return `${t.name}: unhurt, ${shieldText(t.shield)}`;
   const resisted = resistText(t);
   const parts = [
+    ...(t.window ? [windowHitText(t.window)] : []),
     ...(t.shield ? [shieldText(t.shield)] : []),
     ...(defense ? [`did not dodge (${defense})`] : []),
     ...(t.cover ? ['the cover is destroyed'] : []),
