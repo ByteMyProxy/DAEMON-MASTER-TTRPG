@@ -27,8 +27,7 @@ import { frameEffect } from '@shared/data/linearFrame';
 import { useFrames } from '@/lib/frames';
 import { complianceCyberwareLookup, snapshotCreationLookup } from '../create/compliance';
 import { chipGear } from '@shared/data/chipGear';
-import { StartRank } from '../StartRank';
-import { START_RANK } from '@shared/rules/roleRanks';
+import { RoleAbilities } from './RoleAbilities';
 import { WoundTracker } from './WoundTracker';
 import { patronText } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
@@ -71,8 +70,6 @@ export function OverviewTab({ character, characterId, campaignId, onSaved }: Ove
   const activeReputation = useReputationStore((s) => s.status);
   const repStatus = campaignId !== undefined && campaignId === activeCampaignId ? activeReputation : null;
   const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
-  const [roleUpgrading, setRoleUpgrading] = useState(false);
-  const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -92,27 +89,6 @@ export function OverviewTab({ character, characterId, campaignId, onSaved }: Ove
   const [frame] = useFrames(characterId, rows); // #610
   const drugs = useDrugEffects(campaignId ? character : null); // #612
   const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function handleUpgradeRoleAbility() {
-    const currentRank = character.role_ability_rank;
-    const cost = currentRank === undefined ? null : roleIpCostOrNull(currentRank + 1);
-    if (!campaignId || currentRank === undefined || cost === null) return;
-    setRoleUpgrading(true);
-    setRoleUpgradeError(null);
-    try {
-      await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/spend`, {
-        role_ability_rank_to: currentRank + 1,
-        cost,
-        notes: `Role ability rank ${currentRank}→${currentRank + 1}`,
-      });
-      await useCharacterStore.getState().refreshShown(campaignId);
-      await usePlayerIpStore.getState().fetchHistory(campaignId);
-    } catch (err) {
-      setRoleUpgradeError(err instanceof Error ? err.message : 'Failed to upgrade role ability');
-    } finally {
-      setRoleUpgrading(false);
-    }
-  }
 
   const currentIp = character.ip ?? 0;
   const upgradeOptions = skillUpgradeOptions(character.skills, catalogMap);
@@ -231,71 +207,7 @@ export function OverviewTab({ character, characterId, campaignId, onSaved }: Ove
           </div>
         </ScanPanel>
 
-        {/* Role Ability */}
-        {character.role && ROLE_ABILITIES[character.role] && (() => {
-          const currentRank = character.role_ability_rank ?? 0;
-          const isSet = currentRank > 0; // #501: a missing rank has no price
-          const upgradeCost = isSet ? roleIpCostOrNull(currentRank + 1) : null;
-          const atMaxRank = isSet && upgradeCost === null;
-          const canAffordRank = upgradeCost !== null && currentIp >= upgradeCost;
-          return (
-            <ScanPanel>
-              <SectionLabel label={ROLE_ABILITIES[character.role!].name} />
-              <div className="px-3 py-2 space-y-1.5">
-                <div className="flex items-baseline justify-between">
-                  <span
-                    className="text-2xl font-bold text-[#00f0ff]"
-                    style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                  >
-                    {isSet ? currentRank : 'Not set'}
-                  </span>
-                  {atMaxRank ? (
-                    <span
-                      className="text-[9px] text-[#3a6a80] tabular-nums"
-                      style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                    >
-                      MAX
-                    </span>
-                  ) : isSet && (
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="text-[9px] text-[#3a6a80] tabular-nums"
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      >
-                        {upgradeCost} IP
-                      </span>
-                      <button
-                        disabled={!canAffordRank || roleUpgrading || !campaignId}
-                        onClick={() => void handleUpgradeRoleAbility()}
-                        className="text-[9px] px-1 py-0.5 border border-[#00f0ff]/40 text-[#00f0ff] disabled:opacity-30 disabled:cursor-not-allowed hover:bg-[#00f0ff]/10 transition-colors"
-                        style={{ fontFamily: "'Rajdhani', sans-serif" }}
-                        title={!canAffordRank ? `Need ${upgradeCost} IP` : `Upgrade to rank ${currentRank + 1}`}
-                      >
-                        {roleUpgrading ? '…' : '^'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                {/* 10-segment rank bar */}
-                <div className="flex gap-0.5">
-                  {Array.from({ length: 10 }).map((_, i) => (
-                    <div
-                      key={i}
-                      className="flex-1 h-1"
-                      style={{ backgroundColor: i < currentRank ? '#00f0ff' : '#1a2030' }}
-                    />
-                  ))}
-                </div>
-                {currentRank < START_RANK && <StartRank rank={character.role_ability_rank} characterId={characterId} onSaved={onSaved} />}
-                {roleUpgradeError && (
-                  <p className="text-[9px] text-[#f03a47]" style={{ fontFamily: "'Rajdhani', sans-serif" }}>
-                    {roleUpgradeError}
-                  </p>
-                )}
-              </div>
-            </ScanPanel>
-          );
-        })()}
+        <RoleAbilities character={character} characterId={characterId} campaignId={campaignId} onSaved={onSaved} />
 
         {/* Reputation */}
         <ScanPanel>

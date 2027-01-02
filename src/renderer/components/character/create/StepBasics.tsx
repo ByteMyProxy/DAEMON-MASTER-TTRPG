@@ -1,3 +1,4 @@
+import { ROLE_RANK_ERRORS } from '@shared/rules/roleRanks';
 import { useState } from 'react';
 import type { StepProps } from './WizardShell';
 import { CYBERPUNK_ROLES } from '@shared/types/character';
@@ -14,7 +15,7 @@ import {
 import { MethodPicker } from './MethodPicker';
 import { OriginPicker } from './OriginPicker';
 import { LockToggle } from './LockToggle';
-import { isFieldLocked } from './wizardState';
+import { hasSeveralRoles, isFieldLocked } from './wizardState';
 import { LifepathEditor } from './LifepathEditor';
 import { LifepathView } from '../LifepathView';
 import { LIFEPATH_MAX_CHARS } from './lifepathRoller';
@@ -56,6 +57,7 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
     });
   };
 
+  const several = hasSeveralRoles(state);
   const showNameError = nameTouched && !state.character.name?.trim();
 
   return (
@@ -114,7 +116,7 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
           <Select
             value={state.character.role ?? ''}
             onValueChange={handleRoleChange}
-            disabled={isFieldLocked(state, 'role')}
+            disabled={isFieldLocked(state, 'role') || several}
           >
             <SelectTrigger className="flex-1">
               <SelectValue placeholder="Select a role" />
@@ -136,6 +138,7 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
             onToggle={() => dispatch({ type: 'TOGGLE_LOCK', field: 'role' })}
           />
         </div>
+        {several && <p className="mt-1 text-xs text-text-muted">{ROLE_RANK_ERRORS.SEVERAL} (Core PDF p.144).</p>}
       </div>
 
       <OriginPicker state={state} dispatch={dispatch} warnings={warnings} />

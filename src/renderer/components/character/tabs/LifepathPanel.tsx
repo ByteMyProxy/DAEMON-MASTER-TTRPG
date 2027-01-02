@@ -1,3 +1,4 @@
+import { readRoleRanks } from '@shared/rules/roleRanks';
 import { useState } from 'react';
 import { ApiError, apiClient } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -47,7 +48,7 @@ export function LifepathPanel({ character, characterId, onSaved }: LifepathPanel
         {origin && <p className="text-xs text-[#a8c4d4]">{origin}</p>}
         {draft ? (
           <>
-            <LifepathEditor record={draft} role={character.role} disabled={saving} onChange={setDraft} />
+            <LifepathEditor record={draft} role={readRoleRanks(character)[0]?.role ?? character.role} disabled={saving} onChange={setDraft} />
             <div className="flex gap-2">
               <Button size="sm" variant="outline" className="border-neon-cyan text-neon-cyan" disabled={saving} onClick={() => void save()}>{saving ? 'Saving...' : 'Save lifepath'}</Button>
               <Button size="sm" variant="outline" disabled={saving} onClick={() => { setDraft(null); setError(null); }}>Cancel</Button>

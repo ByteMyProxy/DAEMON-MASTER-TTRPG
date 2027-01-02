@@ -32,6 +32,7 @@ export function jobPay(rows: readonly EconomyRow[], danger: DangerTier): number 
   return undefined;
 }
 
+/** The pay goes by the Role somebody lives as now, not by an older one (PDF p.382, p.144). */
 export interface Hustler { role?: unknown; role_ability_rank?: unknown }
 /** The table of the character's Role and the column their rank pays by, or the fixed text it is refused with. */
 export function hustleFor(who: Hustler, rows: readonly EconomyRow[]): { row: HustleRow; band: number } | string {

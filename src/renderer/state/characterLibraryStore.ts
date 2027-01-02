@@ -74,8 +74,8 @@ export const useCharacterLibraryStore = create<CharacterLibraryState>((set, get)
       return updated;
     } catch (err) {
       console.error('updateCharacter:', err);
-      const low = err instanceof ApiError && err.message === ROLE_RANK_ERRORS.LOW;
-      set({ error: low ? ROLE_RANK_ERRORS.LOW : 'Failed to update character. Please try again.', loading: false });
+      const known = err instanceof ApiError && [ROLE_RANK_ERRORS.LOW, ROLE_RANK_ERRORS.SEVERAL].find((text) => text === err.message);
+      set({ error: known || 'Failed to update character. Please try again.', loading: false });
       throw err;
     }
   },

@@ -1,3 +1,4 @@
+import { hasRole, rankIn } from '@shared/rules/roleRanks';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { NIGHT_MARKET_ERRORS } from '@shared/rules/nightMarket';
 import { getEconomy } from '@shared/data/GameDataLoader';
@@ -49,13 +50,13 @@ export function useFixers(campaignId: string | undefined): NpcRow[] {
 }
 
 /** The buyer's choice of Fixer. */
-export function useMarketAccess(character: Pick<CyberpunkCharacter, 'role' | 'role_ability_rank'>, campaignId: string | undefined) {
+export function useMarketAccess(character: Pick<CyberpunkCharacter, 'role' | 'role_ability_rank' | 'role_ranks'>, campaignId: string | undefined) {
   const fixers = useFixers(campaignId);
   const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
   const [chosen, setChosen] = useState('');
   const fixer = fixers.find((n) => n.id === chosen);
   useEffect(() => { setChosen(''); }, [campaignId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshotVersion is the snapshot's identity
-  const access = useMemo(() => marketAccess(fixer ?? character, getEconomy()), [fixer, character.role, character.role_ability_rank, snapshotVersion]);
+  const access = useMemo(() => marketAccess(fixer ?? character, getEconomy()), [fixer, hasRole(character, 'Fixer'), rankIn(character, 'Fixer'), snapshotVersion]);
   return { fixers, fixer, access, choose: setChosen };
 }

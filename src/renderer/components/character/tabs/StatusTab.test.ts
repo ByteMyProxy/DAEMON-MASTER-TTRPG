@@ -218,6 +218,15 @@ describe('sheet Status (#487)', () => {
       expect(button('Save lifepath')).toBeUndefined();
     });
 
+    it('belongs to the first Role: a later one brings no questions, and its answers cannot drop the results (#503)', async () => {
+      const own = (role: string) => [1, 2, 3, 4, 5, 6].map((n) => ({ table: `role_${role.toLowerCase()}_why`, table_label: `${role} why?`, role, die: 6 as const, roll_min: n, roll_max: n, result: `[EXAMPLE] ${role} ${n}` }));
+      setCatalogSnapshot({ lifepath: [...rows, ...own('Netrunner'), ...own('Tech')] as never });
+      const gains = (n: number) => Array.from({ length: n }, () => ({}));
+      await render({ character: sheet({ role: 'Tech', role_ability_rank: 1, role_ranks: [{ role: 'Netrunner', gains: gains(4) }, { role: 'Tech', gains: gains(1) }] }), characterId: ID, onSheetSaved: vi.fn() });
+      await click('Edit lifepath');
+      expect([!!select('Netrunner why?'), !!select('Tech why?')]).toEqual([true, false]);
+    });
+
     it('a failed save keeps the draft', async () => {
       setCatalogSnapshot({ lifepath: rows });
       api.patch.mockRejectedValue(new Error('boom'));

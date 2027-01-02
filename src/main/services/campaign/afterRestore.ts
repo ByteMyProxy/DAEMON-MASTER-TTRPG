@@ -11,6 +11,7 @@ export async function afterRestore(campaignId: string, svc: Services): Promise<v
   await svc.combatService.settleDyingNow(campaignId); // #531: a snapshot from before version 7 leaves the fight as it is now
   const characterId = svc.campaignManager.getCampaignCharacterId(campaignId);
   if (characterId === null) return;
+  await svc.campaignManager.mirrorCharacterSheet(campaignId); // #503: what the restore left as it was (Roles of another character's file) is true for the world state too
   svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option
   if (!svc.encounterService.getActive(campaignId)) svc.inventoryService.gatherArrows(characterId); // #522
   svc.combatService.settleVehicles(campaignId); // #590: an older snapshot leaves the fight on

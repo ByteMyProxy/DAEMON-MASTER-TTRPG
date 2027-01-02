@@ -125,6 +125,15 @@ describe('into a device', () => {
     await no(request(app).post(`/api/inventory/${s.character}/sell`).send({ inventoryId: item, route: 'discard' }), STASIS_ERRORS.OCCUPIED);
   });
 
+  it('a Medtech who became something else still can (#503)', async () => {
+    const s = await scene({ fight: true, role: 'Solo', level: 4 });
+    const item = s.own(SYN_TANK);
+    ok(await s.hp('thug', 0));
+    const gains = (n: number) => Array.from({ length: n }, () => ({}));
+    await s.change({ role_ranks: [{ role: 'Medtech', gains: gains(4) }, { role: 'Solo', gains: gains(4) }] });
+    expect(ok(await s.stasis({ patient_id: s.ids.thug, item_id: item })).body).toMatchObject({ by: '[EXAMPLE] V', success: true });
+  });
+
   it('a helper who is not in the fight, with typed numbers up to their Rank where nobody entered one', async () => {
     const s = await scene();
     await no(s.stasis({ gear: 'tank', treater_id: s.npc, actor_tech: 6 }), STASIS_ERRORS.LEVEL, 400);

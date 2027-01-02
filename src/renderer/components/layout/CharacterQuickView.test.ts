@@ -183,6 +183,18 @@ describe('sections by focused window', () => {
     expect(text()).toContain('[EXAMPLE] Shield Program');
   });
 
+  it('a Netrunner who became something else keeps the Interface rank, and every Role is named (#503)', async () => {
+    const gains = (n: number) => Array.from({ length: n }, () => ({}));
+    const before = { ...world[A].character! };
+    Object.assign(world[A].character!, { role: 'Solo', role_ability_rank: 1, role_ranks: [{ role: 'Netrunner', gains: gains(6) }, { role: 'Solo', gains: gains(1) }] });
+    await render();
+    await focusWindow('netrunning');
+    await settle();
+    expect(text()).toContain('Solo · rank 1, Netrunner · rank 6');
+    expect(text()).toContain('Interface6');
+    world[A].character = before as never;
+  });
+
   it('Session Hub: session, Reputation and heat', async () => {
     useSessionStore.setState({ currentSession: { id: 's', name: '[EXAMPLE] Night one' } as never });
     await render();

@@ -1,3 +1,4 @@
+import { hasRole } from '@shared/rules/roleRanks';
 import { useEffect, useMemo, useState } from 'react';
 import { Heart, Trash2, ShoppingCart } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -111,7 +112,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
               onChange={(e) => choose(e.target.value)}
               className="h-9 w-auto bg-surface border border-border px-2 py-1 pr-8 text-xs text-text"
             >
-              <option value="">{character.role === 'Fixer' ? 'Your own contacts' : 'Nobody'}</option>
+              <option value="">{hasRole(character, 'Fixer') ? 'Your own contacts' : 'Nobody'}</option>
               {fixers.map((n) => <option key={n.id} value={n.id}>{fixerText(n)}</option>)}
             </select>
           </label>

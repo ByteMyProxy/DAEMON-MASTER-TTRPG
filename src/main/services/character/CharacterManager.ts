@@ -16,7 +16,7 @@ import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.j
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copyRecovery } from '../../../shared/rules/therapy.js';
 import { copyLiving, followRank, readLiving, startingLiving } from '../../../shared/rules/living.js';
-import { copyRoleRanks, currentRank, editedRanks, readRoleRanks, ROLE_RANK_ERRORS, START_RANK, storeRoleRanks, withRank } from '../../../shared/rules/roleRanks.js';
+import { copyRoleRanks, currentRank, editedRanks, needsStartRank, readRoleRanks, ROLE_RANK_ERRORS, START_RANK, storeRoleRanks, withRank } from '../../../shared/rules/roleRanks.js';
 import { withoutMonths } from '../../../shared/rules/settlement.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
@@ -323,7 +323,7 @@ export class CharacterManager {
         .get(id) as { data: string; campaign_id: string | null } | undefined;
       const data = row && parseJsonObject(row.data) as CyberpunkCharacter | null;
       if (!row || !data) throw new NotFoundError('Character');
-      if ((currentRank(data) ?? 0) >= START_RANK) throw new ConflictError(ROLE_RANK_ERRORS.ALREADY_SET);
+      if (!needsStartRank(readRoleRanks(data))) throw new ConflictError(ROLE_RANK_ERRORS.ALREADY_SET);
       storeRoleRanks(data, withRank(readRoleRanks(data), data.role, rank));
       if (currentRank(data) !== rank) throw new ValidationError(ROLE_RANK_ERRORS.INVALID); // a damaged row without a Role
       const living = followRank(readLiving(data.living), data, this.inventoryService.economy());

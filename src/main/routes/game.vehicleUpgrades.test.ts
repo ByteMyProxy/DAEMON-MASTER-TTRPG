@@ -34,7 +34,7 @@ async function scene({ role = 'Nomad', rank = 4, library = false } = {}) {
   const id = (await campaignManager.create({ name: '[EXAMPLE] Pack', tone: 'gritty' })).id;
   if (!library) await campaignManager.assignCharacter(id, lib.data, lib.id);
   const me: string = library ? lib.id : campaignManager.getCampaignCharacterId(id)!;
-  sql().prepare("UPDATE characters SET data = json_set(data, '$.role_ability_rank', ?) WHERE id = ?").run(rank, me);
+  sql().prepare("UPDATE characters SET data = json_set(json_remove(data, '$.role_ranks'), '$.role_ability_rank', ?) WHERE id = ?").run(rank, me);
   const own = (name: string, category = 'vehicles', data: object = {}, quantity = 1) => {
     const item = randomUUID();
     sql().prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)

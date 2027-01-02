@@ -14,9 +14,9 @@ import { abilityIn } from '@shared/netrunning/programEffects';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
-import type { CyberpunkCharacter } from '@shared/types/character';
-import { hasRoleCheck, roleAbilityName } from '@shared/types/character';
-import { ROLE_RANK_ERRORS } from '@shared/rules/roleRanks';
+import type { CyberpunkCharacter, CyberpunkRole } from '@shared/types/character';
+import { hasRoleCheck, roleOfAbility } from '@shared/types/character';
+import { hasRole, rankIn, ROLE_RANK_ERRORS } from '@shared/rules/roleRanks';
 import { isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import { withChipSkills } from '@shared/data/chipGear';
@@ -49,12 +49,12 @@ export type RollNowPlan =
     /** #549: the Skill as the sheet has it. */
     skillName?: string;
   }
-  | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest; ability?: InterfaceAbility }
+  | { kind: 'role'; role: CyberpunkRole; label: string; rank: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest; ability?: InterfaceAbility }
   | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number }
   | { kind: 'percentile'; label: string; dv?: number }
   | { kind: 'refused'; error: string };
 
-export type RollNowCharacter = Pick<CyberpunkCharacter, 'skills' | 'role' | 'role_ability_rank'>;
+export type RollNowCharacter = Pick<CyberpunkCharacter, 'skills' | 'role' | 'role_ability_rank' | 'role_ranks'>;
 
 const DEATH_SAVE_RE = /death save/i;
 export const isDeathSave = (request: Pick<RollRequestBlock, 'label'>): boolean => DEATH_SAVE_RE.test(request.label);
@@ -69,11 +69,13 @@ export function gmStatNote(gmStat: CprStat, linked: CprStat): string {
   return `GM named ${gmStat}; rolled with the linked STAT ${linked}`;
 }
 
-/** The rank for the character's own Role Ability, why it is not rolled (#501), or undefined for any other skill. */
-function roleRank(char: RollNowCharacter, skill: string): number | string | undefined {
-  if (roleAbilityName(char.role)?.toLowerCase() !== skill.trim().toLowerCase()) return undefined;
-  if (!hasRoleCheck(char.role)) return ROLL_NOW_ERRORS.NO_ROLE_CHECK;
-  return isLevel(char.role_ability_rank) ? char.role_ability_rank : ROLL_NOW_ERRORS.NO_ROLE_RANK;
+/** The Role and rank for an ability of one of the character's Roles (#503), why it is not rolled (#501), or undefined for any other skill. */
+function roleRank(char: RollNowCharacter, skill: string): { role: CyberpunkRole; rank: number } | string | undefined {
+  const role = roleOfAbility(skill);
+  if (role === undefined || !hasRole(char, role)) return undefined;
+  if (!hasRoleCheck(role)) return ROLL_NOW_ERRORS.NO_ROLE_CHECK;
+  const rank = rankIn(char, role);
+  return rank === null ? ROLL_NOW_ERRORS.NO_ROLE_RANK : { role, rank };
 }
 
 /** The person a request is rolled against: not on a Death Save, nor for a NET ability, whose contests have their own resolver (the server refuses the pair). */
@@ -127,10 +129,10 @@ export function planRollNow(
     return check({ kind: 'server' as const, label, statName: gmStat as CprStat, skillLevel: 0, modifiers });
   }
 
-  const rank = roleRank(char, skillName);
-  if (typeof rank === 'string') return { kind: 'refused', error: rank };
-  if (rank !== undefined) {
-    return check({ kind: 'role' as const, label, rank, modifiers, ...(netAbility ? { ability: netAbility } : {}) });
+  const ability = roleRank(char, skillName);
+  if (typeof ability === 'string') return { kind: 'refused', error: ability };
+  if (ability !== undefined) {
+    return check({ kind: 'role' as const, label, ...ability, modifiers, ...(netAbility ? { ability: netAbility } : {}) });
   }
 
   const want = skillName.trim().toLowerCase();
@@ -162,7 +164,7 @@ export function planRollNow(
 export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string, cyberware: readonly string[] = [], involves?: readonly Involves[]): Record<string, unknown> {
   const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
   const body = plan.kind === 'role'
-    ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability, involves })
+    ? roleRollBody({ campaignId, role: plan.role, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability, involves })
     : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms, skillName: plan.skillName, cyberware, involves });
   return plan.opposed ? { ...body, opposed: plan.opposed } : body;
 }

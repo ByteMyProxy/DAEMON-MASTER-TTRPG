@@ -92,6 +92,8 @@ describe('LivingPanel', () => {
     expect(buttons()).toEqual(['Move in (Corporation pays)', 'Left the Corporation']);
     await press('Left the Corporation');
     expect(put).toHaveBeenCalledWith('/api/inventory/c1/corporation', { member: false });
+    await render({ character: { ...sheet(), role: 'Solo', role_ability_rank: 4, role_ranks: [{ role: 'Exec', gains: Array.from({ length: 4 }, () => ({})) }, { role: 'Solo', gains: Array.from({ length: 4 }, () => ({})) }] } as never, characterId: 'c1', onSaved: saved }); // #503: an Exec before
+    expect(buttons()).toContain('Left the Corporation');
   });
 
   it('says what is due and what comes of it, pays it, and lets the player choose what is paid first (#618)', async () => {

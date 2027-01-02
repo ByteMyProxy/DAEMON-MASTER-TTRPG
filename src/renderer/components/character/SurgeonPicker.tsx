@@ -1,3 +1,4 @@
+import { hasRole } from '@shared/rules/roleRanks';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,7 +14,7 @@ interface SurgeonPickerProps {
   what: 'install' | 'harvest';
   venue: InstallVenue | null;
   /** The sheet, for its Role and rank. */
-  character: { role?: unknown; role_ability_rank?: unknown } | null;
+  character: { role?: unknown; role_ability_rank?: unknown; role_ranks?: unknown } | null;
   /** Eurobucks for the hospital; null while they are not read. */
   balance?: number | null;
   /** Hours pass with it; without a campaign nothing keeps time. */
@@ -29,7 +30,7 @@ const whole = (text: string): number | undefined => (/^\d{1,2}$/.test(text.trim(
 
 /** Who does the surgery (#558, Core PDF p.111, p.227), under the rules the server applies. */
 export function SurgeonPicker({ what, venue, character, balance = null, inCampaign, disabled, go, onGo, onCancel }: SurgeonPickerProps) {
-  const methods: SurgeryMethod[] = [...(what === 'install' ? ['hospital' as const] : []), 'medtech', ...(character?.role === 'Medtech' ? ['self' as const] : [])];
+  const methods: SurgeryMethod[] = [...(what === 'install' ? ['hospital' as const] : []), 'medtech', ...(hasRole(character, 'Medtech') ? ['self' as const] : [])];
   const [method, setMethod] = useState<SurgeryMethod>(methods[0]);
   const [tech, setTech] = useState('');
   const [level, setLevel] = useState('');

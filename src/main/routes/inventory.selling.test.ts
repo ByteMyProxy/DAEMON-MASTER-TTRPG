@@ -102,6 +102,14 @@ describe('a direct sale', () => {
     expect((await s.direct(s.own())).body.haggle).toMatchObject({ won: true, player: { total: 18, operator: 4 }, fixer: { total: 14, operator: 4 } });
   });
 
+  it('an older Role as a Fixer counts with its own rank (#503)', async () => {
+    const s = await scene();
+    const gains = (n: number) => Array.from({ length: n }, () => ({}));
+    sql().prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify({ ...s.sheet(), role_ranks: [{ role: 'Fixer', gains: gains(6) }, { role: 'Solo', gains: gains(4) }] }), s.id);
+    dice(8, 2);
+    expect((await s.direct(s.own())).body.haggle).toMatchObject({ player: { operator: 6 }, fixer: { operator: 4 } });
+  });
+
   it('the cut has to be one a Fixer of that rank takes', async () => {
     const s = await scene();
     const lamp = s.own();

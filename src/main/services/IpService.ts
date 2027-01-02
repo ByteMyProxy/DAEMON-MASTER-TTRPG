@@ -1,12 +1,12 @@
 import path from 'path';
 import { randomUUID } from 'crypto';
 import type { DatabaseService } from './database/sqlite.js';
-import type { CyberpunkCharacter, CharacterSkill } from '../../shared/types/character.js';
+import type { CyberpunkCharacter, CyberpunkRole, CharacterSkill } from '../../shared/types/character.js';
 import type { WorldState } from '../../shared/types/session.js';
 import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
 import { IP_AWARD_ERRORS, isIpPlaystyle, isIpStep, type IpAward, type IpPlaystyle } from '../../shared/rules/ipAward.js';
 import type { EconomyRow } from '../../shared/types/gamedata.js';
-import { copyRoleRanks, readRoleRanks, ROLE_RANK_ERRORS, storeRoleRanks, withRank } from '../../shared/rules/roleRanks.js';
+import { copyRoleRanks, newRoleProblem, readRoleRanks, ROLE_RANK_ERRORS, storeRoleRanks, withRank } from '../../shared/rules/roleRanks.js';
 import { followRank, readLiving } from '../../shared/rules/living.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -66,6 +66,10 @@ export interface IpSpendInput {
   skill_level_from?: number;
   skill_level_to?: number;
   role_ability_rank_to?: number;
+  /** #503: which Role is raised; absent: the current one. */
+  role?: CyberpunkRole;
+  /** #503: buys Rank 1 of this Role, the current one from then on. */
+  new_role?: CyberpunkRole;
   notes?: string;
 }
 
@@ -192,8 +196,8 @@ export class IpService {
   async recordSpend(campaignId: string, data: IpSpendInput): Promise<void> {
     const isSkillSpend = data.skill_name !== undefined;
     const isRoleSpend = data.role_ability_rank_to !== undefined;
-    if (isSkillSpend === isRoleSpend) {
-      throw new ValidationError('Specify exactly one of skill_name or role_ability_rank_to');
+    if ([isSkillSpend, isRoleSpend, data.new_role !== undefined].filter(Boolean).length !== 1) {
+      throw new ValidationError('Specify exactly one of skill_name, role_ability_rank_to or new_role');
     }
 
     let newBalance = 0;
@@ -253,14 +257,22 @@ export class IpService {
         const ranks = readRoleRanks(charData);
         const current = ranks.at(-1);
         if (!current) throw new ConflictError(ROLE_RANK_ERRORS.NOT_SET); // #501: never counted from 0
-        const rank = current.gains.length;
-        if (rank === MAX_IMPROVEMENT_LEVEL) throw new ValidationError('Role Ability is at maximum rank');
-        if (data.role_ability_rank_to !== rank + 1) {
-          throw new ValidationError('Role Ability rank must rise from the stored rank to the next rank');
+        let [role, rank] = [data.new_role, 0];
+        if (role !== undefined) {
+          const problem = newRoleProblem(ranks, role); // #503: the newest Role first
+          if (problem !== null) throw new ValidationError(problem);
+        } else {
+          const own = data.role === undefined ? current : ranks.find((r) => r.role === data.role);
+          if (!own) throw new ValidationError(ROLE_RANK_ERRORS.NOT_OWNED);
+          [role, rank] = [own.role, own.gains.length];
+          if (rank === MAX_IMPROVEMENT_LEVEL) throw new ValidationError('Role Ability is at maximum rank');
+          if (data.role_ability_rank_to !== rank + 1) {
+            throw new ValidationError('Role Ability rank must rise from the stored rank to the next rank');
+          }
         }
         expected = roleIpCost(rank + 1);
         raised = true;
-        storeRoleRanks(charData, withRank(ranks, current.role, rank + 1));
+        storeRoleRanks(charData, withRank(ranks, role, rank + 1));
         const living = followRank(readLiving(charData.living), charData, this.economy());
         if (living) charData.living = living;
       }
@@ -283,8 +295,8 @@ export class IpService {
       charData.ip = newBalance;
 
       this.db.getDatabase()
-        .prepare('UPDATE characters SET data = json(?) WHERE campaign_id = ?')
-        .run(JSON.stringify(charData), campaignId);
+        .prepare('UPDATE characters SET data = json(?), role = COALESCE(?, role) WHERE campaign_id = ?')
+        .run(JSON.stringify(charData), data.new_role ?? null, campaignId);
     })();
 
     await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => {

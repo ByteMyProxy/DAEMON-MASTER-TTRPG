@@ -46,9 +46,9 @@ describe('CyberwareTab: the surgeon', () => {
     root = createRoot(container);
   });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); setCatalogSnapshot({}); });
-  const show = async (item: ReturnType<typeof row>, role = 'Solo', balance = 5000) => {
+  const show = async (item: ReturnType<typeof row>, role = 'Solo', balance = 5000, more: object = {}) => {
     useInventoryStore.setState({ items: [item], balance, fetchInventory, installCyberware: install, hlRoll } as never);
-    await act(async () => { root.render(createElement(CyberwareTab, { character: sheet(role), characterId: 'c', campaignId: 'camp' })); });
+    await act(async () => { root.render(createElement(CyberwareTab, { character: { ...sheet(role), ...more }, characterId: 'c', campaignId: 'camp' })); });
   };
   const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label)!;
   const click = (label: string) => act(async () => { button(label).click(); });
@@ -111,5 +111,12 @@ describe('CyberwareTab: the surgeon', () => {
       await click('Cancel');
       expect(button('Continue')).toBeUndefined();
     }
+  });
+
+  it('one who became something else still has those hands (#503)', async () => {
+    const gains = Array.from({ length: 4 }, () => ({}));
+    await show(row('Glow Nails', { hl_paid: true }), 'Solo', 5000, { role_ranks: [{ role: 'Medtech', gains }, { role: 'Solo', gains }] });
+    await click('Install');
+    expect([...container.querySelectorAll('option')].map((o) => o.value)).toContain('self');
   });
 });

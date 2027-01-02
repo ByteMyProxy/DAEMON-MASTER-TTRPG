@@ -108,6 +108,18 @@ describe('POST /roll', () => {
     }
   });
 
+  it('of several Roles the ability that is rolled decides, and only one the character has (#503)', async () => {
+    const c = await played('Solo');
+    const row = sql().prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(c.id) as { id: string; data: string };
+    const gains = Array.from({ length: 4 }, () => ({}));
+    sql().prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row.data), role_ranks: [{ role: 'Rockerboy', gains }, { role: 'Solo', gains }] }), row.id);
+    const ability = { stat_name: undefined, role_ability: true, skill: 4, luck_spent: 2 };
+    for (const [role, status, left] of [[undefined, 400, 6], ['Solo', 400, 6], ['Netrunner', 400, 6], ['Rockerboy', 200, 4]] as const) {
+      expect([role, (await c.roll({ ...ability, role })).status, c.left()]).toEqual([role, status, left]);
+    }
+    for (const bad of [{ ...ability, role: 'rocker' }, { role: 'Rockerboy' }]) expect((await c.roll(bad)).status).toBe(400);
+  });
+
   it('refuses a roll outside a campaign, a campaign without a character of its own, and a client `luck` term', async () => {
     const free = await post('/api/game/roll', { stat: 5, skill: 2, luck_spent: 1 });
     expect([free.status, free.body.error]).toEqual([400, LUCK_ERRORS.ROLL_TYPE]);

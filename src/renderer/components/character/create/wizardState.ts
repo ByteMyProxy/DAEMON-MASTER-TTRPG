@@ -18,7 +18,7 @@ import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { withoutRoleTables } from '@shared/data/lifepath';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
 import { isPatronInstall, type Patron } from '@shared/data/patron';
-import { START_RANK } from '@shared/rules/roleRanks';
+import { readRoleRanks, START_RANK } from '@shared/rules/roleRanks';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
   BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MIN,
@@ -250,6 +250,9 @@ function withOrigin(state: WizardState, origin: CulturalOrigin | undefined): Wiz
   };
 }
 
+/** #503: with several Roles the Role stands: only Improvement Points bring another one. */
+export const hasSeveralRoles = (state: WizardState): boolean => readRoleRanks(state.character).length > 1;
+
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
 const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
   'name', 'role', 'handle', 'stats', 'stat_rank', 'humanity',
@@ -292,7 +295,7 @@ export function wizardReducer(
       };
 
     case 'SET_FIELD':
-      if (!ALLOWED_CHARACTER_FIELDS.has(action.field)) return state;
+      if (!ALLOWED_CHARACTER_FIELDS.has(action.field) || (action.field === 'role' && hasSeveralRoles(state))) return state;
       // A new role reads its own template with the same rolls (#484), and its own kit (#486).
       return (action.field === 'role' ? (s: WizardState) => syncKit(withGuidedSkills(withRolledStats(s), true), false) : (s: WizardState) => s)({
         ...state,
@@ -712,7 +715,7 @@ export function wizardReducer(
           const char = { ...state.character };
           if (!state.locks.name) char.name = '';
           if (!state.locks.handle) char.handle = '';
-          if (!state.locks.role) {
+          if (!state.locks.role && !hasSeveralRoles(state)) {
             char.lifepath_record = withoutRoleTables(char.lifepath_record, char.role, undefined);
             char.role = undefined;
           }
@@ -810,6 +813,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       money: character.money,
       humanity: character.humanity,
       role_ability_rank: character.role_ability_rank,
+      role_ranks: character.role_ranks, // #503: what may be changed goes by the number of Roles; only the server writes it
     },
     locks: {},
     equipmentBudget: { spent: 0, fashionSpent: 0 },

@@ -4,6 +4,8 @@ import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { requireOwnSession } from '../utils/ownSession.js';
+import { isRole } from '../../shared/rules/roleRanks.js';
+import type { CyberpunkRole } from '../../shared/types/character.js';
 import { readIpAward } from '../../shared/rules/ipAward.js';
 
 const router = Router();
@@ -77,6 +79,10 @@ router.post('/:campaignId/ip/spend', async (req: Request, res: Response, next: N
         throw new ValidationError(`${key} must be an integer`);
       }
     }
+    for (const key of ['role', 'new_role'] as const) {
+      if (body[key] !== undefined && !isRole(body[key])) throw new ValidationError(`${key} must be one of the ten Roles`);
+    }
+    if (body.role !== undefined && body.role_ability_rank_to === undefined) throw new ValidationError('role requires role_ability_rank_to');
     if (body.notes != null && (typeof body.notes !== 'string' || body.notes.length > 2000)) {
       throw new ValidationError('notes must be <= 2000 characters');
     }
@@ -87,6 +93,8 @@ router.post('/:campaignId/ip/spend', async (req: Request, res: Response, next: N
       skill_level_from: body.skill_level_from as number | undefined,
       skill_level_to: body.skill_level_to as number | undefined,
       role_ability_rank_to: body.role_ability_rank_to as number | undefined,
+      role: body.role as CyberpunkRole | undefined,
+      new_role: body.new_role as CyberpunkRole | undefined,
       notes: typeof body.notes === 'string' ? body.notes : undefined,
     });
     res.status(204).end();

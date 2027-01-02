@@ -5,6 +5,7 @@
 import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { hasRole, rankIn } from './roleRanks.js';
 import { isGameDate } from './calendar.js';
 import { livingEventText, readLivingEvents, type LivingEvent } from './livingEvents.js';
 import { surgeryIncluded, TIER_TEXT, TRAUMA_TIERS, traumaTeamRow, type TraumaCoverage } from './traumaTeam.js';
@@ -158,12 +159,12 @@ export function withLifestyle(living: Living | undefined, row: LifestyleRow): Li
 export const HOME_ACTS = ['rent', 'buy', 'move'] as const;
 export type HomeAct = typeof HOME_ACTS[number];
 /** Who asks: a Corporation gives homes to an Exec only, by Teamwork rank. */
-export interface Resident { role?: unknown; role_ability_rank?: unknown }
+export interface Resident { role?: unknown; role_ability_rank?: unknown; role_ranks?: unknown }
 
 /** The homes the Exec's Corporation offers now, by the highest rank reached; [] for anybody else, without a Corporation or without rows. */
 export function corporateHomes(living: Living | undefined, who: Resident, rows: readonly EconomyRow[]): string[] {
-  const rank = who.role_ability_rank;
-  if (who.role !== 'Exec' || typeof rank !== 'number' || living?.left_corporation) return [];
+  const rank = rankIn(who, 'Exec');
+  if (rank === null || living?.left_corporation) return [];
   const reached = rows.filter((r): r is CorporateHomeRow => r.kind === 'corporate-home' && r.rank <= rank);
   return reached.reduce<CorporateHomeRow | undefined>((best, r) => (best && best.rank >= r.rank ? best : r), undefined)?.homes ?? [];
 }
@@ -195,7 +196,7 @@ export function moveHome(living: Living | undefined, act: HomeAct, row: HousingR
 
 /** A higher Teamwork rank improves the corporate home the Exec lives in; the first one when there is a choice. Who is no Exec has none. */
 export function followRank(living: Living | undefined, who: Resident, rows: readonly EconomyRow[]): Living | undefined {
-  if (living && who.role !== 'Exec') {
+  if (living && !hasRole(who, 'Exec')) {
     const { left_corporation: _was, ...rest } = living;
     if (rest.home?.tenure === 'corporate') delete rest.home;
     return rest;

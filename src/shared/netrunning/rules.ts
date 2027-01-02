@@ -4,7 +4,8 @@ import { DEFAULT_NET_RATING, type ActiveProgram, type DemonNode, type EnemyRunne
 import { isPursuer } from '../data/pursuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { readShorted } from '../data/cyberwareCondition.js';
-import { parseJsonObject } from '../utils/rawObject.js';
+import { hasRole, rankIn } from '../rules/roleRanks.js';
+import { asObject, parseJsonObject } from '../utils/rawObject.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
 
 /** Every refusal here is a 409 with one of these fixed texts. */
@@ -82,12 +83,10 @@ export const MAX_PROGRAMS = 20;
 
 /** The Interface rank of a character, or why there is none. Never a default (#252). */
 export function interfaceRank(character: unknown): { rank: number } | { error: string } {
-  const c = (typeof character === 'object' && character !== null ? character : {}) as { role?: unknown; role_ability_rank?: unknown };
-  if (c.role !== 'Netrunner') return { error: NETRUN_ERRORS.NOT_NETRUNNER };
-  const rank = c.role_ability_rank;
-  return typeof rank === 'number' && Number.isInteger(rank) && rank >= 1 && rank <= INTERFACE_RANK_MAX
-    ? { rank }
-    : { error: NETRUN_ERRORS.RANK_MISSING };
+  const sheet = asObject(character);
+  if (!hasRole(sheet, 'Netrunner')) return { error: NETRUN_ERRORS.NOT_NETRUNNER };
+  const rank = rankIn(sheet, 'Netrunner');
+  return rank === null ? { error: NETRUN_ERRORS.RANK_MISSING } : { rank };
 }
 
 /** NET Actions per Turn (Core PDF p.148, p.198): ranks 1-3, 4-6, 7-9 and 10. */

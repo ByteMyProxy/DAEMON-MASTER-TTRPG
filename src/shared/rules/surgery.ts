@@ -7,6 +7,7 @@ import type { CyberwareLookup, CyberwareState } from '../data/cyberwareInstall.j
 import { changesWithAnAction, isHlPaid } from '../data/quickChange.js';
 import { GM_GRANTED_KEY } from '../data/gmGrant.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { hasRole, rankIn } from './roleRanks.js';
 import { inRange, medtechFits } from './medtech.js';
 
 /** A hospital (the venue's fee, it works), another Medtech, or the character, who is one; both roll. */
@@ -58,14 +59,13 @@ export function venueOf(catalogItem: unknown, itemData: unknown): InstallVenue |
 export const installRow = (rows: readonly MedicalServiceRow[], venue: InstallVenue): InstallServiceRow | undefined =>
   rows.find((r): r is InstallServiceRow => r.kind === 'install' && r.venue === venue);
 
-/** What the rules have against this surgeon; null when nothing. `character`: the sheet, for its Role and rank. */
+/** What the rules have against this surgeon; null when nothing. `character`: the sheet, for its Roles and ranks. */
 export function surgeonProblem(order: SurgeryOrder, character: unknown): string | null {
   if (order.method === 'hospital') return null;
   if (order.method === 'medtech') return medtechFits(order) ? null : SURGERY_ERRORS.MEDTECH;
   const sheet = asObject(character);
-  if (ownValue(sheet, 'role') !== 'Medtech') return SURGERY_ERRORS.NOT_A_MEDTECH;
-  const rank = ownValue(sheet, 'role_ability_rank');
-  return inRange(order.skill_level, Math.min(10, 2 * (typeof rank === 'number' ? rank : 0))) ? null : SURGERY_ERRORS.LEVEL;
+  if (!hasRole(sheet, 'Medtech')) return SURGERY_ERRORS.NOT_A_MEDTECH;
+  return inRange(order.skill_level, Math.min(10, 2 * (rankIn(sheet, 'Medtech') ?? 0))) ? null : SURGERY_ERRORS.LEVEL;
 }
 
 /** The same for putting it into the character's own body. */

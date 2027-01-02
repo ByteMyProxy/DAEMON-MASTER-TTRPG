@@ -485,6 +485,13 @@ describe('stasis (#540)', () => {
     expect(cardsNow()).toContain('Stasis');
   });
 
+  it('is a card for somebody who was a Medtech before, too (#503)', async () => {
+    const gains = Array.from({ length: 4 }, () => ({}));
+    api.get.mockResolvedValue({ character: { name: 'V', role: 'Solo', role_ability_rank: 4, role_ranks: [{ role: 'Medtech', gains }, { role: 'Solo', gains }], skills: [] }, encounter: null, state: null });
+    await show(status({ stasis_gear: [PUMP] }), [YOU, NPC]);
+    expect(cardsNow()).toContain('Stasis');
+  });
+
   it('an NPC puts the target in: with their word when they are awake, the numbers only for a roll', async () => {
     await npcs('Medtech');
     await show(status({ stasis_gear: [PUMP] }), [YOU, NPC, DOC]);

@@ -5,6 +5,8 @@ import { GROUP_LIMITS, buildGroup, groupSize, type GroupSpec, type StoredGroup }
 import { blockCatalog } from '../blockCatalog.js';
 import { STASIS_ERRORS, STASIS_SKILL, chargesLeft, deviceText, isDeviceBroken, readStasis, stasisIn, stasisLevel, type Stasis, type StasisRequest } from '../../../shared/combat/stasis.js';
 import type { StasisGearView, StasisResult } from '../../../shared/types/combat.js';
+import { hasRole, rankIn } from '../../../shared/rules/roleRanks.js';
+import type { CyberpunkRole } from '../../../shared/types/character.js';
 import { npcAbilityRank, type NpcRole } from '../../../shared/data/npcRole.js';
 import {
   consignmentFee, consignmentRates, cutRange, lessCut, SALE_ERRORS, saleText, type Haggle, type HaggleSide, type SaleOrder, type SaleResult,
@@ -309,7 +311,7 @@ type PlayerCheck = ({
   statName: CprStat; roleAbility?: undefined;
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */
   skillName?: string; cyberware?: readonly string[];
-} | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
+} | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility; /** #503: absent: the current Role. */ role?: CyberpunkRole })
   & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number; /** #626 */ afraid?: boolean; /** #532: what it involves, as somebody said. */ involves?: readonly Involves[] };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
@@ -2150,12 +2152,12 @@ export class CombatService {
     }
     const me = state.character;
     if (!me) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-    if (me.role !== 'Medtech') throw new ConflictError(STASIS_ERRORS.MEDTECH);
+    if (!hasRole(me, 'Medtech')) throw new ConflictError(STASIS_ERRORS.MEDTECH);
     if (req.item === undefined) throw new ValidationError(STASIS_ERRORS.DEVICE);
     if (req.tech !== undefined) throw new ValidationError(AID_ERRORS.OWN_TECH);
     const name = capCodePoints(me.name ?? 'The character', 60);
     if (!tank) return { name, own: true, pool: null };
-    const known = level(skillLookupFromList(this.playerSkillList(campaignId, state))(STASIS_SKILL), me.role_ability_rank);
+    const known = level(skillLookupFromList(this.playerSkillList(campaignId, state))(STASIS_SKILL), rankIn(me, 'Medtech'));
     const hp = this.getCharacterHp(state);
     return {
       name, own: true,
@@ -4715,7 +4717,7 @@ export class CombatService {
   private haggle(campaignId: string, state: WorldState, characterId: string, fixer: Haggler, gm: { cool?: number; trading?: number }, luck: number, rng?: RngFn): Haggle {
     const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
     const sheet = parseJsonObject(row?.data) ?? {};
-    const mine = npcAbilityRank({ role: ownValue(sheet, 'role'), role_ability_rank: ownValue(sheet, 'role_ability_rank') } as Haggler, OPERATOR);
+    const mine = hasRole(sheet, 'Fixer') ? rankIn(sheet, 'Fixer') : 0;
     const operator = npcAbilityRank(fixer, OPERATOR);
     if (typeof mine !== 'number' || typeof operator !== 'number') throw new ConflictError(SALE_ERRORS.NO_RANK);
     const against = this.findOpponent(campaignId, { opponent_id: fixer.id, skill: HAGGLE_SKILL, stat: 'COOL', stat_value: gm.cool, skill_value: gm.trading }, undefined, ['speech']); // #532: nobody haggles without speaking
@@ -5825,7 +5827,7 @@ export class CombatService {
     const rollOwn = await this.ownRoll(campaignId, { ...opts, afraid: held('player') }, rng);
     if (against && held('npc')) against.terms.push(fearTerm());
     const roll = this.db.getDatabase().transaction(() => rollOwn(
-      spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, opts.roleAbility ? 'role_ability' : 'skill_check'),
+      spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, opts.roleAbility ? { ability: opts.role } : 'skill_check'),
     ))();
     if (!side || !against) return roll;
     const opponent: OpponentRoll = { ...against.info, ...asOpponent('npc', () => resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng)) };
