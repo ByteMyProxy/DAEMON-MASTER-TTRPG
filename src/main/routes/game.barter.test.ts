@@ -97,6 +97,7 @@ describe('a trade the host accepts', () => {
     host({ decision: 'accept', line: '[EXAMPLE] Deal.' });
     const lamp = s.own();
     await s.offer(lamp);
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation(() => ({ promise: Promise.resolve({ text: 'ok' }), abort: () => undefined }) as never);
     const prompt = vi.spyOn(chatService, 'buildSystemPrompt');
     const { body: session } = await request(app).post('/api/sessions/start').send({ campaign_id: s.campaignId });

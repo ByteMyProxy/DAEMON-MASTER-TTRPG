@@ -246,6 +246,7 @@ it('the GM knows what a Fixer takes and hears of a sale', async () => {
   const s = await scene();
   await s.direct(s.own());
   const session = (await request(app).post('/api/sessions/start').send({ campaign_id: s.campaignId })).body.id;
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
     promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
   }));

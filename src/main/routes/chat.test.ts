@@ -22,6 +22,7 @@ async function startSession(campaignId: string): Promise<string> {
 
 // Mock completeStream to avoid spawning Claude CLI
 function mockCompleteStream(chunks: string[] = ['Hello, ', 'Night City!']) {
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   return vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => {
     const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) => {
       setImmediate(() => {
@@ -156,6 +157,7 @@ describe('Chat API - message persistence', () => {
   });
 
   it('(#477 security review) a stream failure sends the fixed error text, never the raw exception message', async () => {
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation(() => ({
       promise: Promise.reject(new Error('spawn /home/[EXAMPLE]/secret-path ENOENT')),
       abort: vi.fn(),

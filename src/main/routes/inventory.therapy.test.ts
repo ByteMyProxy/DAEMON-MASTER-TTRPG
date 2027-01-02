@@ -214,6 +214,7 @@ describe('the year clean is the server\'s', () => {
 it('the GM hears of it once, and of the year clean as long as it lasts', async () => {
   const s = await scene();
   await s.therapy({ kind: 'addiction', by: 'clinic', addiction: '[EXAMPLE] Glitter' });
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
     promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
   }));

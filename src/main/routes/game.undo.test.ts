@@ -233,6 +233,7 @@ describe('what is still being written', () => {
     const s = await scene();
     ok(await s.hit());
     let answer!: (v: { inputTokens: number; outputTokens: number }) => void;
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     const stream = vi.spyOn(llmClient, 'completeStream').mockReturnValueOnce({ promise: new Promise((r) => { answer = r as typeof answer; }), abort: () => undefined } as never);
     const asked = post(`/api/chat/${s.id}/message`, { session_id: s.session, content: 'I shoot' });
     void asked.then(() => undefined, () => undefined);
@@ -401,7 +402,7 @@ describe('all or nothing', () => {
 
   it('puts the old files back without writing, and leaves no copies', () => {
     const dir = path.join(getDataDir(), 'swap-back');
-    const [a, b, c] = ['a.json', 'b.json', 'c.json'].map((n) => path.join(dir, n));
+    const [a, b, c] = [path.join(dir, 'a.json'), path.join(dir, 'b.json'), path.join(dir, 'c.json')];
     json.swapFiles([{ path: a, content: '1' }, { path: b, content: '1' }]).done();
     const swap = json.swapFiles([{ path: a, content: '2' }, { path: b, content: null }, { path: c, content: '2' }]);
     expect([readFileSync(a, 'utf8'), existsSync(b), readFileSync(c, 'utf8')]).toEqual(['2', false, '2']);

@@ -210,6 +210,7 @@ describe('who is told', () => {
     ];
     expect((await request(app).get(`/api/game/character/${s.id}`)).body.skill_bonuses).toEqual(views);
     const session = (await post('/api/sessions/start', { campaign_id: s.id })).body.id as string;
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_s, _u, onChunk) => ({
       promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
     }));

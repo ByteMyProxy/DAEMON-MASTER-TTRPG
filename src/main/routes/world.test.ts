@@ -203,6 +203,7 @@ describe('what the GM is told of the World window', () => {
   const prompt = async (gm_context: Record<string, unknown>): Promise<string> => {
     const session = (await request(app).post('/api/sessions/start').send({ campaign_id: campaign })).body.id;
     const prompts: string[] = [];
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((sys, _user, onChunk) => {
       prompts.push(sys);
       return { promise: new Promise((r) => { setImmediate(() => { onChunk('ok'); r({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn() } as never;

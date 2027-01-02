@@ -168,6 +168,7 @@ describe('the tracker and the run share the Turn', () => {
   it('the GM reads met Black ICE on top of the queue and what the Turn went to', async () => {
     const s = await scene();
     await netrunningService.takeMeatAction(s.id);
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
       promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
     }));
@@ -182,6 +183,7 @@ describe('the tracker and the run share the Turn', () => {
 
   it('a run that ended since its last message: the end of the log, once (#568)', async () => {
     const s = await scene();
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
       promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
     }));
@@ -201,6 +203,7 @@ describe('the tracker and the run share the Turn', () => {
 
   it('a cyberdeck that still burns after the run: only the fire, until it is out (#569)', async () => {
     const s = await scene();
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
       promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
     }));

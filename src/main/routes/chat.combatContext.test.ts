@@ -46,6 +46,7 @@ async function startSession(campaignId: string): Promise<string> {
 async function send(campaignId: string): Promise<{ world: Record<string, unknown>; worldJson: string; prompt: string }> {
   const sessionId = await startSession(campaignId);
   const prompts: string[] = [];
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((sys, _usr, onChunk) => {
     prompts.push(sys);
     const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) => {

@@ -366,6 +366,7 @@ describe('Bodysculpting (Core PDF p.227-228)', () => {
 
 it('the GM reads the events, each result once, and how far the cyberpsychosis has gone', async () => {
   const s = await scene(14);
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
     promise: new Promise((resolve) => { setImmediate(() => { onChunk(loss(3)); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
   }));

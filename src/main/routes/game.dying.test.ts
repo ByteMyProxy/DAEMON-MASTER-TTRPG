@@ -356,6 +356,7 @@ describe('death elsewhere', () => {
     await s.down();
     await s.begin();
     await s.save(10);
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
       promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
     }));
