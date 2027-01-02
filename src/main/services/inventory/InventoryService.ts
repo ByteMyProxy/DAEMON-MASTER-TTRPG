@@ -2997,7 +2997,7 @@ export class InventoryService {
    * A weapon goes onto the swivelling mount of a vehicle, or (null) off it into the inventory. One transaction; every refusal comes before the
    * first write. Taking one off never asks the catalog. The Action is the caller's.
    */
-  mountWeapon(characterId: string, vehicleId: string, mountId: string, weaponId: string | null): { items: InventoryItem[] } {
+  mountWeapon(characterId: string, vehicleId: string, mountId: string, weaponId: string | null, byNpc = false): { items: InventoryItem[] } {
     return this.db.getDatabase().transaction(() => {
       const mount = this.ownVehicle(characterId, vehicleId).on.find((r) => r.id === mountId);
       const inside = mount && weaponOn(mount.id, this.getInventory(characterId));
@@ -3010,6 +3010,7 @@ export class InventoryService {
       if (inside) throw new ConflictError(VEHICLE_WEAPON_ERRORS.MOUNT_TAKEN);
       const weapon = this.ownRow(characterId, weaponId);
       if (mountOf(weapon, this.getInventory(characterId))) throw new ConflictError(VEHICLE_WEAPON_ERRORS.ON_MOUNT);
+      if (byNpc && weapon.equipped) throw new ConflictError(VEHICLE_WEAPON_ERRORS.IN_HAND);
       const facts = this.isHandWeapon(weapon) ? this.weaponFacts(weapon) : null;
       if (facts?.kind !== 'ranged' || facts.hands !== 2) throw new ValidationError(VEHICLE_WEAPON_ERRORS.TWO_HANDED);
       if (this.holderOf(characterId, weapon)) throw new ConflictError(CYBERWEAPON_ERRORS.HELD);
@@ -4448,7 +4449,7 @@ export class InventoryService {
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });
 
-      // #594: who takes over the inventory has had the gift of the Family too; an export is made from the world-state, which does not know it
+      // #594: who takes over the inventory has had the gift of the Family too; an export is made from the world-state, where the flag of the character's row (`characterOverlay.ts`) may not be written yet
       const record = (id: string) => parseJsonObject((this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(id) as { data: string } | undefined)?.data ?? '');
       const copy = ownValue(record(fromId), 'family_gift') === true ? record(toId) : null;
       if (copy) this.writeCharacterRecord(toId, { ...copy, family_gift: true });

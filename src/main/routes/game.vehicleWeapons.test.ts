@@ -351,6 +351,11 @@ describe('somebody else in the vehicle', () => {
     expect(g.inside(gun)).toBe(0);
     db.getDatabase().prepare('UPDATE encounter_combatants SET turn_action = NULL WHERE id = ?').run(f.ann);
     ok(await g.mount(ring, null, { combatant_id: f.ann }));
+    db.getDatabase().prepare('UPDATE character_inventory SET equipped = 1 WHERE id = ?').run(gun);
+    db.getDatabase().prepare('UPDATE encounter_combatants SET turn_action = NULL WHERE id = ?').run(f.ann);
+    expect(await said(g.mount(ring, gun, { combatant_id: f.ann }))).toEqual([409, W.IN_HAND]); // out of the character's hand
+    db.getDatabase().prepare('UPDATE character_inventory SET equipped = 0 WHERE id = ?').run(gun);
+    ok(await g.mount(ring, gun, { combatant_id: f.ann }));
     expect(db.getDatabase().prepare('SELECT turn_action FROM encounter_combatants WHERE id = ?').get(f.you)).toEqual({ turn_action: null });
   });
   it('a gun that comes off its mount while the reload waits is no longer theirs to reload', async () => {

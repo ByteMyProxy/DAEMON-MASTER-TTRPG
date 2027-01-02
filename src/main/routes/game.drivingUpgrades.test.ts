@@ -8,10 +8,12 @@ import { app, campaignManager, combatService, db, gameDataService, inventoryServ
 import { getDataDir } from '../utils/dataDir.js';
 import { readJson } from '../utils/json.js';
 import { SYNTHETIC_CORE, SYN_RANGE_TABLE, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { DEFENCE_ROWS } from '../../shared/data/__fixtures__/vehicleDefences.js';
 import { DRIVING_ROWS } from '../../shared/data/__fixtures__/drivingUpgrades.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { attackOdds } from '../../renderer/lib/attackOdds.js';
 import { KIT_ERRORS as K } from '../../shared/data/vehicleKit.js';
+import { GUNNER_ERRORS, workProblem } from '../../shared/combat/vehicleGunner.js';
 import { ATTACK_ERRORS } from '../../shared/combat/attackAction.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { cannotDodge } from '../../shared/combat/injuryEffects.js';
@@ -34,7 +36,7 @@ beforeAll(() => {
     cyberware: [...SYNTHETIC_CORE.cyberware.filter((c: { name: string }) => !/^(Neural Link|Interface Plugs)$/.test(c.name)), cw('Neural Link', { foundational: true, slots_provided: 5 }), cw('Interface Plugs', { requires: 'Neural Link' })],
     skills: [...SYNTHETIC_CORE.skills, { name: 'Cart Steering', stat: 'REF', category: SYNTHETIC_CORE.skills[0].category, description: '[EXAMPLE]' }],
     'range-table': [...SYN_RANGE_TABLE, { name: '[EXAMPLE] rocket range', mode: 'single', weapon: 'Rocket Launcher', bands: [{ from: 0, to: 99, dv: 10 }] }],
-    economy: [...SYNTHETIC_CORE.economy, ...DRIVING_ROWS],
+    economy: [...SYNTHETIC_CORE.economy, ...DRIVING_ROWS, ...DEFENCE_ROWS.filter((r) => r.name === 'Hard Glass')],
   } as never);
   gameDataService.reloadGameData();
 });
@@ -316,6 +318,21 @@ describe('a bike driven by Interface Plugs dodges for everybody on it', () => {
     const caught = await s.blast(all.slice(0, 3), [4, 2, 3, 3, 3, 4]); // 16
     expect(caught.targets.map((t) => [t.hp_after, t.defense?.total])).toEqual([[47, 16], [47, 16], [7, 16]]);
   });
+  it('a window the table says is open stays open when the bike swerves (#593)', async () => {
+    const s = await scene(2);
+    const item = await s.built('Scrap Bike', 'Brain Cable', 'Hard Glass');
+    await s.begin();
+    const v = await s.drive(s.bo, item, { plugs: true });
+    ok(await s.at(s.cy, 'condition', { aboard: v }));
+    const dice = [4, 2, 3, 3, 3, 4]; // the attack 22, the dodge 16
+    const open = await s.blast([{ id: s.cy, dodge: true, no_glass: true }], [...dice]);
+    expect(open.targets[0]).toMatchObject({ hp_after: 47, defense: { total: 16 } });
+    expect(open.targets[0]).not.toHaveProperty('window');
+    s.turn(3, s.ann);
+    expect((await s.blast([{ id: s.cy, dodge: false, no_glass: true }, { id: v, dodge: true }], [...dice])).targets[0]).toMatchObject({ hp_after: 34 });
+    s.turn(4, s.ann);
+    expect((await s.blast([{ id: s.cy, dodge: true }], [...dice])).targets[0]).toHaveProperty('window');
+  });
   it('nobody swerves out of what comes from the same bike', async () => {
     const { s, v, pal } = await bike();
     ok(await s.at(s.ann, 'condition', { aboard: v }));
@@ -360,6 +377,19 @@ describe('a bike driven by Interface Plugs dodges for everybody on it', () => {
     ambush([s.cy]);
     expect(await s.shot(s.cy, [9, 4], { dodge: true })).toMatchObject({ attack: { hit: false }, defense: { mode: 'dodge', steered_by: '[EXAMPLE] Bo' } });
   });
+});
+
+it('a full board: the vehicle started there has no row, and its driver is in no other one', async () => {
+  const s = await scene();
+  const car = await s.built('Tin Car', 'Tack Rope');
+  await s.begin();
+  const van = await s.van('Van', null);
+  ok(await s.at(s.ann, 'condition', { aboard: van }));
+  for (let n = (await s.view()).combatants.length; n < 30; n++) await s.npc(`Extra ${n}`);
+  ok(await s.at(s.ann, 'start-vehicle', { inventory_id: car }));
+  const ann = await s.of(s.ann);
+  expect([ann.driving?.item, ann.aboard]).toEqual([car, undefined]);
+  expect(workProblem({ item: car, seat: 'driver' }, ann, (await s.view()).combatants)).toBe(GUNNER_ERRORS.MOVING);
 });
 
 describe('a spike strip', () => {

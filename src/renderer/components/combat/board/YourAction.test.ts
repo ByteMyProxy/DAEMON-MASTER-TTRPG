@@ -87,6 +87,21 @@ it('a vehicle as the target (#590): its weak point and nothing else, no dodge, a
   expect(areas()).toEqual(['Body', 'Head', 'Leg', 'Held item']);
 });
 
+it('a bike its driver steers (#595): who dodges, for the bike and for a passenger, in place of what would keep them from it', async () => {
+  const steered_by = { id: 'npc', name: '[EXAMPLE] npc' };
+  const bike = { ...VAN, vehicle: { move: 20, moving: true }, steered_by } as CombatantView;
+  const lame = [{ name: 'Lame', effect: 'You cannot dodge attacks.', treated: false, body_part: 'body' }];
+  const pal = row('pal', { aboard: 'van', steered_by, critical_injuries: lame } as unknown as Partial<CombatantView>);
+  for (const id of ['van', 'pal']) {
+    await act(async () => { useCombatStore.setState({ targetId: id }); });
+    await show(status(gun('gun')), view(null, YOU, row('npc'), bike, pal));
+    await click(card('Brawling'));
+    expect(text(), id).toContain('[EXAMPLE] npc steers the bike and dodges for everybody on it: DEX + Evasion + 1d10, ties go to them.');
+    for (const wrong of ['cannot dodge', 'from dodging', 'The target defends']) expect(text(), id).not.toContain(wrong);
+  }
+  await show(status(gun('gun')), view(null, { ...YOU, aboard: 'van' } as CombatantView, row('npc'), bike, pal)); // from the same bike
+  expect(text()).toContain('from dodging');
+});
 it('a target behind bulletproof glass (#593): said, and sent only when the window is open', async () => {
   const glass = { vehicle_id: 'van', vehicle: '[EXAMPLE] van', window: 2, left: 5, max: 9 };
   const rider = row('rider', { aboard: 'van', glass } as Partial<CombatantView>);

@@ -27,6 +27,7 @@ export const VEHICLE_WEAPON_ERRORS = {
   MOUNT_TAKEN: 'There is a weapon on that mount already: take it off first',
   MOUNT_EMPTY: 'There is no weapon on that mount',
   ON_MOUNT: 'It is on the mount of a vehicle: take it off first',
+  IN_HAND: 'The character has this weapon in hand: they put it away first, or mount it themselves',
   TWO_HANDED: 'Only a ranged weapon for two hands goes on the mount',
   AT_CHARACTER: 'Somebody else shoots at the character with a weapon by its name, not with one of the character',
   NPC_WORK: 'Somebody else only works on a weapon of the vehicle they are in',

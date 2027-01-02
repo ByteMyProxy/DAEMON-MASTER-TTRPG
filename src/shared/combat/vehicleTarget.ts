@@ -1,6 +1,6 @@
 /**
  * #590: vehicles in a fight, and who is in them (Core Rulebook PDF p.192). Pure, server and UI. A vehicle is a row of the tracker without a
- * Turn, like a Defense: its HP are its SDP. It cannot dodge. Somebody inside is attacked like on foot: ordinary glass is no cover. Who is
+ * Turn, like a Defense: its HP are its SDP. It cannot dodge, but for a bike whose driver steers it (#595). Somebody inside is attacked like on foot: ordinary glass is no cover. Who is
  * inside, and whether it moves, is the table's word, since the app has no map.
  */
 import type { CombatantView } from '../types/combat.js';

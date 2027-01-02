@@ -1674,7 +1674,7 @@ export class EncounterService {
     this.useAction(campaignId, row);
     if (vehicle) this.setMoving(campaignId, vehicle.id, true);
     const was = topIn(readConditions(row.conditions).on_top, state.round ?? 0);
-    this.writeConditions(row, { driving, ...(vehicle ? { aboard: vehicle.id } : {}), ...(state.round === null ? {} : { on_top: { seq: lastPlaced(views) + 1, from: state.round + 1, ...(was === undefined ? {} : { was }) } }) });
+    this.writeConditions(row, { driving, aboard: vehicle?.id, ...(state.round === null ? {} : { on_top: { seq: lastPlaced(views) + 1, from: state.round + 1, ...(was === undefined ? {} : { was }) } }) });
     return this.getCombatant(campaignId, row.encounter_id, id);
   }
 

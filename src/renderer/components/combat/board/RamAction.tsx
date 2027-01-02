@@ -107,7 +107,7 @@ export function RamAction({ campaignId, encounter, status, actor, target, out, g
       {canJump && <Dodge name={target.name} checked={dodge} onChange={(on) => setStays(on ? '' : target.id)} />}
       <Front encounter={encounter} vehicle={vehicle} checked={front} onChange={setFront} />
       {climb && <OnTop campaignId={campaignId} climb={climb} done={() => setClimb(null)} />}
-      <p className="text-xs text-muted-foreground">No Action: it is part of the movement. The same damage goes to both, and everybody in the crash suffers a Critical Injury. What hits something out of control is in the details of the vehicle.</p>
+      <p className="text-xs text-muted-foreground">No Action: it is part of the movement. {front && vehicle.vehicle?.kit?.plow ? 'Only what it hits takes the damage, and nobody behind the plow suffers the Critical Injury of a crash.' : 'The same damage goes to both, and everybody in the crash suffers a Critical Injury.'} What hits something out of control is in the details of the vehicle.</p>
     </>
   );
 }
@@ -115,7 +115,7 @@ export function RamAction({ campaignId, encounter, status, actor, target, out, g
 const COVER = 'cover';
 /** In the details of a vehicle that moves: it is out of control and hits something. */
 export function OutOfControl({ campaignId, encounter, vehicle }: { campaignId: string; encounter: EncounterView; vehicle: CombatantView }) {
-  const status = useCombatStore((s) => s.status);
+  const status = useCombatStore((s) => (s.statusFor === campaignId ? s.status : null));
   const [chosen, setChosen] = useState('');
   const [hp, setHp] = useState('');
   const [stays, setStays] = useState(''); // said for one person, never for the next

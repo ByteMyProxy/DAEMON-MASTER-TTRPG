@@ -1,6 +1,6 @@
 /**
  * #591: ramming, and losing control into something (Core Rulebook PDF p.193, FAQ p.5). Pure, server and UI. One roll of the damage counts for
- * the vehicle and for what it hits; everybody in the crash suffers the injury the book names, with its Bonus Damage. The numbers and the name
+ * the vehicle and for what it hits; everybody in the crash suffers the injury the book names, with its Bonus Damage; a plow in front spares its own side (#595). The numbers and the name
  * come from the catalog (`hazards`, kind `ram`). It is no Attack (no other Critical Injury) and no Action: it is the vehicle's movement, which
  * the app does not count. What is in the way is the table's word: there is no map.
  */

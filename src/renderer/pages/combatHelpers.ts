@@ -422,7 +422,7 @@ export function aimEffect(area: AttackArea, target: CombatantView | undefined): 
     return times > 2 ? `Damage through head SP is multiplied by ${times}, because of a Critical Injury.` : 'Damage through head SP is doubled.';
   }
   if (area === 'leg') return hasWholeLeg(injuries) ? 'Any damage through body SP breaks a leg: a Critical Injury with its 5 Bonus Damage.' : 'Both legs are broken or gone already: only the normal damage.';
-  if (area === 'weak_point') return `What gets past the SP counts ${WEAK_POINT.times} times.${target?.vehicle?.moving ? ` A Melee Attack has to beat DV ${WEAK_POINT.dv}, because it moves.` : ''}`; // #590
+  if (area === 'weak_point') return `What gets past the SP counts ${WEAK_POINT.times} times.${target?.vehicle?.moving ? ` A Melee Attack has to beat DV ${WEAK_POINT.dv}, because it moves${target.steered_by ? `, and the roll of ${target.steered_by.name}, who steers it` : ''}.` : ''}`; // #590
   if (area === 'held_item') return 'Any damage through body SP makes the target drop the item. Picking it up takes an Action.';
   return '';
 }
