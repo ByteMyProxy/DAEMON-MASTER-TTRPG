@@ -13,6 +13,7 @@ async function scene(answer: () => Promise<string> = async () => RATED) {
   const { id } = await campaignManager.create({ name: 'Place', tone: 'gritty' });
   const { id: session } = (await request(app).post('/api/sessions/start').send({ campaign_id: id })).body as { id: string };
   const prompts: string[] = [];
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((sys, _user, onChunk) => {
     prompts.push(sys);
     return { promise: Promise.resolve().then(() => { onChunk('ok'); return { inputTokens: 1, outputTokens: 1 }; }), abort: vi.fn() };

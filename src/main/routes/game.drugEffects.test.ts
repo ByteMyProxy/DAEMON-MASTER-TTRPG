@@ -349,6 +349,7 @@ it('the GM reads what the app applies, and what it does not for NPCs', async () 
   const f = await fight(s);
   db.getDatabase().prepare(`UPDATE encounter_combatants SET conditions = '{"street_drugs":[{"name":"Zip","hours_left":4},{"name":"Prism","hours_left":4}]}' WHERE id = ?`).run(f.guard);
   const session = (await post('/api/sessions/start', { campaign_id: s.id })).body.id as string;
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((_s, _u, onChunk) => ({
     promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
   }));

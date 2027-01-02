@@ -130,6 +130,7 @@ describe('#332 Phase 5: Audit status, chat activity, delete sweep', () => {
     let release: () => void = () => undefined;
     let started: () => void = () => undefined;
     const startedP = new Promise<void>((r) => { started = r; });
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => {
       const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) => {
         release = () => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); };

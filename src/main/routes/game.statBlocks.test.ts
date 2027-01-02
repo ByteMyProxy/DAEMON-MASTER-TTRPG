@@ -143,6 +143,7 @@ describe('the GM', () => {
   it('reads a block only when the message is about one', async () => {
     const s = await scene(false);
     const session_id = ok(await post('/api/sessions/start', { campaign_id: s.id }), 201).body.id as string;
+    vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
     vi.spyOn(llmClient, 'completeStream').mockImplementation((_s, _u, onChunk) => ({ promise: Promise.resolve().then(() => { onChunk('ok'); return { inputTokens: 1, outputTokens: 1 }; }), abort: vi.fn() }));
     const built = vi.spyOn(chatService, 'buildSystemPrompt');
     const world = async (content: string) => { await post(`/api/chat/${s.id}/message`, { session_id, content }); return JSON.parse(built.mock.lastCall![3] as string) as { stat_blocks?: { blocks?: { name: string }[]; names?: object; note: string } }; };

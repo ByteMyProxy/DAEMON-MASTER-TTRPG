@@ -30,6 +30,8 @@ async function turn(id: string): Promise<string> {
   const session = await request(app).post('/api/sessions/start').send({ campaign_id: id });
   expect(session.status).toBe(201);
   const prompts: string[] = [];
+  // The session title (#449), unless the test listens to it
+  if (!vi.isMockFunction(llmClient.complete)) vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title'));
   vi.spyOn(llmClient, 'completeStream').mockImplementation((system, _user, onChunk) => {
     prompts.push(system);
     return { promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn() };

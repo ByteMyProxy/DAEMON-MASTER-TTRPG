@@ -23,6 +23,7 @@ async function startSession(campaignId: string): Promise<string> {
 /** Mock the CLI stream; returns the system prompts it was called with. */
 function captureSystemPrompts(): string[] {
   const prompts: string[] = [];
+  vi.spyOn(llmClient, 'complete').mockRejectedValue(new Error('[EXAMPLE] no title')); // the session title (#449)
   vi.spyOn(llmClient, 'completeStream').mockImplementation((sys, _usr, onChunk) => {
     prompts.push(sys);
     const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) => {
