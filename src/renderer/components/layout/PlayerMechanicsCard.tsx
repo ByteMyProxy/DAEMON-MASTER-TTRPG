@@ -1,3 +1,4 @@
+import { impactResult } from '@shared/rules/charismaticImpact';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
 
 const isDigit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 9;
@@ -102,6 +103,7 @@ export function PlayerMechanicsCard({ block, onDismiss }: PlayerMechanicsCardPro
           {block.total} vs DV {block.dv} — {block.hit ? 'HIT' : 'MISS'}
         </div>
       )}
+      {block.impact && <div>{impactResult(block.impact, block.hit === true)}</div>}
     </div>
   );
 }

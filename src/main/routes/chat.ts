@@ -3,6 +3,7 @@ import { deathOf } from '../../shared/combat/dying.js';
 import { readStasis } from '../../shared/combat/stasis.js';
 import { readWorldContext } from '../services/world/worldQueries.js';
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
+import { aboutFans, impactForGM, impactQuery, readImpactBlock } from '../../shared/rules/charismaticImpact.js';
 import { threatRatingQuery } from '../../shared/rules/places.js';
 import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
@@ -317,6 +318,13 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             roll['opposed'] = opposed;
           }
         }
+        // #504: what a Charismatic Impact check was for; the person by their record in this campaign, never by a name from the client
+        const impact = readImpactBlock(Object.hasOwn(r, 'impact') ? r['impact'] : undefined);
+        if (impact !== null) {
+          const { npc_id, ...check } = impact;
+          const person = npc_id === undefined ? undefined : svc.npcService.list(campaignId).find((n) => n.id === npc_id);
+          (gmContextSlice['roll'] as Record<string, unknown>)['impact'] = { ...check, ...(person ? { npc: person.name, fan: person.fan } : {}) };
+        }
         // #468 (S1): named terms rebuilt entry by entry (<= MODIFIER_LIMITS.appliedCount, since a server-built applied
         // list adds provider terms to the 12 request terms; LABEL_RE, integer -10..10, a known source); a bad entry is
         // dropped, never the roll. A name the prompt does not take becomes `Modifier` (#764).
@@ -384,18 +392,23 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const place = await svc.placeService.current(campaignId).catch(() => null); // #636
     const street = await svc.streetEncounterService.forGM(campaignId).catch(() => null); // #638
 
-    const [playerRagContext, beatRagContext, ratingContext] = await Promise.all([
+    const character = await svc.campaignManager.exportCharacter(campaignId);
+    // #504: what fans do at this rank, when the message may be about them
+    const impact = character ? impactForGM(character, svc.gameDataService.getRoleAbilities()) : undefined;
+    const fansQuery = impact && aboutFans(content, svc.npcService.list(campaignId).filter((n) => n.fan).map((n) => n.name)) ? impactQuery(impact.rank) : null;
+    /** A search of its own for one topic; an answer without a chunk is only an empty frame. */
+    const lookUp = (query: string | null): Promise<string> => (query === null ? Promise.resolve('')
+      : svc.ragSearch.getGMContext({ query, mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).then((found) => (found.includes('<chunk') ? found : '')).catch(() => ''));
+
+    const [playerRagContext, beatRagContext, ratingContext, fansContext] = await Promise.all([
       svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, playerRagMaxLen, { mapLegends: true }),
       beatTypeQuery
         ? svc.ragSearch.getGMContext({ query: beatTypeQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).catch(() => '')
         : Promise.resolve(''),
-      // What the book says of the rating of this place; an answer without a chunk is only an empty frame
-      place?.threat_rating
-        ? svc.ragSearch.getGMContext({ query: threatRatingQuery(place.threat_rating), mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).then((found) => (found.includes('<chunk') ? found : '')).catch(() => '')
-        : Promise.resolve(''),
+      lookUp(place?.threat_rating ? threatRatingQuery(place.threat_rating) : null), // What the book says of the rating of this place
+      lookUp(fansQuery),
     ]);
-    ragContext = [playerRagContext, beatRagContext, ratingContext].filter(Boolean).join('\n');
-    const character = await svc.campaignManager.exportCharacter(campaignId);
+    ragContext = [playerRagContext, beatRagContext, ratingContext, fansContext].filter(Boolean).join('\n');
     const skillBonuses = svc.combatService.skillBonuses(campaignId);
     const skillChips = svc.combatService.chipGear(campaignId).chips;
     const speedware = await svc.combatService.getSpeedware(campaignId).catch(() => null);
@@ -552,6 +565,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       favors_owed?: number;
       recent_interactions?: string[];
       pending_pipeline?: string[];
+      fan?: true;
     }
 
     let activeNpcContexts: ActiveNpcContext[] = [];
@@ -587,6 +601,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
               ...(npc.personality_traits?.length && { personality_traits: npc.personality_traits }),
               ...(npc.backstory           && { backstory: npc.backstory.slice(0, 400) }),
               ...(npc.notes               && { notes: npc.notes.slice(0, 300) }),
+              ...(npc.fan                 && { fan: true as const }),
               ...(npc.favors_owed !== 0   && { favors_owed: npc.favors_owed }),
               ...(interactions.length     && { recent_interactions: interactions }),
               ...(pendingIntel.length     && { pending_pipeline: pendingIntel }),
@@ -653,6 +668,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         role_ability_name: roleAbilityName(character.role),
         ...rolesForGM(character), // #501, #503: every Role, and what the GM can ask a check of
         role_ranks: undefined,
+        charismatic_impact: impact, // #504
         // #317: the list as bought at creation; with a character row [WORLD STATE].inventory says what is in the body and works
         // #522: likewise a weapon's rounds, which are in its `magazine` there
         ...(inventoryCharId ? {

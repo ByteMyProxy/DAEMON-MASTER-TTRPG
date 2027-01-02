@@ -3,6 +3,9 @@ import { Star, Trash2, Edit2, Save, X, ChevronLeft } from 'lucide-react';
 import { useWindowContext } from '@/components/layout/WindowFrame';
 import { RoleInput } from './RoleInput';
 import { NpcRoleAbilityInput } from './NpcRoleAbilityInput';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { hasRole } from '@shared/rules/roleRanks';
+import { IMPACT_ROLE } from '@shared/rules/charismaticImpact';
 import { npcRoleText, type NpcRole } from '@shared/data/npcRole';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
@@ -18,7 +21,7 @@ const RELATIONSHIP_COLORS: Record<NpcRow['relationship'], string> = {
 
 export function NpcDetailHeader({
   npc,
-  campaignId: _campaignId,
+  campaignId,
   onUpdate,
   onDelete,
 }: {
@@ -36,6 +39,8 @@ export function NpcDetailHeader({
   const [position, setPosition] = useState(npc.position ?? '');
   const [role, setRole] = useState<NpcRole>({ role: npc.role, role_ability_rank: npc.role_ability_rank });
   const [saving, setSaving] = useState(false);
+  const own = useCampaignCharacter(campaignId);
+  const canHaveFans = npc.fan || hasRole(own?.character ?? {}, IMPACT_ROLE); // #504
 
   async function handleSave() {
     setSaving(true);
@@ -155,6 +160,12 @@ export function NpcDetailHeader({
               </div>
             )}
             {npc.role && <div className="text-xs text-text-muted mt-0.5">{npcRoleText(npc)}</div>}
+            {canHaveFans && (
+              <label className="flex items-center gap-1.5 text-xs text-text-muted mt-0.5 cursor-pointer">
+                <input type="checkbox" checked={npc.fan} onChange={(e) => void onUpdate({ fan: e.target.checked })} className="accent-neon-cyan" />
+                A fan of the character (the GM's word)
+              </label>
+            )}
             {npc.first_met && (
               <div className="text-xs text-text-muted/50 mt-0.5">
                 First met: {npc.first_met}

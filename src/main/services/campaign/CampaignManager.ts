@@ -89,6 +89,7 @@ export class CampaignManager {
     const db = this.db.getDatabase();
     db.prepare('DELETE FROM turn_undo WHERE campaign_id = ?').run(campaignId); // #789: that Turn was somebody else's
     new FacedownStore(db).forgetCharacter(campaignId); // #626
+    db.prepare('UPDATE npcs SET fan = 0 WHERE campaign_id = ? AND fan = 1').run(campaignId); // #504: they were fans of somebody else
     const players = db.prepare("SELECT c.id FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id WHERE e.campaign_id = ? AND e.status = 'active' AND c.kind = 'player'").all(campaignId) as { id: string }[];
     for (const { id } of players) leaveDefenses(state, id);
     // #589: a place in the queue stays, or somebody would lose a Turn or have two

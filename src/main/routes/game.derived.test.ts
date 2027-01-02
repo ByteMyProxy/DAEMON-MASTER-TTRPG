@@ -59,7 +59,7 @@ async function campaign(linked = true): Promise<{ campaignId: string; characterI
   await fs.mkdir(wsDir, { recursive: true });
   await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify({
     character: {
-      name: 'V', role: 'Solo',
+      name: 'V', role: 'Netrunner', role_ability_rank: 6,
       stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 7, BODY: 7, EMP: 5 },
       hp: { current: 10, max: 40 },
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
@@ -74,7 +74,7 @@ async function campaign(linked = true): Promise<{ campaignId: string; characterI
   const now = new Date().toISOString();
   db.getDatabase().prepare(
     'INSERT INTO characters (id, name, role, data, origin, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-  ).run(characterId, 'V', 'Solo', JSON.stringify({ name: 'V', role: 'Solo' }), campaignId, now, now);
+  ).run(characterId, 'V', 'Netrunner', JSON.stringify({ name: 'V', role: 'Netrunner', role_ability_rank: 6 }), campaignId, now, now);
   return { campaignId, characterId };
 }
 
@@ -146,10 +146,10 @@ describe('POST /api/game/roll with a campaign (#470)', () => {
 describe('POST /api/game/roll role_ability (#652)', () => {
   const PROGRAM = { source: 'program', label: '[EXAMPLE] Booster', value: 2 };
 
-  it('a campaign role roll needs no stat_name and takes the wound term', async () => {
-    const { campaignId } = await campaign();
+  it.each([[true], [false]])('a campaign role roll needs no stat_name, takes the wound term, and the rank is the character\'s (row: %s), never the one sent (#504)', async (linked) => {
+    const { campaignId } = await campaign(linked);
     const res = await request(app).post('/api/game/roll')
-      .send({ campaign_id: campaignId, role_ability: true, skill: 6 });
+      .send({ campaign_id: campaignId, role_ability: true, skill: 10 });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ stat: 0, skill: 6, modifier: -2 });
     expect(res.body.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
@@ -170,7 +170,8 @@ describe('POST /api/game/roll role_ability (#652)', () => {
       [{ role_ability: null, skill: 6 }, 'role_ability must be true'],
       [{ role_ability: true, campaign_id, stat: 6, skill: 6 }, 'role_ability takes no STAT'],
       [{ role_ability: true, campaign_id, stat_name: 'INT', skill: 6 }, 'role_ability takes no STAT'],
-      [{ role_ability: true, campaign_id, skill: 11 }, 'skill must be an integer between 0 and 10'],
+      [{ role_ability: true, skill: 11 }, 'skill must be an integer between 0 and 10'],
+      [{ role_ability: true, campaign_id, interface_ability: 'zap', role: 'Media' }, 'interface_ability is a Netrunner\'s'],
       [{ role_ability: true, campaign_id, skill: 6, modifiers: [{ source: 'wound', label: 'x', value: 1 }] }, 'Invalid modifiers'],
       [{ role_ability: true, campaign_id, skill: 6, modifiers: [PROGRAM] }, 'Invalid modifiers'],
       [{ campaign_id, stat_name: 'REF', skill: 6, modifiers: [PROGRAM] }, 'Invalid modifiers'],

@@ -54,7 +54,7 @@ const from = (r: Rolled) => (r?.applied_modifiers ?? []).filter((t) => t.source 
 async function scene(...hurt: object[]) {
   const id = ok(await post('/api/campaigns', { name: '[EXAMPLE] Hurt', tone: 'gritty' }), 201).body.id as string;
   await campaignManager.assignCharacter(id, {
-    name: '[EXAMPLE] V', role: 'Solo', role_ability_rank: 4, stats: { INT: 5, REF: 8, DEX: 6, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5 },
+    name: '[EXAMPLE] V', role: 'Media', role_ability_rank: 4, stats: { INT: 5, REF: 8, DEX: 6, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5 },
     hp: { current: 40, max: 40 }, armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } }, death_save: 6, critical_injuries: [],
     skills: ['Shoulder Arms', 'Brawling', 'Perception', 'Stealth', 'Martial Arts (Taekwondo)', 'First Aid'].map((name) => ({ name, level: 4 })),
   } as never);

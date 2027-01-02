@@ -1245,7 +1245,7 @@ export class VectorizationService {
         }) });
       }
 
-      // role-abilities (#502): one chunk per class of Team Members and per band of ranks
+      // role-abilities (#502): one chunk per class of Team Members, per band of ranks and per audience (#504)
       if (want('role-abilities')) {
         cats.push({ name: 'role-abilities', items: (real('role-abilities') as unknown as RoleAbilityRow[]).map((r) => {
           const ranks = (x: { from: number; to: number }): string => (x.from === x.to ? `rank ${x.from}` : `ranks ${x.from}-${x.to}`);
@@ -1253,9 +1253,11 @@ export class VectorizationService {
             ? [`${r.name} (Team Member of an Exec, Teamwork)`, r.job, `Skills: ${r.skills.map((s) => `${s.name} ${s.level}`).join(', ')}`, ...(r.role ? [`${r.role} Role Ability at rank ${r.role_ability_rank}`] : []), `Cyberware: ${r.cyberware.join(', ')}`, `Gear: ${r.gear.join(', ')}`]
             : r.kind === 'backup'
               ? [`Backup of a Lawman, ${ranks(r)}: ${r.name}`, `${r.count} arrive. Combat Number ${r.combat_number}, SP ${r.sp}, HP ${r.hp}, MOVE ${r.move}, BODY ${r.body}`, r.text]
+              : r.kind === 'impact'
+              ? [`Charismatic Impact of a Rockerboy: ${r.name}`, `DV ${r.dv}${r.up_to ? `, up to ${r.up_to} people` : ''}`]
               : [`Operator of a Fixer, ${ranks(r)}`, `Contacts & Clients: ${r.contacts}`, `Haggle: ${r.haggle}`, `Grease: ${r.grease}`];
           const clean = lines.map((l) => stripInvisible(l));
-          return { id: `gamedata:role-abilities:${r.kind}:${r.kind === 'team-member' ? meaningNameKey(r.name) : r.from}`, text: capCodePoints(clean.join('\n'), LIFEPATH_CHUNK_MAX_CHARS), name: clean[0] };
+          return { id: `gamedata:role-abilities:${r.kind}:${r.kind === 'team-member' ? meaningNameKey(r.name) : r.kind === 'impact' ? r.audience : r.from}`, text: capCodePoints(clean.join('\n'), LIFEPATH_CHUNK_MAX_CHARS), name: clean[0] };
         }) });
       }
 

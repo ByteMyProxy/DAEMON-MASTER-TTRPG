@@ -719,7 +719,11 @@ export interface OperatorRankRow {
   name: string; kind: 'operator'; from: number; to: number; contacts: string; haggle: string; deal: OperatorDeal; grease: string;
   grease_gain?: { cultures: number; language_level: number }; source?: string;
 }
-export type RoleAbilityRow = TeamMemberRow | BackupRow | OperatorRankRow;
+/** #504: the DV of Charismatic Impact by the size of the audience (PDF p.145). `up_to`: how many people a small group has at most. */
+export const AUDIENCES = ['single', 'small', 'huge'] as const;
+export type Audience = typeof AUDIENCES[number];
+export interface ImpactRow { name: string; kind: 'impact'; audience: Audience; dv: number; up_to?: number; source?: string }
+export type RoleAbilityRow = TeamMemberRow | BackupRow | OperatorRankRow | ImpactRow;
 
 /** #591: `dodge_dv`: of somebody on foot; `injury`: the name of the Critical Injury everybody in the crash suffers. */
 export interface RamHazardRow { name: string; kind: 'ram'; dice: string; dodge_dv: number; injury: string; source?: string }
@@ -773,7 +777,7 @@ export const WHOLE_TABLE_CATEGORIES: ReadonlySet<CatalogCategory> = new Set<Cata
 export function tableOf(category: CatalogCategory, row: unknown): string | undefined {
   if (!WHOLE_TABLE_CATEGORIES.has(category) || typeof row !== 'object' || row === null) return undefined;
   const { table, kind } = row as Record<string, unknown>;
-  if (category === 'role-abilities') return kind === 'backup' || kind === 'operator' ? kind : undefined;
+  if (category === 'role-abilities') return kind === 'backup' || kind === 'operator' || kind === 'impact' ? kind : undefined;
   return typeof table === 'string' ? table : undefined;
 }
 
@@ -880,6 +884,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
   if (category === 'role-abilities') {
     if (item.kind === 'team-member') return typeof item.name === 'string' ? `team-member|${meaningNameKey(item.name)}` : undefined;
+    if (item.kind === 'impact') return typeof item.audience === 'string' ? `impact|${item.audience}` : undefined;
     return typeof item.kind === 'string' && isKeyPart(item.from) ? `${item.kind}|${item.from}` : undefined;
   }
   if (category === 'encounters') return typeof item.table === 'string' && isKeyPart(item.from) ? `${item.table}|${item.from}` : undefined;

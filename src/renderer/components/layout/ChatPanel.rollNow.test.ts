@@ -63,7 +63,7 @@ describe('Roll Now: role ability (#652)', () => {
   it('posts the rank and shows the server block', async () => {
     api.post.mockResolvedValue(ANSWER);
     await act(async () => { rollNow().click(); });
-    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, role: 'Media', skill: 4, campaign_id: A, dv: 13 });
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, role: 'Media', campaign_id: A, dv: 13 });
     expect(useDiceStore.getState().pendingRoll).toMatchObject({ total: 7, stat: 0, skill: 4, dv: 13, hit: false, modifiers: [WOUND] });
   });
 
@@ -80,10 +80,10 @@ describe('Roll Now: role ability (#652)', () => {
     const box = container.querySelector<HTMLInputElement>('[aria-label="Critical Injuries"] input')!;
     expect([box.checked, box.closest('label')!.textContent]).toEqual([true, '-3 [EXAMPLE] Jaw: this check needs speech']);
     await act(async () => { rollNow().click(); });
-    expect(api.post).toHaveBeenLastCalledWith('/api/game/roll', { role_ability: true, role: 'Media', skill: 4, campaign_id: A, dv: 13, involves: ['speech'] });
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/roll', { role_ability: true, role: 'Media', campaign_id: A, dv: 13, involves: ['speech'] });
     await act(async () => { container.querySelector<HTMLInputElement>('[aria-label="Critical Injuries"] input')!.click(); });
     await act(async () => { rollNow().click(); });
-    expect(api.post).toHaveBeenLastCalledWith('/api/game/roll', { role_ability: true, role: 'Media', skill: 4, campaign_id: A, dv: 13, involves: [] });
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/roll', { role_ability: true, role: 'Media', campaign_id: A, dv: 13, involves: [] });
   });
 
   it('drops an answer that arrives after a campaign switch', async () => {

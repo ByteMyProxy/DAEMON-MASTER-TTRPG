@@ -1,15 +1,16 @@
 /**
  * #502: reads the tables of the Role Abilities that the app cannot ship: the classes of Team Members of an Exec (Core Rulebook PDF
- * p.156-158), who answers a Lawman's call (p.159-160) and what each Operator rank gives a Fixer (p.161-162). No LLM and no book
+ * p.156-158), who answers a Lawman's call (p.159-160), what each Operator rank gives a Fixer (p.161-162) and the DVs of a
+ * Rockerboy's Charismatic Impact (#504, p.145). No LLM and no book
  * data here. A class that is not whole is left out; of the ranks there are all ten or none (#252).
  */
 import { CATALOG_VALIDATORS, ROLE_ABILITY_LIMITS } from '../../shared/data/catalogGuards.js';
 import { CYBERPUNK_ROLES, roleAbilityName } from '../../shared/types/character.js';
-import { PRICE_CATEGORIES, TEAM_MEMBER_STATS, meaningNameKey, type BackupRow, type OperatorRankRow, type RoleAbilityRow, type TeamMemberRow } from '../../shared/types/gamedata.js';
+import { PRICE_CATEGORIES, TEAM_MEMBER_STATS, meaningNameKey, type BackupRow, type ImpactRow, type OperatorRankRow, type RoleAbilityRow, type TeamMemberRow } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
-/** What a whole Core Rulebook gives: five classes, six groups of Backup, six bands of Operator. */
-export const CORE_ROLE_ABILITY_ROW_COUNT = 17;
+/** What a whole Core Rulebook gives: five classes, six groups of Backup, six bands of Operator, three audiences. */
+export const CORE_ROLE_ABILITY_ROW_COUNT = 20;
 const LIMITS = { lines: 400, chars: 6000, sections: 20 } as const;
 const ROLLS = 6;
 
@@ -194,6 +195,22 @@ function operator(from: number, to: number, { text, table }: Section): OperatorR
   };
 }
 
+const IMPACT_START = 'rolling Charismatic Impact';
+const IMPACT_RE = /^rolling Charismatic Impact \+ ?1d10 vs\.? (?:a )?DV ?(\d{1,2}) for a (Single [A-Z][a-z]{1,20}), (?:a )?DV ?(\d{1,2}) for a (Small Group) of up to (\d{1,3}),? or (?:a )?DV ?(\d{1,2}) for a (Huge Group)(?![A-Za-z])/;
+
+/** #504: the one sentence with the DV for each audience; null when the line names the roll in other words. */
+function impact(line: string): ImpactRow[] | null {
+  const at = line.indexOf(IMPACT_START);
+  const found = IMPACT_RE.exec(fold(line.slice(at, at + 400)));
+  if (!found) return null;
+  const [, one, single, few, small, upTo, many, huge] = found;
+  return [
+    { name: single, kind: 'impact', audience: 'single', dv: Number(one) },
+    { name: small, kind: 'impact', audience: 'small', dv: Number(few), up_to: Number(upTo) },
+    { name: huge, kind: 'impact', audience: 'huge', dv: Number(many) },
+  ];
+}
+
 /** Every whole class once, and the ranks of Backup and Operator, each all ten or none. */
 export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
   const lines = markdown.split(/\r?\n/);
@@ -202,7 +219,15 @@ export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
     backup: { rows: [], seen: 0, broken: false }, operator: { rows: [], seen: 0, broken: false },
   };
   let classesSeen = 0;
+  let audiences: ImpactRow[] | null = null;
+  let unclear = false; // #504: the sentence in other words, or twice with other numbers: nobody knows which counts (#252)
   for (let i = 0; i < lines.length; i++) {
+    if (!unclear && lines[i].length <= MAX_EVIDENCE_LINE_CHARS && lines[i].includes(IMPACT_START)) {
+      const rows = impact(lines[i]);
+      unclear = !rows?.every(CATALOG_VALIDATORS['role-abilities']) || (audiences !== null && JSON.stringify(audiences) !== JSON.stringify(rows));
+      audiences = rows;
+      continue;
+    }
     if (!lines[i].startsWith('#') || lines[i].length > 200) continue;
     const className = CLASS_RE.exec(lines[i])?.[1];
     if (className !== undefined) {
@@ -223,5 +248,5 @@ export function parseRoleAbilities(markdown: string): RoleAbilityRow[] {
     else kind.rows.push(row);
   }
   const whole = (['backup', 'operator'] as const).flatMap((k) => (!ranks[k].broken && ranks[k].rows.at(-1)?.to === 10 ? ranks[k].rows : []));
-  return [...classes.values(), ...whole];
+  return [...classes.values(), ...whole, ...(unclear ? [] : audiences ?? [])];
 }

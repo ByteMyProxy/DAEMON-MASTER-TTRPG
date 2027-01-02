@@ -70,8 +70,8 @@ export function NpcCard({ npc }: { npc: NpcRow }) {
       {/* Name + org */}
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-text truncate">{npc.name}</div>
-        {(npc.organization || npc.role) && (
-          <div className="text-xs text-text-muted truncate">{[npc.organization, npcRoleText(npc)].filter(Boolean).join(' · ')}</div>
+        {(npc.organization || npc.role || npc.fan) && (
+          <div className="text-xs text-text-muted truncate">{[npc.organization, npcRoleText(npc), npc.fan && 'Fan'].filter(Boolean).join(' · ')}</div>
         )}
       </div>
 

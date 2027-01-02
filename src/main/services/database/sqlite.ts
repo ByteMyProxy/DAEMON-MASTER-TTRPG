@@ -257,6 +257,9 @@ export class DatabaseService {
     if (currentVersion < 72) {
       this.migrateToV72();
     }
+    if (currentVersion < 73) {
+      this.migrateToV73();
+    }
   }
 
   private migrateToV14(): void {
@@ -1862,6 +1865,15 @@ export class DatabaseService {
         if (json.length <= MAX_CHARACTER_DATA_LENGTH) update.run(json, row.id); // else `readRoleRanks` derives it each time
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(72);
+    })();
+  }
+
+  /** #504: whether an NPC is a fan of the campaign's character (`src/shared/rules/charismaticImpact.ts`). */
+  private migrateToV73(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(npcs)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'fan')) this.db.exec('ALTER TABLE npcs ADD COLUMN fan INTEGER NOT NULL DEFAULT 0 CHECK(fan IN (0, 1))');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(73);
     })();
   }
 

@@ -13,6 +13,11 @@ import type { CharacterSkill } from '@shared/types/character';
 import { hasRoleCheck, ROLE_ABILITIES, roleOfAbility } from '@shared/types/character';
 import { withChipSkills } from '@shared/data/chipGear';
 import { chipTerm } from '@shared/data/skillChip';
+import { ImpactPicker } from '@/components/dice/ImpactPicker';
+import { followImpact, shownImpact, useImpactDvs } from '@/lib/impact';
+import { useCombatStore } from '@/state/combatStore';
+import { useNpcStore } from '@/state/npcStore';
+import { IMPACT_ERRORS, IMPACT_ROLE, impactLabel, impactResult, type ImpactRequest } from '@shared/rules/charismaticImpact';
 import { formatModifiers, modifierNote } from '@shared/dice/modifiers';
 import { getSkills } from '@shared/data/GameDataLoader';
 import { buildSkillCatalogMap, resolveCatalogSkill } from '@shared/rules/improvement';
@@ -76,6 +81,7 @@ function DiceTray() {
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(activeCampaign?.id);
   const [dv, setDv] = useState('');
+  const [impactOf, setImpactOf] = useState<ImpactRequest>({ act: 'win', audience: 'single' }); // #504
   const [label, setLabel] = useState('');
   const [lastRoll, setLastRoll] = useState<PlayerRollBlock | null>(null);
   const [sentToChat, setSentToChat] = useState(false);
@@ -118,6 +124,11 @@ function DiceTray() {
   // #652: a role ability is 1d10 + rank with no STAT; #494: only a check of the campaign's character takes Luck
   const isRole = statName === ROLE_STAT_SENTINEL;
   const abilityRole = isRole ? roleOfAbility(selectedSkillName) : undefined;
+  // #504: what Charismatic Impact is for; the audience gives the DV
+  const npcs = useNpcStore((s) => s.npcs);
+  const impact = abilityRole === IMPACT_ROLE && activeCampaign?.id ? shownImpact(impactOf, npcs) : undefined;
+  const impactDvs = useImpactDvs();
+  const inFight = useCombatStore((s) => s.encounter !== null);
   const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
   // #549: what the character's cyberware adds to the picked Skill
   const skillBonuses = serverStat ? bonusesFor(own?.skillBonuses ?? [], selectedSkillName) : [];
@@ -138,7 +149,7 @@ function DiceTray() {
     if (skillMode) {
       const statN = parseInt(stat, 10);
       const skillN = parseInt(skill, 10);
-      const dvText = dv.trim();
+      const dvText = impact && impactDvs ? '' : dv.trim();
       const dvN = dvText ? Number(dvText) : undefined;
       if (dvN !== undefined && !validDv(dvN)) { setError(DV_ERROR); return; }
 
@@ -147,7 +158,8 @@ function DiceTray() {
       const built = buildRequestTerms(picker.selected, picker.manual);
       if (!built.ok) { setError(built.error); return; }
 
-      const rollLabel = label.trim() || 'Skill Check';
+      const named = label.trim();
+      const rollLabel = impact && (!named || named === selectedSkillName) ? impactLabel(impact) : named || 'Skill Check';
 
       // #471: every check rolls on the server; a campaign check names its STAT (wound term, armor, Humanity).
       // #652: a role ability is 1d10 + rank with no STAT; the campaign still adds the wound term.
@@ -157,7 +169,7 @@ function DiceTray() {
       setLoading(true);
       try {
         const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(isRole
-          ? roleRollBody({ campaignId: activeCampaign?.id, role: abilityRole, rank: skillN, dv: dvN, terms: built.terms, involves: involvesToSend(open, ticked, undefined) })
+          ? roleRollBody({ campaignId: activeCampaign?.id, role: abilityRole, rank: skillN, dv: dvN, terms: built.terms, impact, involves: involvesToSend(open, ticked, undefined) })
           : diceTrayRollBody({
             campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
             skillName: selectedSkillName, cyberware: claimedNow(skillBonuses, claimed), involves: involvesToSend(open, ticked, undefined),
@@ -168,6 +180,7 @@ function DiceTray() {
         setLastBaseStat(baseStat ?? null);
         setLastRoll(block);
         addToHistory(block);
+        if (campaignId) followImpact(campaignId, resp.impact);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Roll failed');
       } finally {
@@ -345,14 +358,16 @@ function DiceTray() {
                   </div>
                 </div>
               )}
-              {/* Modifiers (#468) + DV always shown */}
+              {impact && <ImpactPicker value={impact} onChange={setImpactOf} dvs={impactDvs} npcs={npcs} disabled={loading} />}
+              {impact && inFight && <p className="text-danger text-xs">{IMPACT_ERRORS.IN_FIGHT}</p>}
+              {/* Modifiers (#468); the DV too, but for the one the audience gives */}
               <ModifierPicker state={picker} onChange={setPicker} />
               {chip && <div className="text-xs text-text-muted">{modifierNote([chip]).trim()}</div>}
               {serverStat && <DrugNotes effects={drugs} skill={selectedSkillName} stat={statName} />}
               <SkillBonusPicker bonuses={skillBonuses} claimed={claimed} onChange={setClaimed} disabled={loading} />
               <InjuryPicker open={open} ticked={ticked ?? involvedAtFirst(undefined)} onChange={(t) => setInvolved({ of: selectedSkillName, ticked: t })} disabled={loading} />
               <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={loading} />
-              <div className="grid grid-cols-2 gap-2">
+              {!(impact && impactDvs) && <div className="grid grid-cols-2 gap-2">
                 <div>
                   <div className="text-text-muted mb-0.5">DV (optional)</div>
                   <input
@@ -362,7 +377,7 @@ function DiceTray() {
                     className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
                   />
                 </div>
-              </div>
+              </div>}
             </div>
           ) : (
             /* Raw dice fields */
@@ -425,7 +440,7 @@ function DiceTray() {
           {/* Roll button */}
           <button
             onClick={() => void handleRoll()}
-            disabled={loading}
+            disabled={loading || (skillMode && impact !== undefined && inFight)}
             className="w-full py-1.5 border border-neon-green/50 text-neon-green hover:bg-neon-green/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {loading ? 'Rolling…' : skillMode ? 'Roll Skill Check' : sides === 100 ? 'Roll d100' : `Roll ${count}d${sides}`}
@@ -449,6 +464,7 @@ function DiceTray() {
                   vs DV {lastRoll.dv} — {lastRoll.hit ? 'HIT' : 'MISS'}
                 </div>
               )}
+              {lastRoll.impact && <div className="text-text-primary">{impactResult(lastRoll.impact, lastRoll.hit === true)}</div>}
               {lastRoll.crit && (
                 <div className="text-warning animate-pulse">
                   [CRITICAL{lastRoll.explodingD10 !== undefined ? ` +${lastRoll.explodingD10}` : ''}]

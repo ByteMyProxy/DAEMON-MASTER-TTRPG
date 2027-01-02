@@ -109,7 +109,7 @@ async function setup(
   const campaign = await campaignManager.create({ name: '[EXAMPLE] Derived', tone: 'gritty' });
   const state: WorldState = {
     character: {
-      name: 'V', role: 'Solo',
+      name: 'V', role: 'Media', role_ability_rank: 6,
       stats: { INT: 5, REF: 8, DEX: 6, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5, ...stats },
       hp, armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
       skills, death_save: 6, critical_injuries: [],
@@ -541,7 +541,7 @@ describe('combat-status (#470)', () => {
 
 describe('role-ability rolls (#652)', () => {
   const role = (campaignId: string, dice: number[]) =>
-    service.characterRoll(campaignId, { roleAbility: true, skill: 6, terms: [] }, seq(dice));
+    service.characterRoll(campaignId, { roleAbility: true, skill: 0, terms: [] }, seq(dice));
 
   it.each([
     ['unwounded', 40, 11, []],
@@ -569,12 +569,12 @@ describe('role-ability rolls (#652)', () => {
     expect(r.applied_modifiers.map(t => t.source)).toEqual(['wound', 'program']);
   });
 
-  it('no world-state character: a role roll has no wound term; a STAT roll is still refused', async () => {
+  it('without any character neither a role roll nor a STAT roll is possible (#504)', async () => {
     const id = await setup();
     const ws = JSON.parse(fs.readFileSync(wsPath(id), 'utf-8')) as WorldState;
     delete ws.character;
     await writeJsonAtomic(wsPath(id), ws, dir);
-    expect(await role(id, [5])).toMatchObject({ total: 11, applied_modifiers: [] });
+    expect((await rejection(role(id, [5]))).message).toBe(ENCOUNTER_ERRORS.NO_CHARACTER);
     expect((await rejection(service.characterRoll(id, { statName: 'REF', skill: 6, terms: [] }))).message)
       .toBe(ENCOUNTER_ERRORS.NO_CHARACTER);
   });
@@ -676,7 +676,8 @@ describe('combat reads working cyberware from the inventory (#317)', () => {
   async function wounded(linked = true): Promise<{ campaignId: string; characterId: string }> {
     const campaignId = await setup({}, [], { current: 10, max: 40 });
     const state = JSON.parse(fs.readFileSync(wsPath(campaignId), 'utf8')) as WorldState;
-    Object.assign(state.character!, { stabilized: true, cyberware: ['Cyberarm', 'Enhanced Antibodies'] });
+    state.character!.stabilized = true;
+    state.character!.cyberware = ['Cyberarm', 'Enhanced Antibodies'];
     await writeJsonAtomic(wsPath(campaignId), state, dir);
     return { campaignId, characterId: linked ? link(campaignId) : '' };
   }

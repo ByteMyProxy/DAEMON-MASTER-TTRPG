@@ -103,10 +103,10 @@ describe('#471: optional DV, server roll block, free-roll fill', () => {
 describe('roleRollBody (#652)', () => {
   const terms = [{ source: 'manual' as const, label: '[EXAMPLE] Help', value: 1 }];
 
-  it('rank only, never a STAT; campaign, DV and terms when present', () => {
+  it('the rank only without a campaign, never a STAT; campaign, DV and terms when present', () => {
     expect(roleRollBody({ campaignId: null, rank: 4, terms: [] })).toEqual({ role_ability: true, skill: 4 });
     expect(roleRollBody({ campaignId: 'c1', rank: 4, dv: 13, terms }))
-      .toEqual({ role_ability: true, skill: 4, campaign_id: 'c1', dv: 13, modifiers: terms });
+      .toEqual({ role_ability: true, campaign_id: 'c1', dv: 13, modifiers: terms });
     expect(Object.hasOwn(roleRollBody({ campaignId: 'c1', rank: 4, dv: 0, terms: [] }), 'dv')).toBe(false);
   });
 

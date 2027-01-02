@@ -105,7 +105,7 @@ describe('naming a chip', () => {
 
 describe('Skill Checks', () => {
   it('up to the level of the chip, for its Skill only', async () => {
-    const s = await scene(['Science (Tides)']);
+    const s = await scene(['Science (Tides)'], { role: 'Media' });
     expect(await s.roll({ skill_name: 'Science (Tides)' })).toEqual([term(LEVEL)]);
     expect(await s.roll({ skill_name: 'Science (Tides)', skill: 1 })).toEqual([term(LEVEL - 1)]);
     for (const body of [{ skill_name: 'Science (Tides)', skill: LEVEL }, { skill_name: 'Science (Tides)', skill: 7 }, { skill_name: 'Science (Stars)' }, {}]) {

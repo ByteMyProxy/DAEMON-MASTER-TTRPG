@@ -15,6 +15,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_ERRORS } from '../../shared/dice/modifiers.js';
 import type { RollModifier, ValidateRequestOptions } from '../../shared/dice/modifiers.js';
+import { IMPACT_ERRORS, readImpact } from '../../shared/rules/charismaticImpact.js';
 import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { AID_ERRORS, ATTACK_KINDS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
@@ -264,8 +265,8 @@ router.post('/facedown/over', async (req: Request, res: Response, next: NextFunc
 // `stat_name` is one of CPR_STATS; with them the server adds the wound term, reads the STAT itself (a client `stat` is
 // ignored) and applies the armor penalty / Humanity; without `campaign_id` the roll is the old free roll.
 // #471: `dv` is optional (absent -> no `success` in the answer) and `gm` terms are accepted here only (`allowGm`).
-// #652: `role_ability: true` is a role-ability check (Interface, Charismatic Impact, ...): 1d10 + rank (`skill`), no
-// STAT; with a campaign the server adds the wound term.
+// #652: `role_ability: true` is a role-ability check (Interface, Charismatic Impact, ...): 1d10 + rank, no STAT. With a campaign
+// the server reads the rank of the character (#504) and adds the wound term; without one `skill` is the rank.
 // #564: `interface_ability` (role ability of a campaign) also adds the Rezzed Boosters of the active run.
 // A client `program` term is refused everywhere.
 // #549: `skill_name` (with `stat_name`) adds the Skill bonuses of the character's cyberware; `cyberware` names the pieces
@@ -289,6 +290,11 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     // #503: whose ability it is, for somebody with several Roles; absent: the current one
     const role = Object.hasOwn(body, 'role') ? validateOneOf(body.role, CYBERPUNK_ROLES, 'role must be one of the ten Roles') : undefined;
     if (role !== undefined && !roleAbility) throw new ValidationError('role requires role_ability');
+    if (interfaceAbility !== undefined && role !== undefined && role !== 'Netrunner') throw new ValidationError('interface_ability is a Netrunner\'s');
+    // #504: what a Charismatic Impact check is for; the audience gives its DV
+    const impact = Object.hasOwn(body, 'impact') ? readImpact(body.impact) : undefined;
+    if (impact === null) throw new ValidationError(IMPACT_ERRORS.INVALID);
+    if (impact && (!roleAbility || !hasCampaign || interfaceAbility !== undefined || Object.hasOwn(body, 'opposed'))) throw new ValidationError(IMPACT_ERRORS.NOT_THIS_CHECK);
     if (hasStatName && !hasCampaign) throw new ValidationError('stat_name requires campaign_id');
     // A client `stat` never pairs with the server-derived terms (wound) of a campaign roll
     if (hasCampaign && !hasStatName && !roleAbility) throw new ValidationError('stat_name is required with campaign_id');
@@ -298,7 +304,8 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const campaignId = hasCampaign ? validateCampaignId(body.campaign_id) : undefined;
 
     const validStat = roleAbility ? 0 : statName === undefined ? validateStat(stat, 'stat') : undefined;
-    const validSkill = validateSkillLevel(skill, 'skill');
+    // #504: of a campaign's character the server reads the rank itself
+    const validSkill = roleAbility && hasCampaign ? 0 : validateSkillLevel(skill, 'skill');
     const validDv = Object.hasOwn(body, 'dv') ? validatePositiveNumber(dv, 'dv') : undefined;
     // #493: against a person their own roll takes the place of the DV
     const opposed = Object.hasOwn(body, 'opposed') ? readOpposed(body.opposed) : undefined;
@@ -314,7 +321,7 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
 
     if (campaignId !== undefined) {
       const rolled = await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility, role }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck, involves,
+        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility, role, impact }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck, involves,
       });
       if (luck > 0) await mirrorSheet(svc, campaignId);
       res.json(rolled);

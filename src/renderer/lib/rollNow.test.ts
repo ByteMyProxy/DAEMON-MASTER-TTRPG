@@ -147,10 +147,10 @@ describe('planRollNow (#471)', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"credibility"}'), MEDIA, MAP);
     expect(plan).toEqual({ kind: 'role', role: 'Media', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
     if (plan.kind !== 'role') throw new Error('expected role');
-    expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, role: 'Media', skill: 4, campaign_id: 'c1' });
+    expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, role: 'Media', campaign_id: 'c1' });
     const smoke = { source: 'gm' as const, label: '[EXAMPLE] Smoke', value: -2 };
     expect(rollNowBody({ ...plan, dv: 13, modifiers: [smoke] }, 'c1'))
-      .toEqual({ role_ability: true, role: 'Media', skill: 4, campaign_id: 'c1', dv: 13, modifiers: [smoke] });
+      .toEqual({ role_ability: true, role: 'Media', campaign_id: 'c1', dv: 13, modifiers: [smoke] });
     for (const [bad, error] of [
       [{ role_ability_rank: 11 }, ROLL_NOW_ERRORS.NO_ROLE_RANK], [{ role_ability_rank: 2.5 }, ROLL_NOW_ERRORS.NO_ROLE_RANK],
       [{ role_ability_rank: undefined }, ROLL_NOW_ERRORS.NO_ROLE_RANK], [{ role: '__proto__' }, ROLL_NOW_ERRORS.UNKNOWN_SKILL],
