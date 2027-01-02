@@ -196,6 +196,7 @@ import { drugLookup, drugTerms, FLASH_ERRORS, shiftStat, streetDrugEffects, type
 import { NO_CHIP_GEAR, type ChipGear } from '../../../shared/data/chipGear.js';
 import { attackBonusTerms, type AttackBonusView } from '../../../shared/data/attackBonus.js';
 import { NO_ATTACK_GEAR, type AttackGear } from '../../../shared/data/attackGear.js';
+import { awarenessTerm, awarenessView, isPerception } from '../../../shared/rules/combatAwareness.js';
 import { attackChipTerm, chipTerm } from '../../../shared/data/skillChip.js';
 import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { InventoryService } from '../inventory/InventoryService.js';
@@ -1648,7 +1649,7 @@ export class CombatService {
     const skill = attackSkillLevel(kind, arm.skill, own.skills);
     return {
       view, runBy: this.playerRow(campaignId)?.id, stat, skill, wound: own.wound, armorPenalty: own.armorPenalty,
-      chip: attackChipTerm(own.chips ?? [], kind, arm.skill, skill), painless: own.painless, grappled: own.grappled, injuries: own.injuries,
+      chip: attackChipTerm(own.chips ?? [], kind, arm.skill, skill), painless: own.painless, grappled: own.grappled, injuries: own.injuries, role: this.roleTerm(campaignId, 'precision'),
     };
   }
 
@@ -2723,9 +2724,17 @@ export class CombatService {
   }
 
   /** What the cyberware does to the character's own check with a Skill they have at `own` (#549, #550). */
-  private ownGear(campaignId: string, state: WorldState, skill: string, own: number, claimed?: readonly string[]): Pick<ModifierContext, 'cyberware' | 'drug' | 'chip' | 'painless'> {
+  private ownGear(campaignId: string, state: WorldState, skill: string, own: number, claimed?: readonly string[]): Pick<ModifierContext, 'cyberware' | 'drug' | 'chip' | 'painless' | 'role'> {
     const { chips, painless } = this.gearNow(campaignId, state);
-    return { cyberware: this.cyberwareTerms(campaignId, skill, claimed), drug: drugTerms(this.drugsNow(state), skill), chip: chipTerm(chips, skill, own), painless };
+    return { cyberware: this.cyberwareTerms(campaignId, skill, claimed), drug: drugTerms(this.drugsNow(state), skill), chip: chipTerm(chips, skill, own), painless, role: isPerception(skill) ? this.roleTerm(campaignId, 'detection') : undefined };
+  }
+
+  /** #505: what the Combat Awareness of the campaign's character adds. Rank and split are read from their row at every roll; the world state can lag behind. */
+  private roleTerm(campaignId: string, ability: 'initiative' | 'precision' | 'detection'): RollModifier | undefined {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
+    if (!row) return undefined;
+    const rows = this.gameDataService.getRoleAbilities();
+    return awarenessTerm(awarenessView(parseJsonObject(row.data), rows), rows, ability);
   }
 
   /** Its terms on the character's own check with a Skill. A bonus for certain checks only counts when `claimed` names its piece. */
@@ -3318,6 +3327,7 @@ export class CombatService {
             skill,
             chip: req.move ? chipTerm(chips, formSkill(req.move.id), skill) : attackChipTerm(chips, attackKind, weaponSkill, skill),
             painless,
+            role: this.roleTerm(campaignId, 'precision'),
             attackGear: this.gearTerms(campaignId, weaponRow?.bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance, mode: burst ? 'autofire' : 'single' }),
             wound: playerAttack.wound,
             injuries: playerAttack.injuries,
@@ -3781,7 +3791,7 @@ export class CombatService {
     return { weapon, own, range, side: {
       view, quality: weapon.quality, stat: CombatService.statOrThrow(statName === 'REF' ? ref : dex), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], attackKind, weapon.skill, skill), painless, grappled, injuries,
       hurtHand: own ? weapon.hurtHand : this.typedHurtHand(campaignId, state, view, req),
-      attackGear: this.gearTerms(campaignId, own?.bonuses, fitted),
+      attackGear: this.gearTerms(campaignId, own?.bonuses, fitted), role: this.roleTerm(campaignId, 'precision'),
     } };
   }
 
@@ -5624,7 +5634,7 @@ export class CombatService {
       armorPenalty: playerArmorPenalty, ...this.statShifts(state),
     });
     const speedware = this.speedwareNow(campaignId, state);
-    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty, playerLuck: luck, playerSpeedware: speedwareTerm(speedware) }));
+    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty, playerLuck: luck, playerSpeedware: speedwareTerm(speedware), playerRole: this.roleTerm(campaignId, 'initiative') }));
     return state.character ? this.getEncounterView(campaignId) : view;
   }
 

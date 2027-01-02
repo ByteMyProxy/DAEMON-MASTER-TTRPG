@@ -17,6 +17,8 @@ import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copyRecovery } from '../../../shared/rules/therapy.js';
 import { copyLiving, followRank, readLiving, startingLiving } from '../../../shared/rules/living.js';
 import { copyRoleRanks, currentRank, editedRanks, needsStartRank, readRoleRanks, ROLE_RANK_ERRORS, START_RANK, storeRoleRanks, withRank } from '../../../shared/rules/roleRanks.js';
+import { AWARENESS_ERRORS, awarenessCosts, awarenessView, copyAwareness, isStored, readSplit, type AwarenessView } from '../../../shared/rules/combatAwareness.js';
+import type { RoleAbilityRow } from '../../../shared/types/gamedata.js';
 import { withoutMonths } from '../../../shared/rules/settlement.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
@@ -25,7 +27,7 @@ const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as 
 /** What a sheet save cannot change: the purchases, how it was created (#484, #482, #486) and its patron (#483). */
 const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron', 'kit_choices'] as const;
 /** #487: the sheet areas are written only by `updateSheet` and the Death Save is derived; the character PUT keeps the stored values like the creation fields. */
-const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled', 'family_gift', 'living', 'dead', 'unconscious'] as const;
+const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled', 'family_gift', 'living', 'dead', 'unconscious', 'combat_awareness'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -119,6 +121,8 @@ export class CharacterManager {
     // #501: a new character has as many single gains as its starting rank (FAQ p.2); a copy keeps its own
     if (seedMoney === 'catalog') delete input.data.role_ranks;
     copyRoleRanks(input.data, input.data);
+    if (seedMoney === 'catalog') delete input.data.combat_awareness; // #505: a copy keeps its own
+    copyAwareness(input.data, input.data);
     if (seedMoney === 'catalog') {
       const rows = this.inventoryService.economy();
       input.data.living = followRank(startingLiving(input.data.role, rows), input.data, rows);
@@ -331,6 +335,28 @@ export class CharacterManager {
       this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
         .run(serialized(data), new Date().toISOString(), id);
       return { campaignId: row.campaign_id };
+    })();
+  }
+
+  /**
+   * #505: how a Solo splits the points of Combat Awareness (Core PDF p.147). Everything is checked on the row as it is now; `campaignId` is
+   * the one the caller asked for, and the row has to be in it still. Synchronous, for the caller's own transaction.
+   */
+  setAwareness(id: string, campaignId: string | null, raw: unknown, rows: readonly RoleAbilityRow[]): AwarenessView {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ? AND campaign_id IS ?').get(id, campaignId) as { data: string } | undefined;
+      const data = row && parseJsonObject(row.data) as CyberpunkCharacter | null;
+      if (!data) throw new NotFoundError('Character');
+      const view = awarenessView(data, rows);
+      if (!view) throw new ValidationError(AWARENESS_ERRORS.NOT_A_SOLO);
+      const costs = awarenessCosts(rows);
+      if (!costs || view.rank === 0) throw new ConflictError(view.problem ?? AWARENESS_ERRORS.NO_TABLE);
+      const split = readSplit(raw, costs, view.rank);
+      if (typeof split === 'string') throw new ValidationError(split);
+      if (isStored(data, split)) throw new ConflictError(AWARENESS_ERRORS.SAME);
+      data.combat_awareness = split;
+      this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?').run(serialized(data), new Date().toISOString(), id);
+      return awarenessView(data, rows)!;
     })();
   }
 

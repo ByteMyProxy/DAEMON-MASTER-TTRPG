@@ -18,7 +18,7 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { AUDIENCES, CORE_SLUG, ENCOUNTER_TABLES, TEAM_MEMBER_STATS, tableOf, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import { AUDIENCES, AWARENESS_ABILITIES, CORE_SLUG, ENCOUNTER_TABLES, TEAM_MEMBER_STATS, tableOf, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry, NpcStatBlockRow, EncounterRow } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { NET_RATINGS } from '../../shared/types/netrun.js';
@@ -618,7 +618,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 43;  // 43: #504 the DVs of Charismatic Impact; 42: #502 Role Ability tables; 41: #592 the Family Motorpool and the vehicle upgrades; 40: #591 what ramming does; 39: #588 what repairing a vehicle takes; 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 44;  // 44: #505 what Combat Awareness costs; 43: #504 the DVs of Charismatic Impact; 42: #502 Role Ability tables; 41: #592 the Family Motorpool and the vehicle upgrades; 40: #591 what ramming does; 39: #588 what repairing a vehicle takes; 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1689,7 +1689,7 @@ const NPC_STAT_BLOCK_SCHEMA = {
   additionalProperties: false,
 };
 
-// #502: Role Ability tables (Core Rulebook PDF p.145, p.156-162). Same bounds as CATALOG_VALIDATORS['role-abilities'], which `passesSchema` also runs
+// #502: Role Ability tables (Core Rulebook PDF p.145, p.147, p.156-162). Same bounds as CATALOG_VALIDATORS['role-abilities'], which `passesSchema` also runs
 // (ranks in order, a Role's rank only with the Role).
 const abilityNames = { type: 'array', minItems: 1, maxItems: ROLE_ABILITY_LIMITS.list, items: blockText(ROLE_ABILITY_LIMITS.entry) };
 const abilityRanks = { from: blockInt(1, ROLE_ABILITY_LIMITS.rank), to: blockInt(1, ROLE_ABILITY_LIMITS.rank) };
@@ -1730,6 +1730,8 @@ const ROLE_ABILITY_SCHEMA = {
     }),
     abilitySchema('impact', { audience: { type: 'string', enum: AUDIENCES.filter((a) => a !== 'small') }, dv: blockInt(1, ROLE_ABILITY_LIMITS.dv) }, {}),
     abilitySchema('impact', { audience: { const: 'small' }, dv: blockInt(1, ROLE_ABILITY_LIMITS.dv), up_to: blockInt(1, ROLE_ABILITY_LIMITS.people) }, {}),
+    // the guard also says that all steps together fit the highest rank
+    abilitySchema('awareness', { ability: { type: 'string', enum: [...AWARENESS_ABILITIES] }, cost: blockInt(1, ROLE_ABILITY_LIMITS.rank) }, { max: blockInt(1, ROLE_ABILITY_LIMITS.rank) }),
   ],
 };
 

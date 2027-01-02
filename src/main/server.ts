@@ -821,6 +821,7 @@ app.post('/api/inventory/:characterId/programs/:inventoryId/install', writeRateL
 app.post('/api/inventory/:characterId/programs/:inventoryId/uninstall', writeRateLimit);
 app.post('/api/inventory/:characterId/humanity/therapy', writeRateLimit);
 app.post('/api/inventory/:characterId/bodysculpt', writeRateLimit);
+app.put('/api/inventory/:characterId/combat-awareness', writeRateLimit); // #505
 app.put('/api/inventory/:characterId/lifestyle', writeRateLimit);
 app.post('/api/inventory/:characterId/home', writeRateLimit);
 app.put('/api/inventory/:characterId/trauma-team', writeRateLimit);

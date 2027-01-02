@@ -723,7 +723,11 @@ export interface OperatorRankRow {
 export const AUDIENCES = ['single', 'small', 'huge'] as const;
 export type Audience = typeof AUDIENCES[number];
 export interface ImpactRow { name: string; kind: 'impact'; audience: Audience; dv: number; up_to?: number; source?: string }
-export type RoleAbilityRow = TeamMemberRow | BackupRow | OperatorRankRow | ImpactRow;
+/** #505: one ability of a Solo's Combat Awareness (PDF p.147): each step costs `cost` points of the rank and is worth 1; `max`: how many steps there are. */
+export const AWARENESS_ABILITIES = ['deflection', 'fumble', 'initiative', 'precision', 'weakness', 'detection'] as const;
+export type AwarenessAbility = typeof AWARENESS_ABILITIES[number];
+export interface AwarenessRow { name: string; kind: 'awareness'; ability: AwarenessAbility; cost: number; max?: number; source?: string }
+export type RoleAbilityRow = TeamMemberRow | BackupRow | OperatorRankRow | ImpactRow | AwarenessRow;
 
 /** #591: `dodge_dv`: of somebody on foot; `injury`: the name of the Critical Injury everybody in the crash suffers. */
 export interface RamHazardRow { name: string; kind: 'ram'; dice: string; dodge_dv: number; injury: string; source?: string }
@@ -777,7 +781,7 @@ export const WHOLE_TABLE_CATEGORIES: ReadonlySet<CatalogCategory> = new Set<Cata
 export function tableOf(category: CatalogCategory, row: unknown): string | undefined {
   if (!WHOLE_TABLE_CATEGORIES.has(category) || typeof row !== 'object' || row === null) return undefined;
   const { table, kind } = row as Record<string, unknown>;
-  if (category === 'role-abilities') return kind === 'backup' || kind === 'operator' || kind === 'impact' ? kind : undefined;
+  if (category === 'role-abilities') return kind === 'backup' || kind === 'operator' || kind === 'impact' || kind === 'awareness' ? kind : undefined;
   return typeof table === 'string' ? table : undefined;
 }
 
@@ -885,6 +889,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'role-abilities') {
     if (item.kind === 'team-member') return typeof item.name === 'string' ? `team-member|${meaningNameKey(item.name)}` : undefined;
     if (item.kind === 'impact') return typeof item.audience === 'string' ? `impact|${item.audience}` : undefined;
+    if (item.kind === 'awareness') return typeof item.ability === 'string' ? `awareness|${item.ability}` : undefined;
     return typeof item.kind === 'string' && isKeyPart(item.from) ? `${item.kind}|${item.from}` : undefined;
   }
   if (category === 'encounters') return typeof item.table === 'string' && isKeyPart(item.from) ? `${item.table}|${item.from}` : undefined;

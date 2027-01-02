@@ -67,7 +67,7 @@ import type { RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import { MODIFIER_PROVIDERS, buildAppliedModifiers, checkedProviderTerm } from '../rolls/modifierPipeline.js';
-import type { ModifierRegistry } from '../rolls/modifierPipeline.js';
+import type { ModifierContext, ModifierRegistry } from '../rolls/modifierPipeline.js';
 import { validateNewCombatant, validatePatchCombatant } from '../../../shared/schemas/encounter.js';
 import type { CombatantInput } from '../../../shared/schemas/encounter.js';
 import type { ArmorSpChange, CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons, ShieldInterposeResult, ShieldView } from '../../../shared/types/combat.js';
@@ -455,6 +455,8 @@ export interface InitiativeInput {
   playerLuck?: number;
   /** #548: what the character's Speedware adds now. */
   playerSpeedware?: RollModifier;
+  /** #505: likewise their Combat Awareness. */
+  playerRole?: RollModifier;
 }
 
 /** #590: what the tracker can change of a vehicle. */
@@ -1802,7 +1804,7 @@ export class EncounterService {
       rows.forEach((row, i) => this.rollOne(
         state, row, refs[i] as number, row.kind === 'player' ? playerTerms : [], rng, registry,
         row.kind === 'player' ? input.playerArmorPenalty : readArmorPenalty(row.armor_penalty),
-        row.kind === 'player' ? input.playerSpeedware : undefined,
+        row.kind === 'player' ? { speedware: input.playerSpeedware, role: input.playerRole } : {},
       ));
       this.settleAndWrite(state, (id) => {
         const v = this.views(state).find((x) => x.id === id);
@@ -2030,9 +2032,9 @@ export class EncounterService {
   /** Roll one row's Initiative and write it (scoped by encounter id). Bounds are checked before the UPDATE. */
   private rollOne(
     state: TurnState, row: CombatantRow, ref: number, terms: readonly RollModifier[], rng: RngFn, registry: ModifierRegistry,
-    armorPenalty?: number, speedware?: RollModifier,
+    armorPenalty?: number, own: Pick<ModifierContext, 'speedware' | 'role'> = {},
   ): void {
-    const applied = buildAppliedModifiers('initiative', { combatant: toView(row), speedware }, terms, registry);
+    const applied = buildAppliedModifiers('initiative', { combatant: toView(row), ...own }, terms, registry);
     const pool = rollPool(ref, 0, sumModifiers(applied), rng);
     if (!isInitiativeValue(pool.total)) throw new Error(INITIATIVE_OUT_OF_RANGE);
     const record: InitiativeRoll = { ref, d10: pool.d10Roll, applied_modifiers: applied, tie_breaks: [] };

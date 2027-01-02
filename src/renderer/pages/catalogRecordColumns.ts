@@ -123,9 +123,9 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
   ]],
   ['role-abilities', [
     { header: 'Name', field: 'name', tone: 'name' },
-    { header: 'Kind', field: 'kind', tone: 'text', text: rec => (rec.kind === 'team-member' ? 'Team Member' : rec.kind === 'backup' ? 'Backup' : rec.kind === 'impact' ? 'Charismatic Impact' : 'Operator') },
+    { header: 'Kind', field: 'kind', tone: 'text', text: rec => (rec.kind === 'team-member' ? 'Team Member' : rec.kind === 'backup' ? 'Backup' : rec.kind === 'impact' ? 'Charismatic Impact' : rec.kind === 'awareness' ? 'Combat Awareness' : 'Operator') },
     { header: 'Ranks', field: 'from', tone: 'mono', text: rec => (typeof rec.from !== 'number' ? EMPTY : rec.from === rec.to ? String(rec.from) : `${rec.from}-${String(rec.to)}`) },
-    { header: 'Notes', field: 'text', tone: 'text', text: rec => (rec.kind === 'backup' ? `${rec.count} with Combat Number ${rec.combat_number}, SP ${rec.sp}, HP ${rec.hp}` : rec.kind === 'impact' ? `DV ${rec.dv}${rec.up_to ? `, up to ${rec.up_to} people` : ''}` : cellText(rec.kind === 'operator' ? rec.haggle : rec.job)) },
+    { header: 'Notes', field: 'text', tone: 'text', text: rec => (rec.kind === 'backup' ? `${rec.count} with Combat Number ${rec.combat_number}, SP ${rec.sp}, HP ${rec.hp}` : rec.kind === 'impact' ? `DV ${rec.dv}${rec.up_to ? `, up to ${rec.up_to} people` : ''}` : rec.kind === 'awareness' ? `${rec.cost} ${rec.cost === 1 ? 'point' : 'points'} a step${rec.max ? `, at most ${rec.max}` : ''}` : cellText(rec.kind === 'operator' ? rec.haggle : rec.job)) },
   ]],
   ['vehicles', [
     { header: 'Name', field: 'name', tone: 'name' },

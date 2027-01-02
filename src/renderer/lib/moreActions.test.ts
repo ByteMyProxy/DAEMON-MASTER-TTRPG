@@ -43,6 +43,14 @@ describe('moreCards', () => {
     expect(moreCards(actor, facts({ defenses: { count: 2, due: true } })).at(-1)!.info).toBe('2 in play: see to them');
   });
 
+  it('Combat Awareness of a Solo only, and with a rank (#505)', () => {
+    const view = { rank: 5, split: {}, spent: 2 };
+    expect(problems(YOU, facts())).not.toHaveProperty('awareness');
+    expect(problems(row('npc'), facts({ awareness: view }))).not.toHaveProperty('awareness');
+    expect(moreCards(YOU, facts({ awareness: view })).find((c) => c.key === 'awareness')).toMatchObject({ info: '2 of 5 points used', problem: undefined });
+    expect(problems(YOU, facts({ awareness: { rank: 0, split: {}, spent: 0 } })).awareness).toBe('No rank set');
+  });
+
   it.each([
     ['held by somebody', { ...YOU, grapple: { role: 'defender', other: 'npc' } }, facts(), 'grapple', 'Held: Grab to break free'],
     ['Initiative is rolled', YOU, facts({}, {}, { round: 1 }), 'ambush', 'Before Initiative only'],

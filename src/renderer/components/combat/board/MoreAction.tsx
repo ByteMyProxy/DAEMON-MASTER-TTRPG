@@ -31,6 +31,7 @@ import { SpecialMoveAction } from './SpecialMoveAction';
 import { StreetDrugAction } from './StreetDrugAction';
 import { StasisAction } from './StasisAction';
 import { TraumaTeamAction } from './TraumaTeamAction';
+import { AwarenessAction } from './AwarenessAction';
 
 /** What every action besides an attack gets from "Your Action" (#786). */
 export interface MoreProps {
@@ -78,6 +79,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'jam': return <ClearJamAction {...props} />;
     case 'ambush': return <AmbushAction {...props} />;
     case 'facedown': return <FacedownAction {...props} />;
+    case 'awareness': return <AwarenessAction {...props} />;
     case 'speedware': return <SpeedwareAction {...props} />;
     case 'get_up': return <GetUpAction {...props} />;
     case 'vehicle': return <VehicleAction key={props.actor.id} {...props} />;
@@ -95,7 +97,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
   }
 }
 
-const Bar = ({ label, why, busy, onClick }: { label: string; why: string; busy: boolean; onClick: () => void }) => (
+export const Bar = ({ label, why, busy, onClick }: { label: string; why: string; busy: boolean; onClick: () => void }) => (
   <ActionBar><GoButton label={label} why={why} busy={busy} onClick={onClick} /></ActionBar>
 );
 

@@ -43,6 +43,8 @@ export interface ModifierContext {
   drug?: readonly RollModifier[];
   /** A working Pain Editor (#550) or a street drug (#612): Seriously Wounded costs nothing. */
   painless?: boolean;
+  /** What a Role Ability of the character adds (#505), read by the caller for this very roll. */
+  role?: RollModifier;
   /** #526: the roller's side of a Grapple, where `combatant` is not their own row. */
   grappled?: GrappleView['role'];
   /** #626: the roll is for an Action against somebody the roller lost a Facedown to. Only the caller knows whom it is against. */
@@ -89,6 +91,9 @@ export const cyberwareSkillProvider: ModifierProvider = (ctx) => [...(ctx.cyberw
 /** Street drugs (#612, Core Rulebook PDF p.228-230): like cyberware on the character's own Skill Checks only. */
 export const drugProvider: ModifierProvider = (ctx) => [...(ctx.drug ?? [])];
 
+/** Combat Awareness (#505, Core Rulebook PDF p.147): the character's own Initiative, attacks and Perception Checks. */
+export const roleProvider: ModifierProvider = (ctx) => (ctx.role ? [ctx.role] : []);
+
 /** Skill Chip (#550, Core Rulebook PDF p.361): the character's own checks with that Skill, attacks and Evasion included. */
 export const chipProvider: ModifierProvider = (ctx) => (ctx.chip ? [ctx.chip] : []);
 
@@ -114,10 +119,10 @@ const injuryProvider = (kind: InjuredRoll['kind']): ModifierProvider => (ctx) =>
 };
 
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider, injuryProvider('attack')]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, roleProvider, grappleProvider, fearProvider, injuryProvider('attack')]),
   defense: Object.freeze([woundProvider, chipProvider, grappleProvider, injuryProvider('defense')]),
-  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, drugProvider, chipProvider, grappleProvider, fearProvider, injuryProvider('skill_check')]),
-  initiative: Object.freeze([speedwareProvider]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, drugProvider, chipProvider, roleProvider, grappleProvider, fearProvider, injuryProvider('skill_check')]),
+  initiative: Object.freeze([speedwareProvider, roleProvider]),
 });
 
 /**

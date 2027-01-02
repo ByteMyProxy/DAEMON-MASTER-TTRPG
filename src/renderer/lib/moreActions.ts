@@ -7,17 +7,20 @@ import { trailProblem } from '@shared/combat/spikeStrip';
 import { boardProblem, isBoosted, isWreck, vehicleKey, vehicleOf, VEHICLE_TARGET_ERRORS } from '@shared/combat/vehicleTarget';
 import { startProblem } from '@shared/data/vehicleState';
 import { speedwareReady } from '@shared/data/speedware';
+import type { AwarenessView } from '@shared/rules/combatAwareness';
 import { readLiving } from '@shared/rules/living';
 import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'ram' | 'nos' | 'spikes' | 'board' | 'run';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'ram' | 'nos' | 'spikes' | 'board' | 'run' | 'awareness';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
 export interface MoreFacts {
   /** #540: the actor is a Medtech, who alone operates stasis gear. */
   medtech?: boolean;
+  /** #505: the Combat Awareness of the player's character, if a Solo. */
+  awareness?: AwarenessView | null;
   /** #542: the Trauma Team coverage of the player's character. */
   coverage?: TraumaTier;
   encounter: EncounterView;
@@ -164,6 +167,7 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   if (!defense) add('fire', 'Put out fire', actor.burning !== null ? `${actor.burning} HP each Turn` : 'Your cyberdeck', actor.hot_zone ? 'Not in a hot zone' : burning ? undefined : 'Not on fire');
   const speed = player ? status?.speedware : null;
   if (speed && speed.kind === 'activated') add('speedware', 'Speedware', `${speed.name}, +${speed.bonus}`, speedwareReady(speed) ? undefined : speed.active ? 'Active' : `Cooling down: ${speed.cooldown_hours} h`);
+  if (player && facts.awareness) add('awareness', 'Combat Awareness', `${facts.awareness.spent} of ${facts.awareness.rank} points used`, facts.awareness.rank === 0 ? 'No rank set' : undefined);
   if (!defense) add('ambush', 'Ambush', 'Stealth against Perception', rolled ? 'Before Initiative only' : encounter.ambush ? 'Rolled already' : undefined);
   if (player) { // #626: no Action, and no weapon
     const facing = encounter.combatants.some((c) => c.kind === 'npc' && c.defense_spot === null && !c.defeated && !c.unconscious);

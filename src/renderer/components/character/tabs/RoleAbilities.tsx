@@ -6,6 +6,9 @@ import { roleIpCost, roleIpCostOrNull } from '@shared/rules/improvement';
 import { MAX_RANK, needsStartRank, newRoleProblem, readRoleRanks, type RoleRank } from '@shared/rules/roleRanks';
 import { CYBERPUNK_ROLES, ROLE_ABILITIES, roleAbilityName, type CyberpunkCharacter, type CyberpunkRole } from '@shared/types/character';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
+import { AWARENESS_ROLE } from '@shared/rules/combatAwareness';
+import { CombatAwareness } from '../CombatAwareness';
+import { useGmControlledSheet } from '../GmControl';
 import { StartRank } from '../StartRank';
 
 interface RoleAbilitiesProps {
@@ -22,6 +25,7 @@ const BUTTON = 'text-[10px] px-1.5 py-0.5 border border-[#00f0ff]/40 text-[#00f0
 export function RoleAbilities({ character, characterId, campaignId, onSaved }: RoleAbilitiesProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const controlled = useGmControlledSheet();
   const ranks = readRoleRanks(character);
   const ip = character.ip ?? 0;
   const ability = roleAbilityName(character.role);
@@ -84,6 +88,7 @@ export function RoleAbilities({ character, characterId, campaignId, onSaved }: R
                 {Array.from({ length: MAX_RANK }, (_, n) => <div key={n} className="flex-1 h-1" style={{ backgroundColor: n < rank ? '#00f0ff' : '#1a2030' }} />)}
               </div>
               {ranks.length > 1 && i === 0 && <p className="text-[10px] text-text-muted">The Role the Street sees.</p>}
+              {r.role === AWARENESS_ROLE && <CombatAwareness key={characterId} character={character} characterId={characterId} campaignId={campaignId} disabled={controlled} onSaved={onSaved} />}
               {needsStartRank(ranks) && <StartRank rank={rank} characterId={characterId} onSaved={onSaved} />}
             </div>
           </ScanPanel>

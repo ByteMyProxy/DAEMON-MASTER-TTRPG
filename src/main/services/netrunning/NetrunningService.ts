@@ -3902,13 +3902,13 @@ ${table}`;
    * An Action of the character that only changes the inventory, in or out of a run: loading or unloading a built-in gun (#553, Core PDF
    * p.170), picking something up (#521, p.127), a shield in or out of the hand (#525). `act` is told whether anybody counts Actions now, and where (`actionScope`). None when `act` is refused, or when `needed` says it is none after all.
    */
-  async ownAction<T>(campaignId: string, act: (actionsCount: boolean, scope: string | null, state: WorldState) => T, log: string, needed: () => boolean = () => true): Promise<T> {
+  async ownAction<T>(campaignId: string, act: (actionsCount: boolean, scope: string | null, state: WorldState) => T, log: string, needed: (state: WorldState) => boolean = () => true): Promise<T> {
     await this.validateCampaign(campaignId);
     let answer: { result: T } | undefined;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (stored) => this.db.getDatabase().transaction(() => {
-        const counts = needed();
+        const counts = needed(stored);
         const state = { ...stored, ...(counts ? this.takeOwnMeatAction(campaignId, stored) : {}) };
         const scope = this.combatService.actionScope(campaignId, state);
         answer = { result: act(scope !== null, scope, state) };

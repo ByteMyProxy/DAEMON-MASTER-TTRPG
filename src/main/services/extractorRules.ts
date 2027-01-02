@@ -88,8 +88,8 @@ const HAZARDS_HEADING_RE = /^#{1,6}[ \t]{1,3}[^\w\n]{0,10}(?:Being[ \t]{1,3}on[ 
 const STAT_BLOCKS_HEADING_RE = /^(?:#{1,6}[ \t]{1,3})?M[ \t]?ooks[ \t]{1,3}and[ \t]{1,3}grunts\b/i;
 /** #637 document evidence: the heading of a street encounter table (Core PDF p.418-423), in odd capitals. Anchored, bounded. */
 const ENCOUNTERS_HEADING_RE = /^#{1,6}[ \t]{1,3}(?:daytime|evening|midnight)[ \t]{1,3}encounters[ \t]{1,3}in\b/i;
-/** #502 document evidence: the heading of Teamwork, Backup or Operator (Core PDF p.153-160), in odd capitals. Anchored, bounded. */
-const ROLE_ABILITIES_HEADING_RE = /^#{1,6}[ \t]{1,3}[^\w\n]{0,10}(?:Teamwork|Backup|Operator)[ \t]{1,3}\([A-Za-z]{3,10}[ \t]{1,3}Role[ \t]{1,3}Ability\)/i;
+/** #502 document evidence: the heading of a Role Ability that is read (Core PDF p.145-160), in odd capitals. Anchored, bounded. */
+const ROLE_ABILITIES_HEADING_RE = /^#{1,6}[ \t]{1,3}[^\w\n]{0,10}(?:Teamwork|Backup|Operator|Charismatic[ \t]{1,3}Impact|Combat[ \t]{1,3}Awareness)[ \t]{1,3}\([A-Za-z]{3,10}[ \t]{1,3}Role[ \t]{1,3}Ability\)/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
 const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));

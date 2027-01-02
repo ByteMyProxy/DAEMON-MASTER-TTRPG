@@ -38,6 +38,7 @@ import { BEAT_LIMITS, readStoredChart } from '../../shared/rules/beatChart.js';
 import { currentLuck } from '../../shared/rules/luck.js';
 import { npcRoleForGM } from '../../shared/data/npcRole.js';
 import { rolesForGM } from '../../shared/rules/roleRanks.js';
+import { awarenessForGM } from '../../shared/rules/combatAwareness.js';
 import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
@@ -223,7 +224,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury', 'drug']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury', 'drug', 'role']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
@@ -669,6 +670,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...rolesForGM(character), // #501, #503: every Role, and what the GM can ask a check of
         role_ranks: undefined,
         charismatic_impact: impact, // #504
+        combat_awareness: inventoryCharId ? awarenessForGM(character, svc.gameDataService.getRoleAbilities()) : undefined, // #505: as it counts now
         // #317: the list as bought at creation; with a character row [WORLD STATE].inventory says what is in the body and works
         // #522: likewise a weapon's rounds, which are in its `magazine` there
         ...(inventoryCharId ? {

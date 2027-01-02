@@ -9,7 +9,7 @@ import type { SituationalModifier } from '../types/gamedata.js';
 import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, FEAR_PENALTY, INJURY_TERMS, WOUND_ACTION_PENALTY } from '../combat/rules.js';
 import { GRAPPLE_PENALTY } from '../combat/grapple.js';
 
-export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware' | 'gear' | 'grapple' | 'fear' | 'injury' | 'drug';
+export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware' | 'gear' | 'grapple' | 'fear' | 'injury' | 'drug' | 'role';
 
 export interface RollModifier {
   source: ModifierSource;
@@ -20,10 +20,10 @@ export interface RollModifier {
 }
 
 /**
- * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494), `cyberware` (#548), `gear` (#608), `grapple` (#526), `fear` (#626), `injury` (#532) and `drug` (#612) are server-derived:
+ * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494), `cyberware` (#548), `gear` (#608), `grapple` (#526), `fear` (#626), `injury` (#532), `drug` (#612) and `role` (a Role Ability, #505) are server-derived:
  * `validateRequestModifiers` refuses them, and in a client-built chat roll context they are display-only claims.
  */
-export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury', 'drug']);
+export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware', 'gear', 'grapple', 'fear', 'injury', 'drug', 'role']);
 
 const REQUEST_COUNT = 12;
 const REQUEST_SUM = Object.freeze([-20, 20] as const);
@@ -33,15 +33,15 @@ const REQUEST_SUM = Object.freeze([-20, 20] as const);
  * server-built applied list (`applied_modifiers`, a PLAYER_ROLL fence, a chat roll context) is read under the applied
  * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4 + a Grapple -2, #526, + a lost Facedown -2, #626; Excellent +1,
  * a Booster stack of up to two `program` terms, #564, a Luck spend of up to two, #494,
- * up to six Critical Injuries, #532, up to three `drug` terms either way, #612,
+ * up to six Critical Injuries, #532, up to three `drug` terms either way, #612, one `role` term, #505,
  * up to three `cyberware` terms and a Skill Chip on a skill check, #549, #550, or on an attack, #551; one on Initiative, #548).
  */
 /** #612: what street drugs and addictions may add to one check. */
 const DRUG_TERMS = 3;
 const TERM_MAX = 10;
-const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware', 'cyberware', 'cyberware', 'cyberware', 'grapple', 'fear', ...Array<ModifierSource>(DRUG_TERMS).fill('drug'), ...Array<ModifierSource>(INJURY_TERMS).fill('injury')]);
+const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware', 'cyberware', 'cyberware', 'cyberware', 'grapple', 'fear', 'role', ...Array<ModifierSource>(DRUG_TERMS).fill('drug'), ...Array<ModifierSource>(INJURY_TERMS).fill('injury')]);
 const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal) + GRAPPLE_PENALTY + FEAR_PENALTY - (INJURY_TERMS + DRUG_TERMS) * TERM_MAX;
-const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + (8 + DRUG_TERMS) * TERM_MAX;
+const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + (9 + DRUG_TERMS) * TERM_MAX;
 
 export const MODIFIER_LIMITS = Object.freeze({
   count: REQUEST_COUNT,

@@ -10,7 +10,7 @@ import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { SYN_HAZARDS, SYN_ROLE_ABILITIES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { CATALOG_VALIDATORS, ROLE_ABILITY_LIMITS as L } from '../../shared/data/catalogGuards.js';
-import { CATALOG_CATEGORIES, type BackupRow, type OperatorRankRow, type RoleAbilityRow, type TeamMemberRow } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, precedenceKey, type BackupRow, type OperatorRankRow, type RoleAbilityRow, type TeamMemberRow } from '../../shared/types/gamedata.js';
 import { bookFiles } from './__fixtures__/bookFiles.js';
 
 const CAT = 'role-abilities';
@@ -53,7 +53,18 @@ const OPERATOR = [
 ].join('\n\n');
 /** #504: the one sentence of Charismatic Impact, with other numbers than the book's. */
 const IMPACT = 'Ashore, you can wave at people (unless they look away) by rolling Charismatic Impact + 1d10 vs. a DV7 for a Single Passenger, DV11 for a Small Group of up to 4, or DV16 for a Huge Group.';
-const BOOK = ['## Charismatic imPACt (rockerboy Role Ability)', IMPACT, '## Teamwork (exeC Role Ability)', ...['GARDENER', 'Lamp LighteR', 'Cook', 'Porter', 'Piper'].map((n) => MEMBER(n)), '## Backup (lawman Role Ability)', BACKUP, '## Operator (FixeR Role Ability)', OPERATOR, '## The End'].join('\n\n');
+/** Invented costs. The example box in front of the heading names abilities too. */
+const SOLO = [
+  '## Combat awareness in acTion', 'Her points:', '-  Damage Deflection 1 (9 points)', '## ▶ Damage Deflection', 'For 1 points, decrease the first damage you take this Round by 9.',
+  '## Combat Awareness (solo Role Ability)', 'When the bell rings, a Solo may divide their points.',
+  '## ▶ Damage Deflection', 'Roll with it.', '-  For 5 points, decrease the first damage you take this Round by 1.\n-  For 10 points, decrease the first damage you take this Round by 2.',
+  '## ▶ Fumble Recovery', 'You recover. For 3 points, you ignore critical failures (1s) you roll while attacking.',
+  '## ▶ initiAtive Reaction', 'You are quick. Each point adds a +1 to Initiative rolls made.',
+  '## ▶ Precision Attack', 'You aim.', [1, 2, 3, 4].map((n) => `-  For ${2 * n} points, you add a +${n} to any Attacks made.`).join('\n'),
+  '## ▶ sPot weAkness', 'You look. Each point adds a +1 to the damage (before armor) of your first successful Attack in a Round.',
+  '## Page 9', '## ▶ Threat Detection', 'You see. Each point adds a +1 to any Perception Checks made.',
+].join('\n\n');
+const BOOK = ['## Charismatic imPACt (rockerboy Role Ability)', IMPACT, SOLO, '## Teamwork (exeC Role Ability)', ...['GARDENER', 'Lamp LighteR', 'Cook', 'Porter', 'Piper'].map((n) => MEMBER(n)), '## Backup (lawman Role Ability)', BACKUP, '## Operator (FixeR Role Ability)', OPERATOR, '## The End'].join('\n\n');
 /** As many rows as the Core has: six bands of Backup. */
 const CORE_BOOK = BOOK.replace('## ▶ Backup RAnk 3 thRu 8', ['3', '4 thRu 7'].map((n) => `## ▶ Backup RAnk ${n}\n\nCombat Number : 8 • SP : 4 • HP : 25 • MOVE & BODY : 4\n\nTwo Oars . Two rowers.`).join('\n\n') + '\n\n## ▶ Backup RAnk 8');
 const backups = (text: string): BackupRow[] => parseRoleAbilities(text) as BackupRow[];
@@ -212,6 +223,7 @@ describe('guard and schema', () => {
       { ...of('backup'), from: 10, to: 10, count: L.count, combat_number: L.combatNumber, sp: L.sp, hp: L.hp, move: L.body, body: L.body, text: text(L.text) },
       { ...of('operator'), deal: { type: 'percent', percent: L.percent }, grease: text(L.line), grease_gain: { cultures: L.count, language_level: L.level } },
       { ...of('impact', 1), dv: L.dv, up_to: L.people },
+      { ...of('awareness'), cost: L.rank, max: 1 }, { ...of('awareness'), cost: 1, max: L.rank },
     ];
     for (const row of [...SYN_ROLE_ABILITIES, ...full]) expect([CATALOG_VALIDATORS[CAT](row), validateItem(row)]).toEqual([true, { valid: true, errors: [] }]);
   });
@@ -238,6 +250,9 @@ describe('guard and schema', () => {
     ['DV 100', { ...of('impact'), dv: 100 }],
     ['a small group without its size', { ...of('impact', 1), up_to: undefined }],
     ['one person with a size', { ...of('impact'), up_to: 3 }],
+    ['an ability nobody knows', { ...of('awareness'), ability: 'luck' }],
+    ['an ability for free', { ...of('awareness'), cost: 0 }],
+    ['more steps than the highest rank pays', { ...of('awareness'), cost: 5, max: 3 }],
     ['too long a text', { ...of('backup'), text: 'x'.repeat(L.text + 1) }],
   ])('refuse %s', (_what, row) => {
     expect(CATALOG_VALIDATORS[CAT](row)).toBe(false);
@@ -271,6 +286,32 @@ describe('Charismatic Impact (#504)', () => {
   });
 });
 
+describe('Combat Awareness (#505)', () => {
+  const rows = (text: string) => parseRoleAbilities(text).map((r) => (r.kind === 'awareness' ? [r.ability, r.cost, r.max] : r.kind));
+  const ALL = [['deflection', 5, 2], ['fumble', 3, 1], ['initiative', 1, undefined], ['precision', 2, 4], ['weakness', 1, undefined], ['detection', 1, undefined]];
+  it('reads what each of the six abilities costs, and nothing of the example in front of them', () => {
+    expect(rows(SOLO)).toEqual(ALL);
+    expect(rows(`${SOLO}\n\n${SOLO.slice(SOLO.indexOf('## Combat Awareness (solo'))}`)).toEqual(ALL); // printed twice
+    expect(new Set(parseRoleAbilities(SOLO).map((r) => precedenceKey(CAT, r))).size).toBe(6);
+  });
+  it.each<[string, string, string]>([
+    ['no heading of the ability', 'Combat Awareness (solo Role Ability)', 'Combat Awareness'], ['one ability missing', '## ▶ Threat Detection', '## Somebody else'],
+    ['steps that do not go up evenly', 'For 6 points, you add a +3', 'For 7 points, you add a +3'], ['a step worth two', 'For 4 points, you add a +2', 'For 4 points, you add a +3'],
+    ['a last step in other words', 'For 8 points, you add', 'For 8 points you add'], ['a last step without its end', 'you take this Round by 2.', 'you take this Round by 2'], ['a step in other words', 'you add a +1 to any Attacks made', 'you add a +1 to most Attacks made'], ['a point worth two', 'adds a +1 to Initiative', 'adds a +2 to Initiative'],
+    ['an ability that is no longer bought once', 'you ignore critical failures', 'you like critical failures'], ['more steps than the rank can pay', 'For 10 points, decrease the first damage you take this Round by 2', 'For 10 points, decrease the first damage you take this Round by 2. For 15 points, decrease the first damage you take this Round by 3'],
+    ['two texts that disagree', '## Page 9', '## ▶ Fumble Recovery\n\nFor 4 points, you ignore critical failures.'],
+  ])('has no row at all with %s', (_what, a, b) => {
+    expect(SOLO).toContain(a);
+    expect(rows(SOLO.replace(a, b))).toEqual([]);
+  });
+  it('stays linear, also with headings without an end (CWE-407)', () => {
+    const start = Date.now();
+    expect(rows(`## Combat Awareness (solo Role Ability)\n${'## Threat Detection\n<!-- dm:block 1 -->\n'.repeat(100_000)}`)).toEqual([]);
+    expect(rows(`## Combat Awareness (solo Role Ability)\n## Precision Attack\n${'For 1 points, a '.repeat(360)}`)).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(1500);
+  });
+});
+
 describe('role-abilities extraction', () => {
   const CORE = 'cyberpunk-red';
   const complete = vi.fn(async () => { throw new Error('no LLM call is allowed'); });
@@ -295,15 +336,15 @@ describe('role-abilities extraction', () => {
     expect(['## Backup in acTion', 'The Role Ability is Backup (Lawman Role Ability)', '## Moto (nomAD Role Ability)'].map((l) => chunkHasEvidence(CAT, l))).toEqual([false, false, false]);
     const out = await extract(CORE, CORE_BOOK);
     expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: CORE_ROLE_ABILITY_ROW_COUNT });
-    expect(out[CAT].map((r: RoleAbilityRow) => r.kind)).toEqual([...Array(5).fill('team-member'), ...Array(6).fill('backup'), ...Array(6).fill('operator'), ...Array(3).fill('impact')]);
+    expect(out[CAT].map((r: RoleAbilityRow) => r.kind)).toEqual([...Array(5).fill('team-member'), ...Array(6).fill('backup'), ...Array(6).fill('operator'), ...Array(3).fill('impact'), ...Array(6).fill('awareness')]);
     expect((await extract('example-supplement', '# Empty')).extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 0 });
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it.each([['a class', 'True Job :', 19], ['a band of Backup', 'SP : 4', 14], ['the Operator ranks', 'Grease :', 14], ['the DVs of Charismatic Impact', 'rolling Charismatic Impact', 17]])('the Core without %s is suspicious, with fixed public texts and no second look', async (_what, cut, count) => {
+  it.each([['a class', 'True Job :', 25], ['a band of Backup', 'SP : 4', 20], ['the Operator ranks', 'Grease :', 20], ['the DVs of Charismatic Impact', 'rolling Charismatic Impact', 23], ['the cost of an ability', 'Each point adds', 20]])('the Core without %s is suspicious, with fixed public texts and no second look', async (_what, cut, count) => {
     const out = await extract(CORE, CORE_BOOK.replace(cut, 'Nothing'));
     const shown = (projectStatusMetadata(out.extraction_metadata) as Record<string, any>)[CAT];
-    expect(shown).toMatchObject({ status: 'suspicious', count, suspicious_reason: 'Core Rulebook Role Ability tables missing or incomplete', incomplete_reason: `${count} of 20 Core Rulebook Role Ability rows extracted` });
+    expect(shown).toMatchObject({ status: 'suspicious', count, suspicious_reason: 'Core Rulebook Role Ability tables missing or incomplete', incomplete_reason: `${count} of 26 Core Rulebook Role Ability rows extracted` });
     expect(out.extraction_metadata[CAT]).not.toHaveProperty('auto_retried');
     expect(vi.mocked(console.log).mock.calls.flat().filter((l) => /retry/i.test(String(l)))).toEqual([]);
     expect((await extract('example-supplement', CORE_BOOK.replace(cut, 'Nothing'))).extraction_metadata[CAT].status).toBe('success');
@@ -319,7 +360,7 @@ describe('role-abilities extraction', () => {
   it('a run for this category leaves the others as they were', async () => {
     const out = await extract(CORE, CORE_BOOK, { hazards: SYN_HAZARDS, extraction_metadata: { hazards: { status: 'success', count: SYN_HAZARDS.length }, normalization_version: 1 } });
     expect(out.hazards).toEqual(SYN_HAZARDS);
-    expect(out[CAT]).toHaveLength(20);
+    expect(out[CAT]).toHaveLength(26);
   });
 
   it('UPGRADE_VERSION 42 re-extracts only this category, for a Core file without its entry', () => {
@@ -337,5 +378,12 @@ describe('role-abilities extraction', () => {
     expect(upgradeCategories(file(before), 43, CORE)).toEqual([CAT]);
     expect(upgradeCategories(file(before), 43, 'example-supplement')).toEqual([]);
     expect(upgradeCategories(file(SYN_ROLE_ABILITIES), 43, CORE)).toEqual([]);
+  });
+
+  it('UPGRADE_VERSION 44 likewise without the costs of Combat Awareness (#505)', () => {
+    const meta = { ...Object.fromEntries(CATALOG_CATEGORIES.map((c) => [c, {}])), upgrade_version: 43 };
+    const file = (rows: readonly RoleAbilityRow[]) => ({ extraction_metadata: meta, [CAT]: rows });
+    expect(upgradeCategories(file(SYN_ROLE_ABILITIES.filter((r) => r.kind !== 'awareness')), 44, CORE)).toEqual([CAT]);
+    expect(upgradeCategories(file(SYN_ROLE_ABILITIES), 44, CORE)).toEqual([]);
   });
 });

@@ -20,7 +20,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_RANGE_TABLE, SYN_ROLE_ABILITIES, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
 import { AMBUSH_ERRORS, type AmbushState } from '@shared/combat/ambush';
 import type { CombatResult, CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -80,6 +80,17 @@ afterEach(() => {
   setCatalogSnapshot({});
   useCatalogStore.setState({ snapshotVersion: null });
   resetBoard();
+});
+
+it('a Solo can split the points of Combat Awareness before Initiative is rolled (#505)', async () => {
+  act(() => { setCatalogSnapshot({ 'role-abilities': SYN_ROLE_ABILITIES } as never); });
+  api.get.mockResolvedValue({ character: { name: 'V', role: 'Solo', role_ability_rank: 5, combat_awareness: { detection: 2 }, skills: [] }, campaign_character_id: 'c', encounter: null });
+  await setup(view(null));
+  expect(container.querySelector('summary')!.textContent).toContain('2 of 5 points used');
+  await act(async () => root.render(null));
+  api.get.mockResolvedValue({ character: { name: 'V', role: 'Media', role_ability_rank: 5, skills: [] }, campaign_character_id: 'c', encounter: null });
+  await setup(view(null));
+  expect(container.querySelector('summary')).toBeNull();
 });
 
 describe('the Ambush card', () => {
