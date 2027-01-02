@@ -1,4 +1,5 @@
 import type { BoughtQuality } from '../../shared/data/weaponQuality.js';
+import { KIT_ERRORS } from '../../shared/data/vehicleKit.js';
 import { readSaleOrder, SALE_ERRORS, type SaleResult } from '../../shared/rules/selling.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { sculptOrderProblem, type SculptOrder } from '../../shared/rules/bodysculpt.js';
@@ -428,6 +429,20 @@ router.post('/:characterId/vehicles/:inventoryId/gift', byPlayer, async (req: Re
     if (!validateFamilyGift(req.body)) throw new ValidationError(VEHICLE_WEAPON_ERRORS.INVALID);
     const { combatService, inventoryService } = (req as ServiceRequest).services;
     res.json(await combatService.workOnVehicles(characterId, () => inventoryService.takeFamilyGift(characterId, inventoryId, (req.body as { weapon: string }).weapon)));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/vehicles/:inventoryId/strips - spare spike strips go into the vehicle, an Action in a fight (#595, Core PDF p.166)
+router.post('/:characterId/vehicles/:inventoryId/strips', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (Object.keys((req.body ?? {}) as object).length > 0) throw new ValidationError(KIT_ERRORS.INVALID);
+    const { combatService, inventoryService, netrunningService } = (req as ServiceRequest).services;
+    const campaignId = inventoryService.campaignOf(characterId);
+    if (campaignId === null) { res.json(inventoryService.reloadSpikes(characterId, inventoryId)); return; }
+    res.json(await netrunningService.ownAction(campaignId, () => combatService.reloadSpikes(campaignId, characterId, inventoryId), 'RELOAD: spike strips of a vehicle'));
   } catch (error) { next(error); }
 });
 

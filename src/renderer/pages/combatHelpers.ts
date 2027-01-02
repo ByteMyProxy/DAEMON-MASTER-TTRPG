@@ -10,7 +10,7 @@ import type { ShotLimits } from '@shared/combat/exoticRules';
 import type { DeathSaveResult } from '@shared/types/combat';
 import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
-import { WEAK_POINT } from '@shared/combat/vehicleTarget';
+import { steers, WEAK_POINT } from '@shared/combat/vehicleTarget';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
 import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
@@ -592,7 +592,7 @@ export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> 
   if (d.mode === 'none' && result.human_shield) return 'Defense: none, somebody is held in the way';
   if (d.mode === 'none') return interposed ? 'Defense: none, a shield is in the way' : 'Defense: none, it cannot defend itself';
   const label = d.mode === 'dodge' ? 'Dodge' : 'Defense';
-  return `${label}: ${poolBreakdown(d, d.total)} (${d.combat_number ? 'Combat Number' : 'DEX + Evasion'})`;
+  return `${label}: ${poolBreakdown(d, d.total)} (${d.combat_number ? 'Combat Number' : 'DEX + Evasion'}${d.steered_by ? ` of ${d.steered_by}, who steers the bike` : ''})`;
 }
 
 /** #525: what the shield in the way took; '' without one. */
@@ -607,6 +607,10 @@ const legsAside = (c: CombatantView, own: OwnLegs): boolean => cannotDodge(withL
   && (own?.effective_stats?.REF ?? (c.stats.REF === undefined ? 0 : effectiveStat('REF', c.stats.REF, { armorPenalty: c.armor_penalty, timed: c.timed_penalties }))) >= DODGE_MIN_REF;
 /** The character's own combat status: a leg that is out (#601), and REF as it is now. */
 type OwnLegs = Partial<Pick<CombatStatus, 'legs_out' | 'effective_stats'>> | null;
+
+/** #595: whether somebody can dodge it, for themselves or for everybody on their bike, in which case only the driver has to sense it. */
+export const canAvoid = (c: CombatantView, attacker: CombatantView | undefined, unseen: boolean, all: readonly CombatantView[], defenses: readonly DefenseView[], own: OwnLegs = null): boolean =>
+  steers(c, attacker) || (!unseen && targetDodges(c, all, defenses, own));
 
 /** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582), an emplaced Defense never (#583). */
 export function targetDodges(target: CombatantView, all: readonly CombatantView[], defenses: readonly DefenseView[], own: OwnLegs = null): boolean {

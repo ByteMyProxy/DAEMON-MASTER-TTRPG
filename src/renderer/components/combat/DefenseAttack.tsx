@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
-import { againstText, aimedText, defenseLogText, poolBreakdown, resistText, shieldText, targetDodges } from '@/pages/combatHelpers';
+import { againstText, aimedText, defenseLogText, poolBreakdown, resistText, shieldText, canAvoid } from '@/pages/combatHelpers';
 import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
@@ -78,7 +78,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
   const blast = weapon?.area === 'blast';
   const inArea = blast ? [attacker, ...targets] : targets; // a blast can catch the Defense itself
   const pick = area.of === weapon?.name ? area.pick : NOBODY;
-  const dodges = (c: CombatantView) => targetDodges(c, [attacker, ...targets], defenses, own);
+  const dodges = (c: CombatantView) => canAvoid(c, attacker, false, [attacker, ...targets], defenses, own);
   const location = areaAttack || weapon?.no_aimed || target?.vehicle ? 'body' : aimedAt; // #602, #590: a vehicle has no head
   const canDodge = ranged && !areaAttack && target !== undefined && dodges(target);
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself

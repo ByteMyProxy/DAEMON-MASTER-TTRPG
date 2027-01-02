@@ -70,4 +70,7 @@ export const wheelHands = (driving: Driving | null | undefined): 0 | 1 => (drivi
 /** The set of Interface Plugs that is in the vehicle. */
 export const wheelPlugs = (driving: Driving | null | undefined): 0 | 1 => (driving?.plugs ? 1 : 0);
 
+/** #595: NOS, in a log and for the GM. */
+export const nosText = ({ name, driving }: { name: string; driving?: Pick<Driving, 'name'> }): string => `${name} uses NOS in ${driving?.name ?? 'the vehicle'}: one more Move Action in this Turn`;
+
 export const drivingText = ({ name, move }: Pick<Driving, 'name' | 'move'>): string => `Drives ${name}, MOVE ${move}`;

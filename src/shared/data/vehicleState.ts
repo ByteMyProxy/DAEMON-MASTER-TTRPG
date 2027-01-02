@@ -6,6 +6,7 @@
 import type { VehicleDamage, VehicleRepairRow } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { VEHICLE_LIMITS } from './catalogGuards.js';
+import type { VehicleKit } from './vehicleKit.js';
 import type { Lost } from './vehicleWindows.js';
 import type { RepairRule, VehicleSkill } from './itemRepair.js';
 
@@ -30,7 +31,8 @@ export interface VehicleView extends VehicleState {
   /** #593: with what the upgrades add; null when nobody knows. */ seats: number | null; tow_tons?: number;
   /** #593: HP of every window, and what some have lost. `item`: the upgrade's row, which is what gets repaired. */ glass?: { item: string; max: number; lost: Lost };
   /** #593: absent when it cannot have them. */ ejector_seats?: boolean;
-  /** #593 */ lock_dv?: number; cloak?: { dv: number; on: boolean } }
+  /** #593 */ lock_dv?: number; cloak?: { dv: number; on: boolean };
+  /** #595: what of its driving upgrades is ready. */ kit?: VehicleKit }
 /** What one loss of SDP did. */
 export interface VehicleHit { inventory_id: string; name: string; before: number; after: number; max: number; damage: VehicleDamage | null; destroyed: boolean; repair_ended: boolean; /** #593: what is left of its armor; absent without any. */ sp?: number }
 /** #593: what one hit did to a window. */

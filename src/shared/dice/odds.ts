@@ -25,10 +25,10 @@ export const chanceAgainst = (bonus: number, dv: number, second?: SecondCheck): 
 const within = (bonus: number, dv: number, second?: { by: number; chance: number }): number =>
   FACES.reduce((sum, [die, n]) => sum + n * (checkAgainstDV(bonus + die, dv) ? 1 : second && dv - bonus - die <= second.by ? second.chance : 0), 0) / 100;
 
-/** Chance that it beats another check; a tie goes to the other side, as it does for every defender. The other side rolls again against a second check. */
-export const chanceOpposed = (bonus: number, other: number, second?: SecondCheck): number => {
-  const again = second && { by: second.by, chance: chanceOpposed(second.bonus, other) };
-  return FACES.reduce((sum, [die, n]) => sum + n * within(bonus, other + die, again), 0) / 100;
+/** Chance that it beats another check; a tie goes to the other side, as it does for every defender. The other side rolls again against a second check. `floor` (#595): and a DV too. */
+export const chanceOpposed = (bonus: number, other: number, second?: SecondCheck, floor = -Infinity): number => {
+  const again = second && { by: second.by, chance: chanceOpposed(second.bonus, other, undefined, floor) };
+  return FACES.reduce((sum, [die, n]) => sum + n * within(bonus, Math.max(floor, other + die), again), 0) / 100;
 };
 
 /** The least the die has to show to beat a DV, criticals counted: 11 to 20 needs a natural 10 first, 1 or less fails after a natural 1 only. */

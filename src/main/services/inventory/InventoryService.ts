@@ -93,7 +93,8 @@ import { FAMILY_KEY, ON_VEHICLE_KEY, UPGRADE_ERRORS, familyProblem, upgradeProbl
 import { FACING_KEY, ON_MOUNT_KEY, VEHICLE_WEAPON_ERRORS, facingOf, gunSeat, mountOf, onboardWeapon, readVehicleWeapon, weaponOn, type Facing, type OnboardWeapon, type VehicleWeapon } from '../../../shared/data/vehicleWeapons.js';
 import type { GunPlace } from '../../../shared/combat/vehicleGunner.js';
 import { VEHICLE_TARGET_ERRORS, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
-import { CLOAK_KEY, EJECTOR_KEY, NO_EFFECTS, SWITCH_ERRORS, effectsOf, readUpgradeEffect, seatsOf, type UpgradeEffect, type VehicleEffects, type VehicleSwitch } from '../../../shared/data/vehicleEffects.js';
+import { CLOAK_KEY, EJECTOR_KEY, NO_EFFECTS, SWITCH_ERRORS, effectsOf, isSpareFor, readUpgradeEffect, seatsOf, type SpikeStrip, type UpgradeEffect, type VehicleEffects, type VehicleSwitch } from '../../../shared/data/vehicleEffects.js';
+import { KIT_ERRORS, NOS_HOURS, NOS_KEY, STRIP_KEY, nosHours, stripUsed, type VehicleKit } from '../../../shared/data/vehicleKit.js';
 import { WINDOWS_KEY, readLost, windowLeft, windowsText } from '../../../shared/data/vehicleWindows.js';
 import { DRIVING_ERRORS, vehicleLabel, vehicleMove } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
@@ -2760,7 +2761,81 @@ export class InventoryService {
       ...(effects.ejector === null ? {} : { ejector_seats: has(EJECTOR_KEY) }),
       ...(effects.lock === null ? {} : { lock_dv: effects.lock.dv }),
       ...(effects.cloak === null ? {} : { cloak: { dv: effects.cloak, on: has(CLOAK_KEY) && !state.destroyed } }),
+      ...((kit) => (Object.keys(kit).length > 0 ? { kit } : {}))(this.kitOf(on, effects)),
     };
+  }
+
+  /** #595: the upgrades on a vehicle whose text has this effect, the lowest id first. */
+  private upgradesWith(on: readonly InventoryItem[], has: (effect: UpgradeEffect) => unknown): { row: InventoryItem; name: string; effect: UpgradeEffect }[] {
+    const economy = this.economy();
+    return on.flatMap((row) => {
+      const upgrade = upgradeOf(row, economy);
+      const effect = upgrade && readUpgradeEffect(upgrade);
+      return upgrade && effect && has(effect) ? [{ row, name: upgrade.name, effect }] : [];
+    }).sort((a, b) => (a.row.id < b.row.id ? -1 : 1));
+  }
+
+  private kitOf(on: readonly InventoryItem[], { plow, steering, strip }: VehicleEffects): VehicleKit {
+    const tanks = this.upgradesWith(on, (e) => e.nos);
+    const strips = strip ? this.upgradesWith(on, (e) => e.strip) : [];
+    return {
+      ...(plow ? { plow } : {}), ...(steering ? { steering: true as const } : {}),
+      ...(tanks.length > 0 ? { nos: { left: tanks.filter(({ row }) => nosHours(row.item_data) === 0).length, total: tanks.length } } : {}),
+      ...(strip ? { strips: { left: strips.filter(({ row }) => !stripUsed(row.item_data)).length, total: strips.length, dv: strip.dv } } : {}),
+    };
+  }
+
+  private mark(characterId: string, row: InventoryItem, key: string, value?: unknown): void {
+    const { [key]: _was, ...rest } = parseJsonObject(row.item_data) ?? {};
+    this.setItemData(characterId, row.id, value === undefined ? rest : { ...rest, [key]: value });
+  }
+
+  /** #595 (Core PDF p.165): one tank of NOS is empty for a day. Inside the caller's transaction, which takes the Action. */
+  useNos(characterId: string, vehicleId: string): void {
+    const tanks = this.upgradesWith(this.ownVehicle(characterId, vehicleId).on, (e) => e.nos);
+    if (tanks.length === 0) throw new ConflictError(KIT_ERRORS.NO_NOS);
+    const full = tanks.find(({ row }) => nosHours(row.item_data) === 0);
+    if (!full) throw new ConflictError(KIT_ERRORS.NOS_EMPTY);
+    this.mark(characterId, full.row, NOS_KEY, NOS_HOURS);
+  }
+
+  /** #595: hours pass, and the tanks fill up. Inside the caller's transaction. */
+  refillNos(characterId: string, hours: number): void {
+    for (const row of this.getInventory(characterId)) {
+      if (ownValue(parseJsonObject(row.item_data), NOS_KEY) === undefined) continue;
+      const left = nosHours(row.item_data) - hours;
+      this.mark(characterId, row, NOS_KEY, left > 0 ? left : undefined);
+    }
+  }
+
+  /** #595 (Core PDF p.166): the next strip goes onto the road. Inside the caller's transaction, which takes the Action. */
+  laySpikes(characterId: string, vehicleId: string): { strip: SpikeStrip; left: number } {
+    const strips = this.upgradesWith(this.ownVehicle(characterId, vehicleId).on, (e) => e.strip);
+    if (strips.length === 0) throw new ConflictError(KIT_ERRORS.NO_STRIPS);
+    const ready = strips.filter(({ row }) => !stripUsed(row.item_data));
+    if (ready.length === 0) throw new ConflictError(KIT_ERRORS.STRIPS_EMPTY);
+    this.mark(characterId, ready[0].row, STRIP_KEY, true);
+    return { strip: ready[0].effect.strip!, left: ready.length - 1 };
+  }
+
+  /** #595: spare strips go into the empty places, as many as there are. That the vehicle stands still is asked by the caller. */
+  reloadSpikes(characterId: string, vehicleId: string): { items: InventoryItem[]; loaded: number } {
+    return this.db.getDatabase().transaction(() => {
+      const strips = this.upgradesWith(this.ownVehicle(characterId, vehicleId).on, (e) => e.strip);
+      if (strips.length === 0) throw new ConflictError(KIT_ERRORS.NO_STRIPS);
+      const empty = strips.filter(({ row }) => stripUsed(row.item_data));
+      if (empty.length === 0) throw new ConflictError(KIT_ERRORS.LOADED);
+      let loaded = 0;
+      for (const { row, name } of empty) {
+        const spare = this.getInventory(characterId).find((r) => isSpareFor(r, name) && !outOfHand(r.item_data).dropped);
+        if (!spare) continue;
+        this.useDose(characterId, spare.id);
+        this.mark(characterId, row, STRIP_KEY);
+        loaded++;
+      }
+      if (loaded === 0) throw new ConflictError(KIT_ERRORS.NO_SPARE);
+      return { items: this.getInventory(characterId), loaded };
+    })();
   }
 
   /** #589: a vehicle that can be started: not Destroyed, with a MOVE somebody knows. Anything that is no vehicle of this character is a 404. */
@@ -2776,12 +2851,12 @@ export class InventoryService {
   }
 
   /** #590: a vehicle of this character as it joins a fight. */
-  vehicleInFight(characterId: string, inventoryId: string): { name: string } & Pick<VehicleState, 'sdp' | 'sp'> & Pick<VehicleMark, 'glass' | 'cloaked'> {
+  vehicleInFight(characterId: string, inventoryId: string): { name: string } & Pick<VehicleState, 'sdp' | 'sp'> & Pick<VehicleMark, 'glass' | 'cloaked' | 'kit'> {
     const view = this.vehicleOf(characterId, inventoryId);
     if (!view) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
     return {
       name: vehicleLabel(this.ownRow(characterId, inventoryId).item_name), sdp: view.sdp, sp: view.sp,
-      ...(view.glass ? { glass: { max: view.glass.max, lost: view.glass.lost } } : {}), ...(view.cloak?.on ? { cloaked: true as const } : {}),
+      ...(view.glass ? { glass: { max: view.glass.max, lost: view.glass.lost } } : {}), ...(view.cloak?.on ? { cloaked: true as const } : {}), ...(view.kit ? { kit: view.kit } : {}),
     };
   }
 

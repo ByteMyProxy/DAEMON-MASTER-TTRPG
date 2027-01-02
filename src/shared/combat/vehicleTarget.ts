@@ -6,6 +6,7 @@
 import type { CombatantView } from '../types/combat.js';
 import { VEHICLE_LIMITS } from '../data/catalogGuards.js';
 import { readLost, windowLeft, type Lost } from '../data/vehicleWindows.js';
+import { readKit, type VehicleKit } from '../data/vehicleKit.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { isValidUUID } from '../utils/uuid.js';
 import { COMBATANT_LIMITS } from './combatants.js';
@@ -14,7 +15,7 @@ import { DRIVING_ERRORS } from './driving.js';
 /** #591: what it hit in a Round (0: before Initiative), and whether that ended its movement. */
 export interface Crash { round: number; ids: string[]; stopped?: true }
 /** The mark of a vehicle's row. `item`: the character's own, whose SDP is on that inventory row (#588); `move`: of anybody else's. */
-export interface VehicleMark { item?: string; move?: number; moving?: true; crash?: Crash; /** #593: HP of each bulletproof window and what some have lost; of an owned vehicle a copy of its upgrade's row. */ glass?: { max: number; lost?: Lost }; /** #593: hidden while it stands still. */ cloaked?: true }
+export interface VehicleMark { item?: string; move?: number; moving?: true; crash?: Crash; /** #593: HP of each bulletproof window and what some have lost; of an owned vehicle a copy of its upgrade's row. */ glass?: { max: number; lost?: Lost }; /** #593: hidden while it stands still. */ cloaked?: true; /** #595: a copy of what its upgrades have ready; spending asks the inventory. */ kit?: VehicleKit; /** #595: NOS in the Turn of `by` in that Round (0: before Initiative). */ boosted?: { round: number; by: string } }
 /** #593 (Core PDF p.164): the bulletproof window between somebody inside and whoever attacks them. */
 export interface GlassView { vehicle_id: string; vehicle: string; window: number; left: number; max: number }
 
@@ -68,6 +69,15 @@ function readCrash(value: unknown): Crash | undefined {
   return { round, ids: known, ...(ownValue(o, 'stopped') === true ? { stopped: true as const } : {}) };
 }
 
+function readBoost(value: unknown): VehicleMark['boosted'] {
+  const o = asObject(value);
+  const [round, by] = [ownValue(o, 'round'), ownValue(o, 'by')];
+  return typeof round === 'number' && Number.isSafeInteger(round) && round >= 0 && typeof by === 'string' && isValidUUID(by) ? { round, by } : undefined;
+}
+/** #595: whether NOS counts now: in the Turn it was used in. Before Initiative nobody counts Turns. */
+export const isBoosted = (mark: VehicleMark | undefined, round: number | null, active: string | null): boolean =>
+  mark?.boosted !== undefined && mark.boosted.round === (round ?? 0) && (round === null || mark.boosted.by === active);
+
 /** #591: a crash that stopped it holds for its Round: until then it does not move. */
 export function markIn(mark: VehicleMark | undefined, round: number | null): VehicleMark | undefined {
   if (!mark?.moving || !mark.crash?.stopped || mark.crash.round !== (round ?? 0)) return mark;
@@ -81,8 +91,9 @@ export function readVehicleMark(value: unknown): VehicleMark | undefined {
   if (o === null) return undefined;
   const [item, move, crash, pane] = [ownValue(o, 'item'), ownValue(o, 'move'), readCrash(ownValue(o, 'crash')), asObject(ownValue(o, 'glass'))];
   const max = ownValue(pane, 'max');
+  const [kit, boosted] = [readKit(ownValue(o, 'kit')), readBoost(ownValue(o, 'boosted'))];
   const glass = isGlass(max) ? { max, lost: readLost(ownValue(pane, 'lost'), max) } : undefined;
-  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}), ...(crash ? { crash } : {}), ...(glass ? { glass } : {}), ...(ownValue(o, 'cloaked') === true ? { cloaked: true as const } : {}) };
+  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}), ...(crash ? { crash } : {}), ...(glass ? { glass } : {}), ...(ownValue(o, 'cloaked') === true ? { cloaked: true as const } : {}), ...(kit ? { kit } : {}), ...(boosted ? { boosted } : {}) };
 }
 
 /** What `Driving.item` names: the inventory row of an owned vehicle, else the row of the fight. */
@@ -123,6 +134,25 @@ export const ridersOf = <T extends Pick<CombatantView, 'aboard'>>(vehicleId: str
 /** The vehicle somebody is in. */
 export const vehicleOf = <T extends Pick<CombatantView, 'id' | 'vehicle'>>(rider: Pick<CombatantView, 'aboard'>, all: readonly T[]): T | undefined =>
   (rider.aboard === undefined ? undefined : all.find((c) => c.id === rider.aboard && c.vehicle !== undefined));
+
+/** The vehicle a combatant is, or is in or on. */
+const rideOf = (c: Pick<CombatantView, 'id' | 'vehicle' | 'aboard'> | undefined): string | undefined => (c?.vehicle ? c.id : c?.aboard);
+
+/**
+ * #595 (Core PDF p.166): whoever drives the bike the target is, or is on, by Interface Plugs, when its upgrade lets them dodge for all of it.
+ * Nobody swerves out of an attack from the same bike. Whether that driver can dodge at all is asked by the caller.
+ */
+export function steererOf(target: Pick<CombatantView, 'id' | 'vehicle' | 'aboard'>, all: readonly CombatantView[], attacker?: Pick<CombatantView, 'id' | 'vehicle' | 'aboard'>): { driver: CombatantView; bike: string } | null {
+  const ride = rideOf(target);
+  const bike = ride === undefined ? undefined : all.find((c) => c.id === ride);
+  if (!bike?.vehicle?.kit?.steering || bike.defeated || isWreck(bike) || rideOf(attacker) === bike.id) return null;
+  const driver = all.find((c) => c.driving?.plugs && c.driving.item === vehicleKey(bike));
+  const held = driver?.grapple?.role === 'defender' && driver.grapple.human_shield; // `isHumanShield`, which cannot be imported here: grapple.ts reads the marks of this file
+  return driver && !driver.defeated && !driver.unconscious && !held ? { driver, bike: bike.id } : null;
+}
+/** #595: the same from a view the server has answered (`steered_by`). */
+export const steers = (target: Pick<CombatantView, 'id' | 'vehicle' | 'aboard' | 'steered_by'>, attacker?: Pick<CombatantView, 'id' | 'vehicle' | 'aboard'>): boolean =>
+  target.steered_by !== undefined && rideOf(attacker) !== rideOf(target);
 
 /** `aboard` only counts while that row is a vehicle of the same fight. */
 export function withRiders(views: CombatantView[]): CombatantView[] {

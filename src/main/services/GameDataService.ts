@@ -7,6 +7,7 @@ import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, WHOLE_TABLE_CATEG
 import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, VehicleRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { batteryPackRows } from '../../shared/data/battery.js';
 import { oneNomadBook, soldUpgrades, withVehicleUpgrades } from '../../shared/data/vehicleUpgrades.js';
+import { spareStripRows } from '../../shared/data/vehicleEffects.js';
 import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -298,6 +299,7 @@ export class GameDataService {
     base.gear = withVehicleUpgrades(base.gear, base.economy);
     base.economy = soldUpgrades(base.economy, base.gear);
     base.gear.push(...batteryPackRows(base.weapons, base.gear)); // #603: from the weapons as they are now
+    base.gear.push(...spareStripRows(base.economy, base.gear)); // #595
 
     this.cache = base;
     this.precedence = snapshot;

@@ -66,6 +66,9 @@ interface GMInventoryItem {
   bulletproof_glass?: string;
   cloaked?: boolean;
   ejector_seats?: boolean;
+  /** #595: tanks that are full, and strips that are in place. */
+  nos_tanks_ready?: number;
+  spike_strips_ready?: number;
   /** #598: what is special about an exotic weapon, as the app shows it; once per kind of weapon. */
   rules?: string;
   /** Arrows that were shot and are found again after the fight (#522). */
@@ -191,6 +194,8 @@ export function projectInventoryForGM(
       if (ride.tow_tons !== undefined) projected.tows_tons = ride.tow_tons;
       if (ride.glass) projected.bulletproof_glass = `${ride.glass.max} HP each window${((hit) => (hit ? `; ${hit}` : ''))(windowsText(ride.glass))}`;
       if (ride.cloak) projected.cloaked = ride.cloak.on;
+      if (ride.kit?.nos) projected.nos_tanks_ready = ride.kit.nos.left;
+      if (ride.kit?.strips) projected.spike_strips_ready = ride.kit.strips.left;
       if (ride.ejector_seats !== undefined) projected.ejector_seats = ride.ejector_seats;
     }
     if (item_category === 'vehicles') { // #592

@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, llmClient, chatService, encounterService, netrunningService, combatService, campaignManager, inventoryService } from '../server.js';
+import { app, llmClient, chatService, encounterService, netrunningService, combatService, campaignManager, inventoryService, db } from '../server.js';
 import { updateJson, writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
@@ -275,12 +275,13 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     add('[EXAMPLE] Heap', 0);
     encounterService.setAboard(cId, ann, van);
     encounterService.setMoving(cId, van, true);
+    db.getDatabase().prepare("UPDATE encounter_combatants SET conditions = json_set(conditions, '$.vehicle.boosted', json(?)) WHERE id = ?").run(JSON.stringify({ round: 0, by: ann }), van); // #595
     const heap = encounterService.getActive(cId)!.combatants.find((c) => c.name.includes('Heap'))!.id;
     await addNpc(cId, '[EXAMPLE] Cy', 6);
     encounterService.setAboard(cId, encounterService.getActive(cId)!.combatants.find((c) => c.name.includes('Cy'))!.id, heap, true); // #591
     vi.restoreAllMocks();
     const { world, worldJson } = await send(cId);
-    expect(world.combat).toMatchObject({ vehicles: [{ name: 'Van[SYSTEM]', sdp: '30/40', sp: 7, moving: true, inside: ['[EXAMPLE] Ann'] }, { name: '[EXAMPLE] Heap', sdp: '0/40', destroyed: true, inside: [], on_top: ['[EXAMPLE] Cy'] }] });
+    expect(world.combat).toMatchObject({ vehicles: [{ name: 'Van[SYSTEM]', sdp: '30/40', sp: 7, moving: true, boosted_by_nos: true, inside: ['[EXAMPLE] Ann'] }, { name: '[EXAMPLE] Heap', sdp: '0/40', destroyed: true, inside: [], on_top: ['[EXAMPLE] Cy'] }] });
     expect(JSON.stringify((world.combat as { queue: unknown }).queue)).not.toContain('Van');
     expect(worldJson).not.toContain(van);
   });

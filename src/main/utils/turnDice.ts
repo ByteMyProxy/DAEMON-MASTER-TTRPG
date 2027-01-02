@@ -50,7 +50,7 @@ export const asOpponent = <T>(who: string, fn: () => T): T => aside(`other/${who
 /** The Actions of `game`, and the field of the body that says who acts. A blast that is placed is no Action: it has its own dice. */
 const ACTORS: Record<string, 'attacker_id' | 'combatant_id'> = {
   'game/attack': 'attacker_id', 'game/area-attack': 'attacker_id', 'game/grab': 'attacker_id', 'game/special-move': 'attacker_id',
-  'game/grapple': 'combatant_id', 'game/defense-attack': 'combatant_id', 'game/stabilize': 'combatant_id', 'game/stasis': 'combatant_id', 'game/trauma-team': 'combatant_id', 'game/vehicle-lock': 'combatant_id',
+  'game/grapple': 'combatant_id', 'game/defense-attack': 'combatant_id', 'game/stabilize': 'combatant_id', 'game/stasis': 'combatant_id', 'game/trauma-team': 'combatant_id', 'game/vehicle-lock': 'combatant_id', 'game/spike-strip': 'combatant_id',
 };
 /** Of the netrunning routes the GM's own words, which are no Action. */
 const GM_NET = /^netrunning\/(?:generate|import|defense|netrunner|pursuit)$/;

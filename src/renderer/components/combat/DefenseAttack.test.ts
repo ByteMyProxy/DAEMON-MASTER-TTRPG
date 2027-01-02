@@ -193,6 +193,14 @@ describe('a weapon that hits an area (#773)', () => {
     expect(logged.mock.calls[0][1]).toContain('HP 20 → 12');
   });
 
+  it('#595: a passenger dodges with whoever steers their bike', async () => {
+    const pal = row('pal', { aboard: 'bike', steered_by: { id: 'guard', name: '[EXAMPLE] guard' } });
+    await show(drone({ weapons: [LAUNCHER] }), [WALKER, GUARD, pal]);
+    await press(box('guard'));
+    await press(box('pal'));
+    expect(['guard', 'pal'].map((n) => host.querySelector(`[aria-label="[EXAMPLE] ${n} dodges"]`) !== null)).toEqual([false, true]);
+  });
+
   it('shells have their own DV and need somebody in front, never the Defense itself', async () => {
     await show(drone({ weapons: [TORCH] }), alone);
     expect(host.querySelector('#drone-dv')).toBeNull();

@@ -26,6 +26,7 @@ import { Chips, type ActionCard } from './Chips';
 import type { RollExtras } from './GrabAction';
 import { GrappleAction } from './GrappleAction';
 import { RamAction } from './RamAction';
+import { NosAction, SpikeAction } from './DrivingUpgrades';
 import { SpecialMoveAction } from './SpecialMoveAction';
 import { StreetDrugAction } from './StreetDrugAction';
 import { StasisAction } from './StasisAction';
@@ -81,6 +82,8 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'get_up': return <GetUpAction {...props} />;
     case 'vehicle': return <VehicleAction key={props.actor.id} {...props} />;
     case 'ram': return <RamAction key={props.actor.id} {...props} />;
+    case 'nos': return <NosAction {...props} />;
+    case 'spikes': return <SpikeAction key={props.actor.id} {...props} />;
     case 'board': return <BoardAction key={props.actor.id} {...props} />;
     case 'run': return <RunAction {...props} />;
     case 'wake': return <WakeAction {...props} />;

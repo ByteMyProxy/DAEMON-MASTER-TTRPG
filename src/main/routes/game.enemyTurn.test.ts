@@ -65,6 +65,18 @@ const shotAt = (target: string, more: object = {}) => ({ act: 'attack', target, 
 /** Answers with the shot at whoever has this name. */
 const aims = (name: string, more: object = {}) => complete.mockImplementationOnce(async () => ({ text: JSON.stringify(shotAt(letter(name), more)) }));
 
+it('#595: the driver of a bike dodges for the passenger the GM shoots at', async () => {
+  const s = await scene({ second: { stats: { REF: 4, DEX: 4, BODY: 6 }, skills: {} } });
+  ok(await post(`${s.url}/combatants`, { name: '[EXAMPLE] Rider', stats: { REF: 8, DEX: 8, BODY: 6 }, skills: { Evasion: 6 }, hp_max: 60 }), 201);
+  const [pal, rider] = [(await s.who('Other')).id, (await s.who('Rider')).id];
+  const bike = encounterService.addVehicle(s.id, { name: '[EXAMPLE] Bike', sdp: { current: 40, max: 40 }, sp: { current: 0, max: 0 }, mark: { move: 20, kit: { steering: true } } }).id;
+  for (const who of [pal, rider]) encounterService.setAboard(s.id, who, bike);
+  db.getDatabase().prepare("UPDATE encounter_combatants SET conditions = json_set(conditions, '$.driving', json(?)) WHERE id = ?").run(JSON.stringify({ item: bike, name: 'Bike', move: 20, plugs: true }), rider);
+  aims('Other');
+  expect(ok(await s.begin()).body.encounter.enemy_turn).toMatchObject({ step: 'reaction', intent: { target: pal }, reactions: { dodge: true } });
+  const { result } = ok(await s.react('dodge')).body.encounter.enemy_turn.shots[0];
+  expect(result).toMatchObject({ target_id: pal, defense: { mode: 'dodge', stat: 8, skill: 6, steered_by: '[EXAMPLE] Rider' } });
+});
 it('a vehicle (#590): its weak point, rolled at once, since it has no reaction', async () => {
   const s = await scene();
   const van = ok(await post(`${s.url}/vehicles`, { name: '[EXAMPLE] Van', sdp: 500 }), 201).body.combatant.id as string;

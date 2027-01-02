@@ -87,6 +87,16 @@ describe('moreCards', () => {
     expect(cards(driver, [van()], { active_combatant_id: 'x' }).Ram).toBe('Not their Turn');
     expect([cards(driver, [van({})]).Ram, cards(driver, []).Ram]).toEqual(['It stands still', 'Not on the board']);
     expect(cards(YOU, [van()])).not.toHaveProperty('Ram');
+    // #595: what the vehicle has of its own
+    const kit = { nos: { left: 1, total: 1 }, strips: { left: 1, total: 2, dv: 15 } };
+    const mine = (mark: object = {}) => van({ moving: true, kit, ...mark });
+    expect(cards(driver, [mine()])).toMatchObject({ NOS: undefined, 'Spike strip': 'Nobody follows' });
+    const chaser = [row('b', { driving: { item: 'car', name: 'Car', move: 9 } }), row('car', { defense_spot: '', vehicle: { moving: true }, hp: { current: 9, max: 9 } })];
+    expect(cards(driver, [mine(), ...chaser])['Spike strip']).toBeUndefined();
+    expect(cards(driver, [mine({ kit: { strips: { left: 0, total: 1, dv: 15 } } }), ...chaser])).toMatchObject({ 'Spike strip': 'Reload it first' });
+    expect([mine({ boosted: { round: 2, by: 'you' } }), mine({ kit: { nos: { left: 0, total: 1 } } }), mine({ moving: undefined })].map((v) => cards(driver, [v]).NOS)).toEqual(['Boosted already', 'Used today', 'It stands still']);
+    expect(cards(driver, [mine()], { active_combatant_id: 'x' }).NOS).toBe('Not their Turn');
+    expect(cards(driver, [van()])).not.toHaveProperty('NOS');
     const top = cards({ ...YOU, aboard: 'van', outside: true } as CombatantView, [van()]);
     expect(top).toMatchObject({ 'Get in or off': undefined, 'Start vehicle': 'Get in first' });
     expect(top).not.toHaveProperty('Get out');

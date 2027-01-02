@@ -113,6 +113,19 @@ describe('explosives in the Combat window', () => {
     expect(logged.mock.calls[0][1]).toContain('[EXAMPLE] you: 7 against SP 0; HP 20 → 13');
   });
 
+  it('#595: a passenger dodges with their driver, in the form and where a blast lands, unless the driver did not sense it', async () => {
+    const pal = combatant('pal', { sort: 3, aboard: 'bike', steered_by: { id: 'ganger', name: '[EXAMPLE] ganger' } });
+    const offered = () => container.querySelector('[aria-label="[EXAMPLE] pal dodges"]') !== null;
+    await show(status(LAUNCHER), view([YOU, GANGER, pal]));
+    await click(box('pal'));
+    expect(offered()).toBe(true);
+    for (const [id, unseen, can] of [['b1', ['pal'], true], ['b2', ['ganger'], false]] as const) {
+      await render(createElement(PlaceBlast, { campaignId: CAMPAIGN, encounter: view([YOU, GANGER, pal], { ...BLAST, id, unseen: [...unseen] }), onPlaced: async () => undefined }));
+      await click(box('pal'));
+      expect(offered(), id).toBe(can);
+    }
+  });
+
   it('a thrown grenade is one too, and an NPC can throw one whatever its weapons are', async () => {
     await show(status(GRENADE));
     expect(field('target')).toBeNull();

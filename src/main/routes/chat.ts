@@ -1,4 +1,4 @@
-import { isWreck, ridersOf } from '../../shared/combat/vehicleTarget.js';
+import { isBoosted, isWreck, ridersOf } from '../../shared/combat/vehicleTarget.js';
 import { deathOf } from '../../shared/combat/dying.js';
 import { readStasis } from '../../shared/combat/stasis.js';
 import { readWorldContext } from '../services/world/worldQueries.js';
@@ -122,7 +122,7 @@ function turnSummary(
     const driving = view.combatants.filter((c) => c.driving).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), vehicle: combatName(c.driving!.name), move: c.driving!.move })); // #589
     // #590: what stands in the fight without a Turn, by its SDP, and who is in it
     const vehicles = view.combatants.filter((c) => c.vehicle && c.hp && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({
-      name: combatName(c.name), sdp: `${c.hp!.current}/${c.hp!.max}`, ...(c.armor.body.max > 0 ? { sp: c.armor.body.current } : {}), ...(isWreck(c) ? { destroyed: true as const } : { moving: c.vehicle!.moving === true }), ...(c.vehicle!.cloaked ? { cloaked: true as const } : {}),
+      name: combatName(c.name), sdp: `${c.hp!.current}/${c.hp!.max}`, ...(c.armor.body.max > 0 ? { sp: c.armor.body.current } : {}), ...(isWreck(c) ? { destroyed: true as const } : { moving: c.vehicle!.moving === true }), ...(c.vehicle!.cloaked ? { cloaked: true as const } : {}), ...(isBoosted(c.vehicle, view.round, view.active_combatant_id) ? { boosted_by_nos: true as const } : {}),
       inside: named(ridersOf(c.id, view.combatants).filter((r) => !r.outside)),
       ...((on) => (on.length > 0 ? { on_top: on } : {}))(named(ridersOf(c.id, view.combatants).filter((r) => r.outside))), // #591
       ...((panes) => (panes.length > 0 ? { behind_bulletproof_glass: panes, glass_note: 'Attacks the app rolls meet the glass first; damage you report got past it' } : {}))(
