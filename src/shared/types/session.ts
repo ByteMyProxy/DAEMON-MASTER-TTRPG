@@ -185,6 +185,8 @@ export interface WorldState {
   falls_done?: Told[];
   /** #591: the newest crashes of vehicles, told to the GM once. */
   rams_done?: Told[];
+  /** #593: who tried to open or to find a vehicle, and who was ejected from one; likewise. */
+  vehicles_done?: Told[];
   /** #539: the newest poisons and drugs, likewise. */
   doses_done?: Told[];
   /** The last Humanity Loss from an event (#557): told once, and one message costs Humanity once. */

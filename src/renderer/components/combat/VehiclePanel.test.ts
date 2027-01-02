@@ -65,3 +65,16 @@ it('sends the loss, says what it did, and reads the fight and the sheet again', 
   expect(refreshFight).toHaveBeenCalledWith('a');
   expect(fetchInventory).toHaveBeenCalled();
 });
+
+it('#593: a window instead of the vehicle, also of a wreck', async () => {
+  post.mockResolvedValue({ vehicle: 'your Scrap Bike', window: 2, hp_before: 9, hp_after: 6, max: 9 });
+  await render([bike({ sdp: { current: 0, max: 12 }, damage: 'destroyed', destroyed: true, seats: 3, glass: { item: 'g', max: 9, lost: { 3: 4 } } })]);
+  expect(container.textContent).toContain('Bulletproof glass, HP 9 per window (window 3: 5/9)');
+  const s = container.querySelector('select')!;
+  expect(s.options).toHaveLength(4);
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(s, '2'); s.dispatchEvent(new Event('change', { bubbles: true })); });
+  await lose('3');
+  await act(async () => button().click());
+  expect(post).toHaveBeenCalledWith('/api/game/vehicle-damage', { campaign_id: 'a', inventory_id: 'v', amount: 3, window: 2 });
+  expect(container.querySelector('[role="status"]')!.textContent).toBe('The bulletproof glass of your Scrap Bike (window 2) holds, HP 6/9.');
+});

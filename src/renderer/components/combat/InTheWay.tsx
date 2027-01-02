@@ -1,5 +1,16 @@
 import { Checkbox } from '@/components/ui/checkbox';
+import type { GlassView } from '@shared/combat/vehicleTarget';
 import type { ShieldView } from '@shared/types/combat';
+
+/** #593: the bulletproof window the target sits behind takes a hit, unless it is open or not in the way. */
+export function BehindGlass({ glass, open, onChange }: { glass: GlassView; open: boolean; onChange: (open: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <Checkbox checked={!open} onCheckedChange={(v) => onChange(v !== true)} />
+      {`The bulletproof glass of ${glass.vehicle} is in the way (window ${glass.window}, HP ${glass.left}/${glass.max}): it takes all of a hit`}
+    </label>
+  );
+}
 
 /** The target puts what they hold in the way: a shield, a body, or a person (#525, #526). `problem`: why it does not stop this attack. */
 export function InTheWay({ shield, problem, checked, onChange, nameOf }: {

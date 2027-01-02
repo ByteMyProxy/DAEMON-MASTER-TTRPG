@@ -41,6 +41,7 @@ import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
+import { vehicleEffects } from '@shared/data/vehicleEffects';
 import { sdpText, vehicleState } from '@shared/data/vehicleState';
 import { roomsName, roomsOf } from '@shared/data/vehicles';
 import { boughtQuality, qualityName } from '@shared/data/weaponQuality';
@@ -152,6 +153,7 @@ const INSTALL_STYLE: Record<string, string> = {
 function StatChips({ item }: { item: InventoryItem }) {
   const cat = effectiveCategory(item);
   const catalogEntry = useCatalogEntry(cat, item);
+  const rows = useInventoryStore((s) => (cat === 'vehicles' ? s.items : NO_ITEMS));
   const mono = { fontFamily: "'JetBrains Mono', monospace" };
 
   if (cat === 'weapon') {
@@ -170,7 +172,7 @@ function StatChips({ item }: { item: InventoryItem }) {
   }
 
   if (cat === 'vehicles') { // #588
-    const state = vehicleState(item.item_data, catalogEntry ?? null);
+    const state = vehicleState(item.item_data, catalogEntry ?? null, vehicleEffects(item.id, rows, getEconomy()));
     return state && <span className={`text-[10px] shrink-0 font-semibold ${state.destroyed ? 'text-danger' : state.damage ? 'text-warning' : 'text-text-muted'}`} style={mono}>{sdpText(state)}{state.destroyed && ': cannot move, no cover'}</span>;
   }
 

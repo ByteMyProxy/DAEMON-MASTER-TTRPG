@@ -10,6 +10,7 @@ import { useInventoryStore } from '@/state/inventoryStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { canLeave, salePrice, saleTitle } from '@shared/rules/selling';
 import { UPGRADE_ERRORS } from '@shared/data/vehicleUpgrades';
+import { DEFENCE_ROWS } from '@shared/data/__fixtures__/vehicleDefences';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -110,4 +111,19 @@ it('a vehicle goes with its upgrades, by name and price; fitted and lent ones do
   expect(rows.map((r) => saleTitle(r, rows))).toEqual(['Tin Groundcar with 2 upgrades', 'Horn', 'Crane', 'Tin Groundcar', 'Horn']);
   expect([salePrice(rows[0], rows, () => 7), salePrice(rows[0], rows, (r) => (r.id === 'b' ? null : 7)), salePrice(rows[4], rows, () => 7)]).toEqual([21, null, 7]);
   expect(rows.filter((r) => canLeave(r, rows)).map((r) => r.id)).toEqual(['v', 'l']);
+});
+
+it('#593: what the upgrades do to the vehicle, and its two switches', async () => {
+  setCatalogSnapshot({ vehicles: [CAR], economy: DEFENCE_ROWS } as never);
+  const send = post();
+  const car = row('v', 'vehicles', 'Tin Groundcar', { seats: 4, cloaked: true });
+  const on = (id: string, name: string, more: object = {}) => row(id, 'gear', name, { on_vehicle: 'v', ...more });
+  await show([car, on('a', 'Tin Plates'), on('b', 'Hard Glass', { windows: { 2: 4 } }), on('c', 'Spare Seats'), on('d', 'Loud Lock'), on('e', 'Log Frame')], line(car, solo));
+  for (const text of ['7 seats', 'tows up to 3 tons', 'SP 5 on the body, not on the glass', 'bulletproof glass, HP 9 per window (window 2: 5/9)', 'a DV14 Electronics/Security Tech Check']) expect(container.textContent).toContain(text);
+  const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  expect(boxes.map((b) => b.checked)).toEqual([false, true]);
+  await act(async () => { boxes[0].click(); });
+  expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/switch', { what: 'ejector_seats', on: true });
+  await act(async () => { container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click(); });
+  expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/switch', { what: 'cloak', on: false });
 });

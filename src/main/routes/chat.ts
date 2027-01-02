@@ -122,9 +122,11 @@ function turnSummary(
     const driving = view.combatants.filter((c) => c.driving).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), vehicle: combatName(c.driving!.name), move: c.driving!.move })); // #589
     // #590: what stands in the fight without a Turn, by its SDP, and who is in it
     const vehicles = view.combatants.filter((c) => c.vehicle && c.hp && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({
-      name: combatName(c.name), sdp: `${c.hp!.current}/${c.hp!.max}`, ...(c.armor.body.max > 0 ? { sp: c.armor.body.current } : {}), ...(isWreck(c) ? { destroyed: true as const } : { moving: c.vehicle!.moving === true }),
+      name: combatName(c.name), sdp: `${c.hp!.current}/${c.hp!.max}`, ...(c.armor.body.max > 0 ? { sp: c.armor.body.current } : {}), ...(isWreck(c) ? { destroyed: true as const } : { moving: c.vehicle!.moving === true }), ...(c.vehicle!.cloaked ? { cloaked: true as const } : {}),
       inside: named(ridersOf(c.id, view.combatants).filter((r) => !r.outside)),
       ...((on) => (on.length > 0 ? { on_top: on } : {}))(named(ridersOf(c.id, view.combatants).filter((r) => r.outside))), // #591
+      ...((panes) => (panes.length > 0 ? { behind_bulletproof_glass: panes, glass_note: 'Attacks the app rolls meet the glass first; damage you report got past it' } : {}))(
+        ridersOf(c.id, view.combatants).filter((r) => r.glass && !r.defeated).slice(0, COMBAT_QUEUE_MAX).map((r) => ({ name: combatName(r.name), glass_hp: r.glass!.left }))), // #593
     }));
     const asleep = named(view.combatants.filter((c) => c.asleep));
     const emp = view.combatants.filter((c) => c.outage && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), [c.kind === 'player' ? 'pieces_for_you_to_pick' : 'pieces_out_of_order']: c.outage!.reduce((n, o) => n + o.pieces, 0) }));
@@ -521,8 +523,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       .then((state) => ({ ...jobsForGM(state, openMission), openGig: readingForGM(state, openMission) })).catch(() => ({ jobs: [], ended: [], openGig: null }));
     if (openGig) gmContextSlice = { ...gmContextSlice, missions: openGig };
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
-    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls, crashes, doses } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
-      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined, crashes: undefined, doses: undefined }));
+    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls, crashes, vehicleNews, doses } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined, crashes: undefined, vehicleNews: undefined, doses: undefined }));
     const facedown = facedownForGM(svc.encounterService.facedowns.read(campaignId), lastSpoke); // #626
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
@@ -599,8 +601,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const statBlocks = statBlocksForGM(content, npcTemplates(blockCatalog(svc.gameDataService)));
 
     // O2: GM-relevant inventory fields only (see projectInventoryForGM).
+    const rides = new Map((inventoryCharId ? svc.inventoryService.getVehicles(inventoryCharId) : []).map((v) => [v.inventory_id, v]));
     const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()), svc.inventoryService.magazineSizes(inventory), (row) => svc.inventoryService.exoticLines(row), (row) => svc.inventoryService.batteryLeft(row), svc.inventoryService.attachmentItem,
-      inventoryCharId ? svc.combatService.framesOf(campaignId, { netrun_state: netrunState ?? undefined }) : [], (row) => svc.inventoryService.vehicleStateOf(row)); // #610, #588
+      inventoryCharId ? svc.combatService.framesOf(campaignId, { netrun_state: netrunState ?? undefined }) : [], (row) => rides.get(row.id) ?? null); // #610, #588
 
     // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
     // regardless of the 20-message context window.
@@ -705,6 +708,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(treatments                    ? { treatments }                     : {}),
       ...(falls                         ? { falls }                          : {}), // #538
       ...(crashes                       ? { vehicle_crashes: crashes }       : {}), // #591
+      ...(vehicleNews                   ? { vehicle_security: vehicleNews }  : {}), // #593
       ...(doses                         ? { doses }                          : {}), // #539
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),

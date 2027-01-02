@@ -43,7 +43,7 @@ import {
   REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
   type RepairHelper, type RepairJob, type RepairKind, type RepairRule, type RepairSkill, type RepairView,
 } from '../../../shared/data/itemRepair.js';
-import { CURRENT_SDP_KEY, VEHICLE_STATE_ERRORS, damageLevel, sdpText, vehicleRepairRule, startProblem, vehicleState, vehicleTech, type VehicleHit, type VehicleState, type VehicleView } from '../../../shared/data/vehicleState.js';
+import { CURRENT_SDP_KEY, CURRENT_SP_KEY, VEHICLE_STATE_ERRORS, vehicleDamage, type WindowHit, sdpText, vehicleRepairRule, startProblem, vehicleState, vehicleTech, type VehicleHit, type VehicleState, type VehicleView } from '../../../shared/data/vehicleState.js';
 import { assertPurchasable, isPerRoomVehicle, minRooms, roomsName, roomsOf, VEHICLE_ERRORS, withRooms, type SoldHit } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
@@ -90,7 +90,9 @@ import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { hurtHands } from '../../../shared/combat/injuryEffects.js';
 import { FAMILY_KEY, ON_VEHICLE_KEY, UPGRADE_ERRORS, familyProblem, upgradeProblem, isFamily, isUpgradeRow, motorpool, onVehicle, upgradeKey, upgradeOf, upgradesByVehicle, upgradesOn, vehicleClass } from '../../../shared/data/vehicleUpgrades.js';
-import { VEHICLE_TARGET_ERRORS } from '../../../shared/combat/vehicleTarget.js';
+import { VEHICLE_TARGET_ERRORS, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
+import { CLOAK_KEY, EJECTOR_KEY, NO_EFFECTS, SWITCH_ERRORS, effectsOf, readUpgradeEffect, seatsOf, type UpgradeEffect, type VehicleEffects, type VehicleSwitch } from '../../../shared/data/vehicleEffects.js';
+import { WINDOWS_KEY, readLost, windowLeft, windowsText } from '../../../shared/data/vehicleWindows.js';
 import { DRIVING_ERRORS, vehicleLabel, vehicleMove } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { tooFewText } from '../../../shared/combat/fireModes.js';
@@ -2691,7 +2693,7 @@ export class InventoryService {
   }
 
   /** What is wrong with an armor, shield or cyberware row (`damage` null: nothing); null for a row the app cannot repair. */
-  private repairFacts(row: InventoryItem): { kind: Exclude<RepairKind, 'vehicle'>; damage: string | null } | null {
+  private repairFacts(row: InventoryItem): { kind: Exclude<RepairKind, 'vehicle' | 'glass'>; damage: string | null } | null {
     if (row.item_category === 'cyberware') {
       const data = parseJsonObject(row.item_data) ?? {};
       if (readCyberwareCondition(data).destroyed) return { kind: 'cyberware', damage: InventoryService.DESTROYED };
@@ -2711,16 +2713,49 @@ export class InventoryService {
     return hit?.catalogCategory === 'vehicles' ? hit.item : null;
   }
 
-  /** A vehicle as it is now; null for anything else, and when nobody knows its SDP. */
-  vehicleStateOf(row: Pick<InventoryItem, 'item_category' | 'item_key' | 'item_data'>): VehicleState | null {
-    return row.item_category === 'vehicles' ? vehicleState(row.item_data, this.vehicleRow(row)) : null;
+  /** #593: what the upgrades on a vehicle do to it, and the row that keeps its windows. `on`: the rows that are on it. */
+  private effectsOn(on: readonly InventoryItem[]): { effects: VehicleEffects; glass: InventoryItem | null } {
+    if (on.length === 0) return { effects: NO_EFFECTS, glass: null };
+    const economy = this.economy();
+    const known = on.flatMap((row) => { const upgrade = upgradeOf(row, economy); return upgrade ? [{ row, upgrade }] : []; });
+    const panes = known.filter(({ upgrade }) => readUpgradeEffect(upgrade).glass).map(({ row }) => row).sort((a, b) => (a.id < b.id ? -1 : 1));
+    // With two of them one keeps what was lost: the row that has it already
+    const keeps = (row: InventoryItem): boolean => [WINDOWS_KEY, REPAIR_JOB_KEY].some((k) => Object.hasOwn(parseJsonObject(row.item_data) ?? {}, k));
+    return { effects: effectsOf(known.map(({ upgrade }) => upgrade)), glass: panes.find(keeps) ?? panes[0] ?? null };
+  }
+
+  /** A vehicle as it is now; null when nobody knows its SDP. `on`: the upgrades on it. */
+  private vehicleStateOf(row: InventoryItem, on: readonly InventoryItem[]): VehicleState | null {
+    return vehicleState(row.item_data, this.vehicleRow(row), this.effectsOn(on).effects);
+  }
+
+  /** A vehicle of this character with what is on it; anything else is a 404. */
+  private ownVehicle(characterId: string, inventoryId: string): { row: InventoryItem; on: InventoryItem[] } {
+    const row = this.ownRow(characterId, inventoryId);
+    if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
+    return { row, on: upgradesOn(row.id, this.getInventory(characterId)) };
+  }
+
+  private vehicleView(row: InventoryItem, on: readonly InventoryItem[]): VehicleView | null {
+    const [{ effects, glass }, live] = [this.effectsOn(on), this.vehicleRow(row)];
+    const state = vehicleState(row.item_data, live, effects);
+    if (!state) return null;
+    const has = (key: string): boolean => ownValue(parseJsonObject(row.item_data), key) === true;
+    return {
+      inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state, move: vehicleMove(row.item_data, live),
+      upgrades: on.map((o) => ({ id: o.id, name: o.item_name })), ...(isFamily(row.item_data) ? { family: true as const } : {}), seats: seatsOf(row.item_data, live, effects),
+      ...(effects.tow_tons === null ? {} : { tow_tons: effects.tow_tons }),
+      ...(glass && effects.glass !== null ? { glass: { item: glass.id, max: effects.glass, lost: readLost(ownValue(parseJsonObject(glass.item_data), WINDOWS_KEY), effects.glass) } } : {}),
+      ...(effects.ejector === null ? {} : { ejector_seats: has(EJECTOR_KEY) }),
+      ...(effects.lock === null ? {} : { lock_dv: effects.lock.dv }),
+      ...(effects.cloak === null ? {} : { cloak: { dv: effects.cloak, on: has(CLOAK_KEY) && !state.destroyed } }),
+    };
   }
 
   /** #589: a vehicle that can be started: not Destroyed, with a MOVE somebody knows. Anything that is no vehicle of this character is a 404. */
   vehicleToDrive(characterId: string, inventoryId: string): { name: string; move: number } {
-    const row = this.ownRow(characterId, inventoryId);
-    if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
-    const state = this.vehicleStateOf(row);
+    const { row, on } = this.ownVehicle(characterId, inventoryId);
+    const state = this.vehicleStateOf(row, on);
     if (!state) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
     const problem = startProblem(state);
     if (problem) throw new ConflictError(problem);
@@ -2730,12 +2765,41 @@ export class InventoryService {
   }
 
   /** #590: a vehicle of this character as it joins a fight. */
-  vehicleInFight(characterId: string, inventoryId: string): { name: string } & Pick<VehicleState, 'sdp' | 'sp'> {
-    const row = this.ownRow(characterId, inventoryId);
-    if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
-    const state = this.vehicleStateOf(row);
-    if (!state) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
-    return { name: vehicleLabel(row.item_name), sdp: state.sdp, sp: state.sp };
+  vehicleInFight(characterId: string, inventoryId: string): { name: string } & Pick<VehicleState, 'sdp' | 'sp'> & Pick<VehicleMark, 'glass' | 'cloaked'> {
+    const view = this.vehicleOf(characterId, inventoryId);
+    if (!view) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
+    return {
+      name: vehicleLabel(this.ownRow(characterId, inventoryId).item_name), sdp: view.sdp, sp: view.sp,
+      ...(view.glass ? { glass: { max: view.glass.max, lost: view.glass.lost } } : {}), ...(view.cloak?.on ? { cloaked: true as const } : {}),
+    };
+  }
+
+  /** One vehicle of this character as the windows show it; null when nobody knows its SDP. */
+  vehicleOf(characterId: string, inventoryId: string): VehicleView | null {
+    const { row, on } = this.ownVehicle(characterId, inventoryId);
+    return this.vehicleView(row, on);
+  }
+
+  /** #593: what its Security Upgrade and ejector seats are, from the catalog. */
+  vehicleEffectsOf(characterId: string, inventoryId: string): { name: string; effects: VehicleEffects } {
+    const { row, on } = this.ownVehicle(characterId, inventoryId);
+    return { name: vehicleLabel(row.item_name), effects: this.effectsOn(on).effects };
+  }
+
+  /** #593: ejector seats and the cloak on or off. Off is never refused. */
+  switchVehicle(characterId: string, inventoryId: string, what: VehicleSwitch, on: boolean): void {
+    this.db.getDatabase().transaction(() => {
+      const { row, on: fitted } = this.ownVehicle(characterId, inventoryId);
+      if (on) {
+        const { effects } = this.effectsOn(fitted);
+        if ((what === 'cloak' ? effects.cloak : effects.ejector) === null) throw new ConflictError(what === 'cloak' ? SWITCH_ERRORS.NO_CLOAK : SWITCH_ERRORS.NO_SEATS);
+        if (this.vehicleStateOf(row, fitted)?.destroyed) throw new ConflictError(SWITCH_ERRORS.WRECK);
+      }
+      const key = what === 'cloak' ? CLOAK_KEY : EJECTOR_KEY;
+      const { [key]: _was, ...rest } = parseJsonObject(row.item_data) ?? {};
+      if (on) this.splitStack(characterId, row); // a row from before #587 can hold several
+      this.setItemData(characterId, row.id, on ? { ...rest, [key]: true } : rest);
+    })();
   }
 
   /** Sets of Interface Plugs in the body that work. */
@@ -2747,9 +2811,8 @@ export class InventoryService {
     const rows = this.getInventory(characterId);
     const fitted = upgradesByVehicle(rows);
     return rows.flatMap((row) => {
-      const state = this.vehicleStateOf(row);
-      return state ? [{ inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state, move: vehicleMove(row.item_data, this.vehicleRow(row)),
-        upgrades: (fitted.get(row.id) ?? []).map((on) => ({ id: on.id, name: on.item_name })), ...(isFamily(row.item_data) ? { family: true as const } : {}) }] : [];
+      const view = row.item_category === 'vehicles' ? this.vehicleView(row, fitted.get(row.id) ?? []) : null;
+      return view ? [view] : [];
     }).slice(0, MAX_REPAIR_ROWS);
   }
 
@@ -2787,6 +2850,7 @@ export class InventoryService {
         assertItemDataCap(itemJson);
         return itemJson;
       };
+      const before = this.vehicleStateOf(vehicle, upgradesOn(vehicleId, rows));
       this.splitStack(characterId, vehicle); // a row from before #587 can hold several
       if (item) {
         const itemJson = placed(item.item_data);
@@ -2796,8 +2860,24 @@ export class InventoryService {
         const line = this.familyLine(upgradeKey(upgrade.name));
         this.receive(characterId, [{ ...line, itemJson: placed(line.itemJson) }], `${upgrade.name} from the Nomad Family`);
       }
+      this.afterFitting(characterId, vehicleId, before, readUpgradeEffect(upgrade));
       return { items: this.getInventory(characterId) };
     })();
+  }
+
+  /** #593: more SDP counts for what is left too, but a Destroyed vehicle stays Destroyed; new glass has lost nothing. */
+  private afterFitting(characterId: string, vehicleId: string, before: VehicleState | null, added: UpgradeEffect): void {
+    const { row, on } = this.ownVehicle(characterId, vehicleId);
+    const data = parseJsonObject(row.item_data) ?? {};
+    const now = this.vehicleStateOf(row, on);
+    if (before && now && before.sdp.current > 0 && now.sdp.max > before.sdp.max && Object.hasOwn(data, CURRENT_SDP_KEY)) {
+      this.setItemData(characterId, row.id, { ...data, [CURRENT_SDP_KEY]: before.sdp.current + now.sdp.max - before.sdp.max });
+    }
+    if (!added.glass) return;
+    for (const pane of on) {
+      const { [WINDOWS_KEY]: lost, [REPAIR_JOB_KEY]: job, ...rest } = parseJsonObject(pane.item_data) ?? {};
+      if (lost !== undefined || job !== undefined) this.setItemData(characterId, pane.id, rest);
+    }
   }
 
   /** #592 (Core PDF p.162-163): a stock vehicle, with the fewest rooms, of the motorpool a Nomad's rank reaches. It stays the Family's. */
@@ -2829,29 +2909,50 @@ export class InventoryService {
   /**
    * A vehicle loses SDP, never below 0. Synchronous, in one transaction (a savepoint inside the caller's): whatever hits a vehicle calls
    * this. Once its SDP is known it never refuses. Worse damage ends the repair begun for less; the hours of a failed one are still owed.
+   * `sp` (#593): what is left of its armor, when the hit wore it down.
    */
-  damageVehicle(characterId: string, inventoryId: string, loss: number): VehicleHit {
+  damageVehicle(characterId: string, inventoryId: string, loss: number, sp?: number): VehicleHit {
     return this.db.getDatabase().transaction(() => {
-      const row = this.ownRow(characterId, inventoryId);
-      if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
-      const state = this.vehicleStateOf(row);
+      const { row, on } = this.ownVehicle(characterId, inventoryId);
+      const state = this.vehicleStateOf(row, on);
       if (!state) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
       const after = Math.max(0, state.sdp.current - Math.max(0, Math.floor(loss)));
-      const damage = damageLevel({ current: after, max: state.sdp.max });
+      const armor = sp === undefined ? state.sp.current : Math.min(state.sp.current, Math.max(0, Math.floor(sp)));
+      const damage = vehicleDamage({ current: after, max: state.sdp.max }, { current: armor, max: state.sp.max });
       const job = readRepairJob(row.item_data);
       const ends = job !== null && !job.failed && damage !== state.damage;
-      if (after !== state.sdp.current) {
+      if (after !== state.sdp.current || armor !== state.sp.current) {
         this.splitStack(characterId, row); // a row from before #587 can hold several
         // One number of the server's own may pass the size cap: a hit always lands
-        this.setItemData(characterId, row.id, { ...(parseJsonObject(ends ? withoutRepair(row.item_data) : row.item_data) ?? {}), [CURRENT_SDP_KEY]: after });
+        this.setItemData(characterId, row.id, { ...(parseJsonObject(ends ? withoutRepair(row.item_data) : row.item_data) ?? {}), ...(after === state.sdp.current ? {} : { [CURRENT_SDP_KEY]: after }), ...(armor === state.sp.current ? {} : { [CURRENT_SP_KEY]: armor }) });
       }
-      return { inventory_id: row.id, name: InventoryService.weaponName(row.item_name), before: state.sdp.current, after, max: state.sdp.max, damage, destroyed: damage === 'destroyed', repair_ended: ends };
+      return { inventory_id: row.id, name: InventoryService.weaponName(row.item_name), before: state.sdp.current, after, max: state.sdp.max, damage, destroyed: damage === 'destroyed', repair_ended: ends, ...(state.sp.max > 0 ? { sp: armor } : {}) };
+    })();
+  }
+
+  /** #593: one window of its bulletproof glass loses HP, never below 0. A hit on the one being repaired ends the work. */
+  damageWindow(characterId: string, inventoryId: string, window: number, loss: number): WindowHit {
+    return this.db.getDatabase().transaction(() => {
+      const { row, on } = this.ownVehicle(characterId, inventoryId);
+      const { effects, glass } = this.effectsOn(on);
+      if (!glass || effects.glass === null) throw new ConflictError(VEHICLE_TARGET_ERRORS.NO_WINDOW);
+      const max = effects.glass;
+      const data = parseJsonObject(glass.item_data) ?? {};
+      const lost = readLost(ownValue(data, WINDOWS_KEY), max);
+      const before = windowLeft({ max, lost }, window);
+      const after = Math.max(0, before - Math.max(0, Math.floor(loss)));
+      if (after !== before) {
+        const job = readRepairJob(data);
+        const { [REPAIR_JOB_KEY]: _job, ...idle } = data;
+        this.setItemData(characterId, glass.id, { ...(job?.window === window && !job.failed ? idle : data), [WINDOWS_KEY]: { ...lost, [String(window)]: max - after } });
+      }
+      return { vehicle: vehicleLabel(row.item_name), window, hp_before: before, hp_after: after, max };
     })();
   }
 
   /** The repair of a vehicle; one that is being worked on is always there, so that the work can be stopped. */
-  private vehicleRepairView(row: InventoryItem): RepairView | null {
-    const state = this.vehicleStateOf(row);
+  private vehicleRepairView(row: InventoryItem, rows: readonly InventoryItem[]): RepairView | null {
+    const state = this.vehicleStateOf(row, upgradesOn(row.id, rows));
     const job = readRepairJob(row.item_data);
     if (!state && !job) return null;
     const skill = vehicleTech(row.item_name, row.item_data, this.vehicleRow(row));
@@ -2862,8 +2963,29 @@ export class InventoryService {
     };
   }
 
-  private repairView(row: InventoryItem): RepairView | null {
-    if (row.item_category === 'vehicles') return this.vehicleRepairView(row);
+  /** #593: the windows of a vehicle, on the row of its glass; each is repaired by itself. */
+  private glassRepairView(row: InventoryItem, rows: readonly InventoryItem[]): RepairView | null {
+    const vehicle = onVehicle(row, rows);
+    if (!vehicle) return null;
+    const job = readRepairJob(row.item_data);
+    const { effects, glass } = this.effectsOn(upgradesOn(vehicle.id, rows));
+    const max = glass?.id === row.id ? effects.glass : null;
+    if (max === null && !job) return null;
+    const lost = max === null ? null : readLost(ownValue(parseJsonObject(row.item_data), WINDOWS_KEY), max);
+    const damaged = lost && max !== null ? windowsText({ max, lost }) : null;
+    const skill = vehicleTech(vehicle.item_name, vehicle.item_data, this.vehicleRow(vehicle));
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    const rule = max === null ? { problem: REPAIR_ERRORS.NO_TABLE } : !skill ? { problem: VEHICLE_STATE_ERRORS.KIND }
+      : repairRule(repairCost(row, hit?.catalogCategory === 'gear' ? hit.item : null), this.gameDataService.getItemRepair());
+    return {
+      inventory_id: row.id, name: `${InventoryService.weaponName(row.item_name)} (${InventoryService.weaponName(vehicle.item_name)})`, kind: 'glass', skill,
+      state: max === null ? 'HP unknown' : damaged ?? 'intact', ...(damaged ? { windows: Object.keys(lost!).map(Number) } : {}), ...('rule' in rule ? { rule: rule.rule } : { rule: null, problem: rule.problem }), job,
+    };
+  }
+
+  private repairView(row: InventoryItem, rows: readonly InventoryItem[]): RepairView | null {
+    if (row.item_category === 'vehicles') return this.vehicleRepairView(row, rows);
+    if (row.item_category === 'gear') return this.glassRepairView(row, rows);
     const facts = this.repairFacts(row);
     if (!facts) return null;
     const hit = this.gameDataService.getItemByKey(row.item_key);
@@ -2880,7 +3002,10 @@ export class InventoryService {
 
   /** The character's damaged items and the ones being repaired (at most 100). */
   getRepairs(characterId: string): RepairView[] {
-    return this.getInventory(characterId).flatMap((row) => this.repairView(row) ?? [])
+    const rows = this.getInventory(characterId);
+    // Gear without a broken window or work on it is never in the list, and there can be a lot of it
+    const plain = (row: InventoryItem) => row.item_category === 'gear' && !readRepairJob(row.item_data) && ownValue(parseJsonObject(row.item_data), WINDOWS_KEY) === undefined;
+    return rows.flatMap((row) => (plain(row) ? [] : this.repairView(row, rows) ?? []))
       .filter((v) => v.job !== null || v.state !== 'intact').slice(0, MAX_REPAIR_ROWS);
   }
 
@@ -2900,11 +3025,11 @@ export class InventoryService {
    * item's row. Synchronous, in one transaction (a savepoint inside the caller's).
    */
   startRepair<T extends { success: boolean }>(
-    characterId: string, inventoryId: string, helper: RepairHelper | null, check: (skill: RepairSkill, rule: RepairRule) => T,
+    characterId: string, inventoryId: string, helper: RepairHelper | null, check: (skill: RepairSkill, rule: RepairRule) => T, window?: number,
   ): { view: RepairView; skill: RepairSkill; rule: RepairRule; job: RepairJob; check: T } {
     return this.db.getDatabase().transaction(() => {
       const row = this.ownRow(characterId, inventoryId);
-      const view = this.repairView(row);
+      const view = this.repairView(row, this.getInventory(characterId));
       if (view?.job) throw new ConflictError(REPAIR_ERRORS.UNDER_WAY);
       if (!view || view.state === 'intact') throw new ConflictError(REPAIR_ERRORS.NOT_DAMAGED);
       const { rule, skill } = view;
@@ -2913,11 +3038,14 @@ export class InventoryService {
       if (!helper && open.some((j) => j?.by === 'self')) throw new ConflictError(REPAIR_ERRORS.BUSY);
       if (helper && open.some((j) => j?.helper?.id === helper.id)) throw new ConflictError(REPAIR_ERRORS.HELPER_BUSY);
       const data = parseJsonObject(row.item_data) ?? {};
-      const withJob = (success: boolean) => ({ ...data, [REPAIR_JOB_KEY]: repairJob(rule, helper, success) });
+      const damaged = view.kind === 'glass' ? Object.keys(readLost(ownValue(data, WINDOWS_KEY), Infinity)).map(Number) : [];
+      if (window !== undefined && !damaged.includes(window)) throw new ValidationError(REPAIR_ERRORS.WINDOW);
+      const pane = window ?? damaged[0]; // #593: one window at a time
+      const withJob = (success: boolean) => ({ ...data, [REPAIR_JOB_KEY]: repairJob(rule, helper, success, pane) });
       if (exceedsItemDataCap(JSON.stringify(withJob(false)))) throw new ConflictError(REPAIR_ERRORS.TOO_LARGE);
       const rolled = check(skill, rule);
       this.setItemData(characterId, inventoryId, withJob(rolled.success));
-      return { view, skill, rule, job: repairJob(rule, helper, rolled.success), check: rolled };
+      return { view, skill, rule, job: repairJob(rule, helper, rolled.success, pane), check: rolled };
     })();
   }
 
@@ -2925,7 +3053,7 @@ export class InventoryService {
   cancelRepair(characterId: string, inventoryId: string): RepairView {
     return this.db.getDatabase().transaction(() => {
       const row = this.ownRow(characterId, inventoryId);
-      const view = this.repairView(row);
+      const view = this.repairView(row, this.getInventory(characterId));
       if (!view?.job) throw new ConflictError(REPAIR_ERRORS.NO_JOB);
       if (view.job.failed) throw new ConflictError(REPAIR_ERRORS.FAILED);
       const { [REPAIR_JOB_KEY]: _job, ...rest } = parseJsonObject(row.item_data) ?? {};
@@ -2950,7 +3078,9 @@ export class InventoryService {
           this.setItemData(characterId, row.id, { ...rest, [REPAIR_JOB_KEY]: { ...job, hours: job.hours - hours } });
           continue;
         }
-        if (!job.failed) for (const key of ['current_sp', 'current_hp', CURRENT_SDP_KEY, CYBERWARE_DESTROYED_KEY]) delete rest[key];
+        if (job.window !== undefined) {
+          if (!job.failed) rest[WINDOWS_KEY] = Object.fromEntries(Object.entries(readLost(ownValue(rest, WINDOWS_KEY), Infinity)).filter(([seat]) => seat !== String(job.window)));
+        } else if (!job.failed) for (const key of ['current_sp', 'current_hp', CURRENT_SDP_KEY, CYBERWARE_DESTROYED_KEY]) delete rest[key];
         this.setItemData(characterId, row.id, rest);
         done.push({ name: InventoryService.weaponName(row.item_name), success: !job.failed });
       }

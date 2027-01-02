@@ -12,8 +12,9 @@ import { asObject, ownValue } from '../utils/rawObject.js';
 import { validCost } from './catalogGuards.js';
 import { MEDICAL_GRADE_COST, isMedicalGradeRow } from './cyberwareCondition.js';
 import { priceCategoryForCost } from './priceCategory.js';
+import { isWindow } from './vehicleWindows.js';
 
-export type RepairKind = 'armor' | 'shield' | 'cyberware' | 'vehicle';
+export type RepairKind = 'armor' | 'shield' | 'cyberware' | 'vehicle' | 'glass';
 
 /** #588: a vehicle is repaired with the skill for where it moves. */
 export const VEHICLE_SKILLS = ['Land Vehicle Tech', 'Sea Vehicle Tech', 'Air Vehicle Tech'] as const;
@@ -21,8 +22,8 @@ export type VehicleSkill = (typeof VEHICLE_SKILLS)[number];
 export const REPAIR_SKILLS = ['Basic Tech', 'Cybertech', ...VEHICLE_SKILLS] as const;
 export type RepairSkill = (typeof REPAIR_SKILLS)[number];
 
-/** Which TECH skill repairs what (FAQ: Basic Tech for armor); a vehicle's is `vehicleTech`. */
-export const REPAIR_SKILL: Readonly<Record<Exclude<RepairKind, 'vehicle'>, RepairSkill>> = Object.freeze({
+/** Which TECH skill repairs what (FAQ: Basic Tech for armor); a vehicle's, and its glass's (#593), is `vehicleTech`. */
+export const REPAIR_SKILL: Readonly<Record<Exclude<RepairKind, 'vehicle' | 'glass'>, RepairSkill>> = Object.freeze({
   armor: 'Basic Tech', shield: 'Basic Tech', cyberware: 'Cybertech',
 });
 
@@ -44,6 +45,8 @@ export interface RepairJob {
   by: 'self' | 'other';
   /** #536: the NPC who does it; absent for the character, and on jobs from before. */
   helper?: RepairHelper;
+  /** #593: the window of a vehicle it is for. */
+  window?: number;
   /** The check failed: when the hours are over the item is still damaged. */
   failed?: true;
 }
@@ -58,6 +61,8 @@ export interface RepairView {
   /** `SP 3/11`, `HP 0/10`, `SDP 20/35, Minor Damage`, `destroyed`, or `intact`. */
   state: string;
   rule: RepairRule | null;
+  /** #593: the damaged windows, of glass. */
+  windows?: number[];
   /** Why no repair can start (a `REPAIR_ERRORS` text). */
   problem?: string;
   job: RepairJob | null;
@@ -75,6 +80,7 @@ export const REPAIR_ERRORS = Object.freeze({
   WRONG_SKILL: 'This item is repaired with another skill',
   HELPER: 'Choose who repairs it: an NPC of the campaign (treater_id), whose TECH (1-20) and level (0-10) count',
   HELPER_LUCK: 'Luck goes only into the character\'s own repair',
+  WINDOW: 'Say which damaged window is repaired',
   NO_JOB: 'This item is not being repaired',
   FAILED: 'The check failed: its hours have to pass before a new try',
   TOO_LARGE: 'This item holds too much data to be repaired',
@@ -98,7 +104,7 @@ export function readRepairJob(itemData: unknown): RepairJob | null {
   const who = asObject(ownValue(job, 'helper'));
   const [id, name] = [ownValue(who, 'id'), ownValue(who, 'name')];
   const known = by === 'other' && typeof id === 'string' && id.length <= 100 && typeof name === 'string';
-  return { hours, by, ...(known ? { helper: { id, name: capCodePoints(stripInvisible(name), 60) } } : {}), ...(ownValue(job, 'failed') === true ? { failed: true as const } : {}) };
+  return { hours, by, ...(known ? { helper: { id, name: capCodePoints(stripInvisible(name), 60) } } : {}), ...(isWindow(ownValue(job, 'window')) ? { window: ownValue(job, 'window') as number } : {}), ...(ownValue(job, 'failed') === true ? { failed: true as const } : {}) };
 }
 
 /** The price that sets the repair: medical-grade cyberware 50eb, else the catalog's, the stored one, what was paid. */
@@ -121,8 +127,8 @@ export function repairRule(cost: number | null, table: readonly ItemRepairRow[])
 }
 
 /** The job a check starts: the whole time, or half of it when the check failed. */
-export function repairJob(rule: RepairRule, helper: RepairHelper | null, success: boolean): RepairJob {
-  const who = helper ? { by: 'other' as const, helper } : { by: 'self' as const };
+export function repairJob(rule: RepairRule, helper: RepairHelper | null, success: boolean, window?: number): RepairJob {
+  const who = { ...(helper ? { by: 'other' as const, helper } : { by: 'self' as const }), ...(window === undefined ? {} : { window }) };
   return success ? { hours: rule.hours, ...who } : { hours: Math.ceil(rule.hours / 2), ...who, failed: true };
 }
 

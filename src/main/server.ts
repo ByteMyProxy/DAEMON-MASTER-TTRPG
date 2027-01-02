@@ -804,6 +804,7 @@ app.post('/api/inventory/:characterId/cyberware/:inventoryId/chip-skill', writeR
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/hold', writeRateLimit);
 app.post('/api/inventory/:characterId/worn/:hostId/option', writeRateLimit);
 app.post('/api/inventory/:characterId/vehicles/:inventoryId/upgrade', writeRateLimit);
+app.post('/api/inventory/:characterId/vehicles/:inventoryId/switch', writeRateLimit);
 app.post('/api/inventory/:characterId/motorpool', writeRateLimit);
 app.post('/api/inventory/:characterId/weapons/:inventoryId/attach', writeRateLimit);
 app.post('/api/inventory/:characterId/weapons/:inventoryId/detach', writeRateLimit);

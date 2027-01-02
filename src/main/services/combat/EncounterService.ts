@@ -36,7 +36,9 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { MAX_STORED_INJURIES } from '../../../shared/combat/injuries.js';
 import { DRIVING_ERRORS, topIn, withTop, type Driving } from '../../../shared/combat/driving.js';
-import { boardProblem, isWreck, markIn, VEHICLE_TARGET_ERRORS, vehicleKey, withRiders, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
+import { boardProblem, freeSeat, isWreck, type GlassView, markIn, VEHICLE_TARGET_ERRORS, vehicleKey, withRiders, type VehicleMark } from '../../../shared/combat/vehicleTarget.js';
+import { windowLeft } from '../../../shared/data/vehicleWindows.js';
+import type { Gauge, WindowHit } from '../../../shared/data/vehicleState.js';
 import { VEHICLE_LIMITS } from '../../../shared/data/catalogGuards.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
@@ -376,7 +378,7 @@ function toView(row: CombatantRow): CombatantView {
     no_action: noAction,
     no_move: noMove,
     moved: round !== null && conditions.moved?.round === round ? conditions.moved.m : 0,
-    ...(vehicle ? { vehicle } : {}), ...(conditions.aboard ? { aboard: conditions.aboard, ...(conditions.outside ? { outside: true as const } : {}) } : {}),
+    ...(vehicle ? { vehicle } : {}), ...(conditions.aboard ? { aboard: conditions.aboard, ...(conditions.outside ? { outside: true as const } : {}), ...(conditions.seat === undefined ? {} : { seat: conditions.seat }) } : {}),
     ...(conditions.driving && !unconscious && row.defeated !== 1 ? { driving: conditions.driving } : {}), // #589
     ...(conditions.on_top ? { on_top: conditions.on_top } : {}),
   };
@@ -463,7 +465,10 @@ export class EncounterService {
   /** #626 */
   readonly facedowns: FacedownStore;
   /** #590: an owned vehicle of the fight loses SDP: the one writer of it (`CombatService.hitVehicle`, #588). Synchronous, in the transaction of the hit. */
-  onVehicleHit?: (campaignId: string, item: string, loss: number) => void;
+  onVehicleHit?: (campaignId: string, item: string, loss: number, sp?: number) => void;
+  /** #593: the same for a window of its bulletproof glass, and for a cloak that ends because it moves. Neither ever refuses. */
+  onWindowHit?: (campaignId: string, item: string, window: number, loss: number) => void;
+  onVehicleMoves?: (campaignId: string, item: string) => void;
 
   constructor(db: DatabaseService) {
     this.db = db.getDatabase();
@@ -893,8 +898,9 @@ export class EncounterService {
     const { vehicle, hp, defeated } = toView(row);
     if (!vehicle) throw new ConflictError(VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE);
     if (moving && (isWreck({ vehicle, hp }) || defeated)) throw new ConflictError(VEHICLE_TARGET_ERRORS.STANDS);
-    const { moving: _was, crash, ...mark } = readConditions(row.conditions).vehicle!;
-    this.writeConditions(row, { vehicle: { ...mark, ...(moving ? { moving: true as const } : {}), ...(crash && !(moving && said) ? { crash } : {}) } });
+    const { moving: _was, crash, cloaked, ...mark } = readConditions(row.conditions).vehicle!;
+    if (moving && mark.item !== undefined) this.onVehicleMoves?.(campaignId, mark.item);
+    this.writeConditions(row, { vehicle: { ...mark, ...(moving ? { moving: true as const } : cloaked ? { cloaked } : {}), ...(crash && !(moving && said) ? { crash } : {}) } });
   }
 
   /** #591: it hit `target` (null: cover) in this Round, which stopped it or not. Inside the caller's transaction. */
@@ -907,10 +913,46 @@ export class EncounterService {
     this.writeConditions(row, { vehicle: { ...mark, crash: { round, ids: target === null ? ids : [...ids, target], ...(stopped ? { stopped: true as const } : {}) } } });
   }
 
-  /** #590: what is left of an owned vehicle, as its inventory row says. Nothing else writes the SDP of its row. */
-  syncVehicle(campaignId: string, item: string, sdp: { current: number; max: number }): void {
+  /** #590, #593: what is left of an owned vehicle, as its inventory rows say. Nothing else writes the SDP of its row. */
+  syncVehicle(campaignId: string, item: string, { sdp, sp, glass, cloaked }: { sdp: Gauge; sp: Gauge } & Pick<VehicleMark, 'glass' | 'cloaked'>): void {
     const view = this.vehicleRow(campaignId, item);
-    if (view) this.db.prepare("UPDATE encounter_combatants SET hp_current = ?, hp_max = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(sdp.current, sdp.max, view.id, this.requireActiveEncounterId(campaignId));
+    if (!view) return;
+    this.db.prepare("UPDATE encounter_combatants SET hp_current = ?, hp_max = ?, armor = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(sdp.current, sdp.max, JSON.stringify({ head: sp, body: sp }), view.id, this.requireActiveEncounterId(campaignId));
+    const row = this.requireCombatantRow(campaignId, view.id);
+    const { glass: _glass, cloaked: _cloaked, ...mark } = readConditions(row.conditions).vehicle!;
+    this.writeConditions(row, { vehicle: { ...mark, ...(glass ? { glass } : {}), ...(cloaked ? { cloaked } : {}) } });
+  }
+
+  /** #593: false once the upgrade went out of the catalog and a hit on the vehicle copied it again. */
+  hasGlass(campaignId: string, vehicleId: string): boolean {
+    return readConditions(this.requireCombatantRow(campaignId, vehicleId).conditions).vehicle?.glass !== undefined;
+  }
+
+  /** #593: the bulletproof window next to somebody takes the whole hit. An owned vehicle's keeps it on its inventory row too. Inside the transaction of the hit. */
+  hitWindow(campaignId: string, { vehicle_id: id, vehicle: name, window }: GlassView, loss: number): WindowHit {
+    const row = this.requireCombatantRow(campaignId, id);
+    const mark = readConditions(row.conditions).vehicle;
+    if (!mark?.glass) throw new ConflictError(VEHICLE_TARGET_ERRORS.NO_WINDOW);
+    const { max, lost } = mark.glass;
+    const before = windowLeft(mark.glass, window);
+    const after = Math.max(0, before - Math.max(0, Math.floor(loss)));
+    if (after !== before) {
+      this.writeConditions(row, { vehicle: { ...mark, glass: { max, lost: { ...lost, [String(window)]: max - after } } } });
+      if (mark.item !== undefined) this.onWindowHit?.(campaignId, mark.item, window, loss);
+    }
+    return { vehicle: name, window, hp_before: before, hp_after: after, max };
+  }
+
+  /** #593: out of their seat, also out of the one of the driver; the vehicle goes on as it was. No Action. */
+  leaveSeat(campaignId: string, id: string): void {
+    this.writeConditions(this.requireCombatantRow(campaignId, id), { aboard: undefined, driving: undefined });
+  }
+
+  /** #593: who sits in this vehicle has a seat of their own, somebody on top of it none; whoever is in it already keeps theirs. */
+  private seatFor(row: Pick<CombatantRow, 'id' | 'encounter_id'>, before: StoredConditions, aboard: string | undefined): number | undefined {
+    if (aboard === undefined || (before.aboard === aboard && before.seat !== undefined)) return aboard === undefined ? undefined : before.seat;
+    const others = this.db.prepare('SELECT conditions FROM encounter_combatants WHERE encounter_id = ? AND id != ? AND conditions IS NOT NULL').pluck().all(row.encounter_id, row.id).map(readConditions);
+    return freeSeat(others.filter((c) => c.aboard === aboard && !c.outside).map((c) => c.seat ?? 1));
   }
 
   /** #590: on the table's word: who is in which vehicle, or on top of it (#591); null: in none. Nobody while they drive. */
@@ -1417,7 +1459,8 @@ export class EncounterService {
     // #589: whoever is out drives no more, also when they wake
     const out = change.unconscious !== undefined || change.stasis !== undefined || change.dead !== undefined;
     // #591: on top of one vehicle is not on top of the next
-    const next = JSON.stringify({ ...readConditions(stored?.conditions), ...('aboard' in change ? { outside: undefined } : {}), ...change, ...(out ? { driving: undefined } : {}) });
+    const before = readConditions(stored?.conditions);
+    const next = JSON.stringify({ ...before, ...('aboard' in change ? { outside: undefined, seat: change.outside ? undefined : this.seatFor(row, before, change.aboard) } : {}), ...change, ...(out ? { driving: undefined } : {}) });
     this.db.prepare('UPDATE encounter_combatants SET conditions = ? WHERE id = ? AND encounter_id = ?').run(next === '{}' ? null : next, row.id, row.encounter_id);
   }
 
@@ -2046,17 +2089,18 @@ export class EncounterService {
           clampInt(update.death_save_penalty, 0, MAX_RUNNING_PENALTY), row.id, row.encounter_id);
         if (update.damaged) this.wakeSleeper(campaignId, row.id);
         const loss = (target.hp?.current ?? 0) - clampInt(update.hp_current, 0, max);
-        if (target.vehicle && loss > 0) this.vehicleHit(campaignId, target, loss);
+        const worn = armor.body !== null && armor.body.current !== target.armor.body?.current; // #593: what wears down its armor only, too
+        if (target.vehicle && (loss > 0 || worn)) this.vehicleHit(campaignId, target, loss, armor.body?.current);
       }
       return result;
     })();
   }
 
   /** #590: an owned vehicle loses its SDP where it is kept; one at 0 stands still. */
-  private vehicleHit(campaignId: string, view: CombatantView, loss: number): void {
+  private vehicleHit(campaignId: string, view: CombatantView, loss: number, sp?: number): void {
     if (view.vehicle?.item !== undefined) {
       if (!this.onVehicleHit) throw new Error('[encounter] nobody writes the SDP of an owned vehicle'); // never a silent second count
-      this.onVehicleHit(campaignId, view.vehicle.item, loss);
+      this.onVehicleHit(campaignId, view.vehicle.item, loss, sp);
     }
     if (this.vehicleRow(campaignId, vehicleKey(view))?.hp?.current === 0) this.vehicleStopped(campaignId, vehicleKey(view));
   }

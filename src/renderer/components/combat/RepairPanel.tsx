@@ -28,6 +28,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
   const helpers = useTreaters(campaignId, 'Tech');
   const helper = helpers.find((n) => n.id === who.id);
   const byOther = who.id !== SELF;
+  const [pane, setPane] = useState(0);
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
   const repairs = status?.repairs ?? [];
   const item: RepairView | undefined = repairs.find((r) => r.inventory_id === picked) ?? repairs[0];
   useEffect(() => setWho((w) => ({ ...w, level: '' })), [item?.skill]); // a typed level is of that skill
+  const window = item?.windows ? item.windows.find((w) => w === pane) ?? item.windows[0] : undefined; // #593
   const problem = item?.skill ? treaterProblem(who, helper, item.skill) : null;
   const open = repairs.filter((r) => r.job);
 
@@ -63,7 +65,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
     void run(async () => {
       try {
         const result = await apiClient.post<RepairResult>('/api/game/repair', withLuck({
-          campaign_id: campaignId, inventory_id: target.inventory_id, ...(target.skill ? { skill: target.skill, ...treaterBody(who, helper, target.skill) } : {}),
+          campaign_id: campaignId, inventory_id: target.inventory_id, ...(window === undefined ? {} : { window }), ...(target.skill ? { skill: target.skill, ...treaterBody(who, helper, target.skill) } : {}),
           ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
         }, spend));
         const text = repairStartText(result);
@@ -99,7 +101,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
       {open.map((r) => (
         <div key={r.inventory_id} className="flex flex-wrap items-center gap-2 text-sm">
           <span className="flex-1">
-            {r.name}: {hoursText(r.job!.hours)} of work left{r.job!.helper && `, by ${r.job!.helper.name}`}
+            {r.name}{r.job!.window !== undefined && `, window ${r.job!.window}`}: {hoursText(r.job!.hours)} of work left{r.job!.helper && `, by ${r.job!.helper.name}`}
             {r.job!.failed && <span className="text-danger"> (the check failed: the work is wasted)</span>}
           </span>
           <Button size="sm" disabled={busy} onClick={() => pass(Math.min(r.job!.hours, PASS_HOURS_MAX))}>Let the time pass</Button>
@@ -112,7 +114,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
         <p className="text-xs text-muted-foreground">A rest also counts as a day of work. Passing time alone does not heal.</p>
       )}
 
-      {!item && <p className="text-sm text-muted-foreground">No damaged armor, shield, cyberware or vehicle.</p>}
+      {!item && <p className="text-sm text-muted-foreground">No damaged armor, shield, cyberware, vehicle or bulletproof glass.</p>}
       {item && (
         <>
           <Select value={item.inventory_id} onValueChange={setPicked}>
@@ -124,6 +126,14 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
           <p className="text-xs text-muted-foreground">{item.problem ?? repairRuleText(item)}</p>
           {!item.job && !item.problem && item.skill && (
             <>
+              {item.windows && item.windows.length > 1 && (
+                <label className="flex items-center gap-2 text-sm">
+                  Window
+                  <select className="bg-transparent border border-border py-1 pl-2 pr-8 text-sm" value={window} disabled={busy} onChange={(e) => setPane(Number(e.target.value))}>
+                    {item.windows.map((w) => <option key={w} value={w}>{w}</option>)}
+                  </select>
+                </label>
+              )}
               <TreaterPicker npcs={helpers} value={who} onChange={setWho} skill={item.skill} self />
               {!byOther && <LuckSpinner pool={pool} points={points} onChange={setPoints} disabled={busy} />}
               <ModifierPicker state={picker} onChange={setPicker} />

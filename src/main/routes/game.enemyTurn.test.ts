@@ -74,6 +74,21 @@ it('a vehicle (#590): its weak point, rolled at once, since it has no reaction',
   expect(turn.shots[0].result.attack.applied_modifiers).toContainEqual(expect.objectContaining({ source: 'aimed', value: -8 }));
 });
 
+it('bulletproof glass (#593): the one who plays the enemy knows of it, and the story says that it took the hit', async () => {
+  const s = await scene({ npc: { stats: { REF: 14, DEX: 6, BODY: 6 }, skills: { Handgun: 10 } } }); // never misses DV 13
+  const van = ok(await post(`${s.url}/vehicles`, { name: '[EXAMPLE] Van', sdp: 500, glass: 100 }), 201).body.combatant.id as string;
+  ok(await post(`${s.url}/combatants/${(await s.who('V')).id}/condition`, { aboard: van }));
+  aims('V', { area: 'body' });
+  ok(await s.begin());
+  expect(complete.mock.calls.at(-1)![1]).toContain('behind bulletproof glass with 100 HP');
+  const { result } = (ok(await s.react('none')).body.encounter as EncounterView).enemy_turn!.shots[0];
+  expect((await s.who('V')).hp!.current).toBe(40);
+  expect(result).toMatchObject({ attack: { hit: true }, window: { hp_before: 100 } });
+  says('[EXAMPLE] The window cracks.');
+  ok(await s.step('story'));
+  expect(complete.mock.calls.at(-1)![1]).toContain('it hit the bulletproof glass, which holds');
+});
+
 describe('a shot', () => {
   it('waits for the reaction, is rolled once, and is told', async () => {
     const s = await scene();

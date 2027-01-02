@@ -6,14 +6,16 @@
 import type { VehicleDamage, VehicleRepairRow } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { VEHICLE_LIMITS } from './catalogGuards.js';
+import type { Lost } from './vehicleWindows.js';
 import type { RepairRule, VehicleSkill } from './itemRepair.js';
 
 export const CURRENT_SDP_KEY = 'current_sdp';
+export const CURRENT_SP_KEY = 'current_sp';
 
 export interface Gauge { current: number; max: number }
 export interface VehicleState {
   sdp: Gauge;
-  /** Armor only comes with an upgrade (#593): 0 of 0 until then. */
+  /** Armor only comes with an upgrade (#593): 0 of 0 without one. */
   sp: Gauge;
   /** null: nothing is lost. */
   damage: VehicleDamage | null;
@@ -24,9 +26,16 @@ export interface VehicleState {
 export interface VehicleView extends VehicleState {
   inventory_id: string; name: string;
   /** #589: in combat; null when nobody knows it. */ move: number | null;
-  /** #592: what is on it, and that the Family lends it. */ upgrades: { id: string; name: string }[]; family?: true }
+  /** #592: what is on it, and that the Family lends it. */ upgrades: { id: string; name: string }[]; family?: true;
+  /** #593: with what the upgrades add; null when nobody knows. */ seats: number | null; tow_tons?: number;
+  /** #593: HP of every window, and what some have lost. `item`: the upgrade's row, which is what gets repaired. */ glass?: { item: string; max: number; lost: Lost };
+  /** #593: absent when it cannot have them. */ ejector_seats?: boolean;
+  /** #593 */ lock_dv?: number; cloak?: { dv: number; on: boolean } }
 /** What one loss of SDP did. */
-export interface VehicleHit { inventory_id: string; name: string; before: number; after: number; max: number; damage: VehicleDamage | null; destroyed: boolean; repair_ended: boolean }
+export interface VehicleHit { inventory_id: string; name: string; before: number; after: number; max: number; damage: VehicleDamage | null; destroyed: boolean; repair_ended: boolean; /** #593: what is left of its armor; absent without any. */ sp?: number }
+/** #593: what one hit did to a window. */
+export interface WindowHit { vehicle: string; window: number; hp_before: number; hp_after: number; max: number }
+export const windowHitText = (w: WindowHit): string => (w.hp_after === 0 ? `the bulletproof glass of ${w.vehicle} (window ${w.window}) breaks` : `the bulletproof glass of ${w.vehicle} (window ${w.window}) holds, HP ${w.hp_after}/${w.max}`);
 
 export const VEHICLE_STATE_ERRORS = {
   AMOUNT: 'amount must be an integer from 1 to 1000',
@@ -54,14 +63,19 @@ export function damageLevel({ current, max }: Gauge): VehicleDamage | null {
   return (max - current) * 2 > max ? 'major' : 'minor';
 }
 
-/** An owned vehicle as it is now, by its item data (untrusted) and its live catalog row; null when nobody knows its SDP. */
-export function vehicleState(itemData: unknown, catalogItem: object | null): VehicleState | null {
-  const max = maxSdp(itemData, catalogItem);
-  if (max === null) return null;
+/** #593: armor that is worn off is Minor Damage too, so somebody can repair it. */
+export const vehicleDamage = (sdp: Gauge, sp: Gauge): VehicleDamage | null => damageLevel(sdp) ?? (sp.current < sp.max ? 'minor' : null);
+
+/** An owned vehicle as it is now, by its item data (untrusted), its live catalog row and what its upgrades add (#593); null when nobody knows its SDP. */
+export function vehicleState(itemData: unknown, catalogItem: object | null, effects: { sdp: number; sp: number }): VehicleState | null {
+  const stock = maxSdp(itemData, catalogItem);
+  if (stock === null) return null;
+  const max = Math.min(VEHICLE_LIMITS.sdp.max, stock + effects.sdp);
   const data = asObject(itemData);
   const sdp = gauge(ownValue(data, CURRENT_SDP_KEY), max);
-  const damage = damageLevel(sdp);
-  return { sdp, sp: gauge(ownValue(data, 'current_sp'), 0), damage, destroyed: damage === 'destroyed' };
+  const sp = gauge(ownValue(data, CURRENT_SP_KEY), effects.sp);
+  const damage = vehicleDamage(sdp, sp);
+  return { sdp, sp, damage, destroyed: damage === 'destroyed' };
 }
 
 /** What is left by the stored row alone; null when nothing was ever lost. Without the catalog, for who cannot ask it. */
@@ -103,6 +117,6 @@ export function vehicleRepairRule(damage: VehicleDamage, rows: readonly VehicleR
 
 export const DAMAGE_TEXT: Readonly<Record<VehicleDamage, string>> = { minor: 'Minor Damage', major: 'Major Damage', destroyed: 'Destroyed' };
 /** `SDP 20/35, Minor Damage`. */
-export const sdpText = ({ sdp, damage }: Pick<VehicleState, 'sdp' | 'damage'>): string => `SDP ${sdp.current}/${sdp.max}${damage === null ? '' : `, ${DAMAGE_TEXT[damage]}`}`;
+export const sdpText = ({ sdp, sp, damage }: Pick<VehicleState, 'sdp' | 'sp' | 'damage'>): string => `SDP ${sdp.current}/${sdp.max}${sp.max > 0 ? `, SP ${sp.current}/${sp.max}` : ''}${damage === null ? '' : `, ${DAMAGE_TEXT[damage]}`}`;
 export const hitText = (hit: VehicleHit): string =>
   `${hit.name} loses ${hit.before - hit.after} SDP: ${hit.after}/${hit.max} left${hit.damage === null ? '' : `, ${DAMAGE_TEXT[hit.damage]}`}.${hit.destroyed ? ' It cannot move and is no cover.' : ''}${hit.repair_ended ? ' The repair that was under way is lost.' : ''}`;

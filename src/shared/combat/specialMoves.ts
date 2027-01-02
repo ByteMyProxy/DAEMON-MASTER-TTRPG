@@ -29,6 +29,7 @@ export const MOVE_ERRORS = {
   HEAD: 'Only a Bone Breaking or Pressure Point Strike can go for the head',
   MOVED: 'moved must be true or false, and only for a Flying Kick',
   NO_SHIELD: 'A shield can only be put in the way of a strike',
+  NO_GLASS: 'no_glass is for a strike only',
   /** 409s */
   NO_ROW: 'The rules of this Special Move are not in the catalog. Import the Core Rulebook again',
   NO_INJURY: 'The Critical Injury of this Special Move is not in the catalog',

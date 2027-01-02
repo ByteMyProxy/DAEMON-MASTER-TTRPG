@@ -76,13 +76,13 @@ describe('SDP', () => {
     expect((await post(`/api/inventory/${d.me}/checkout`, { source: 'street', items: [{ itemKey: 'vehicles:scrap bike', quantity: 1 }] })).status).toBe(201);
     const bike = d.rows()[0].id;
     expect(d.data(bike)).not.toHaveProperty('current_sdp');
-    expect((await d.status()).vehicles).toEqual([{ inventory_id: bike, name: 'Scrap Bike', sdp: { current: 12, max: 12 }, sp: { current: 0, max: 0 }, damage: null, destroyed: false, move: 33, upgrades: [] }]);
+    expect((await d.status()).vehicles).toEqual([{ inventory_id: bike, name: 'Scrap Bike', sdp: { current: 12, max: 12 }, sp: { current: 0, max: 0 }, damage: null, destroyed: false, move: 33, upgrades: [], seats: null }]);
     expect((await d.status()).repairs).toEqual([]);
     expect((await d.hit(bike, 4)).body).toEqual({ inventory_id: bike, name: 'Scrap Bike', before: 12, after: 8, max: 12, damage: 'minor', destroyed: false, repair_ended: false });
     expect((await d.hit(bike, 1000)).body).toMatchObject({ before: 8, after: 0, damage: 'destroyed', destroyed: true });
     expect((await d.hit(bike, 5)).body).toMatchObject({ before: 0, after: 0 });
     expect((await d.status()).vehicles[0]).toMatchObject({ sdp: { current: 0, max: 12 }, damage: 'destroyed', destroyed: true });
-    expect(projectInventoryForGM(d.rows(), () => undefined as never, undefined, undefined, undefined, undefined, [], (r) => inventoryService.vehicleStateOf(r))[0]).toMatchObject({ sdp: '0/12', condition: 'destroyed' });
+    expect(projectInventoryForGM(d.rows(), () => undefined as never, undefined, undefined, undefined, undefined, [], (r) => inventoryService.getVehicles(d.me).find((v) => v.inventory_id === r.id) ?? null)[0]).toMatchObject({ sdp: '0/12', condition: 'destroyed' });
     expect(inventoryService.worthOf(d.me, bike).broken).toBe(true); // neither sold nor traded, like anything destroyed
   });
   it('refuses a wrong amount, somebody else\'s vehicle, another item and one without a known SDP', async () => {

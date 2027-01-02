@@ -87,6 +87,23 @@ it('a vehicle as the target (#590): its weak point and nothing else, no dodge, a
   expect(areas()).toEqual(['Body', 'Head', 'Leg', 'Held item']);
 });
 
+it('a target behind bulletproof glass (#593): said, and sent only when the window is open', async () => {
+  const glass = { vehicle_id: 'van', vehicle: '[EXAMPLE] van', window: 2, left: 5, max: 9 };
+  const rider = row('rider', { aboard: 'van', glass } as Partial<CombatantView>);
+  await act(async () => { useCombatStore.setState({ targetId: 'rider' }); });
+  await show(status(gun('gun')), view(null, YOU, VAN, rider));
+  expect(text()).toContain('(window 2, HP 5/9): it takes all of a hit');
+  await click(card('Brawling'));
+  await click(goButton(container));
+  expect(api.post.mock.calls.at(-1)![1]).not.toHaveProperty('no_glass');
+  const box = [...container.querySelectorAll('label')].find((l) => l.textContent?.includes('bulletproof glass'))!.querySelector('button')!;
+  await click(box);
+  await click(goButton(container));
+  expect(api.post.mock.calls.at(-1)![1]).toMatchObject({ no_glass: true });
+  await show(status(gun('gun')), view(null, { ...YOU, aboard: 'van' } as CombatantView, VAN, rider)); // in the same vehicle
+  expect(text()).not.toContain('bulletproof glass');
+});
+
 afterEach(() => {
   resetBoard();
   act(() => { root.unmount(); });

@@ -330,6 +330,8 @@ export interface AttackRequestInput {
   dodge?: boolean;
   /** #525: the target puts a shield in the way instead of any defense of their own. */
   interpose?: boolean;
+  /** #593: the bulletproof glass the target sits behind is open or not in the way. */
+  noGlass?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
   modifiers?: RequestTerm[];
   /** #494: the player's Luck for this attack; sent only above 0. */
@@ -371,6 +373,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.dodge = i.dodge === true && !i.interpose;
   }
   if (i.interpose) body.interpose = true;
+  if (i.noGlass) body.no_glass = true;
   if (!usesRange(i.kind)) body.in_reach = true; // the form attacks only a target within reach (#520)
   if (i.kind === 'brawling' && i.cyberarm) body.cyberarm = true;
   if (!isUnarmed(i.kind)) {
@@ -639,14 +642,14 @@ export function shooterText(shooter: CombatResult['shooter']): string | null {
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
 export function ammoText({ gm_effect, ...r }: Parameters<typeof roundText>[0] & Pick<CombatResult, 'gm_effect'>): string | null {
   // #598: what a weapon without damage does when it hits
-  const open = gm_effect && r.attack?.hit && !r.shield && !r.human_shield && !r.resist ? 'This weapon deals no damage: the GM says what the hit does' : null;
+  const open = gm_effect && r.attack?.hit && !r.shield && !r.human_shield && !r.window && !r.resist ? 'This weapon deals no damage: the GM says what the hit does' : null;
   return [roundText(open ? { ...r, attack: undefined, ammo: r.ammo && { ...r.ammo, gm: undefined } } : r), open].filter((t) => t !== null).join('. ') || null;
 }
 
-function roundText({ ammo, thrown, attack, shield, human_shield, ...own }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield' | 'human_shield'>>): string | null {
+function roundText({ ammo, thrown, attack, shield, human_shield, window, ...own }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield' | 'human_shield' | 'window'>>): string | null {
   const { resist, damage } = human_shield ?? own; // #526: the person in the way took it
   if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
-  const rest = (ammo.gm && !shield) || (attack?.hit && !resist && !damage && !shield); // #525: a shield stops all of it
+  const rest = (ammo.gm && !shield && !window) || (attack?.hit && !resist && !damage && !shield && !window); // #525, #593: a shield and glass stop all of it
   const left = ammo.left === undefined ? '' : ammo.left > 0 ? `; ${ammo.left} left` : '; the weapon is empty now';
   return `${thrown ? 'Thrown' : 'Fired'}: ${ammo.name}${left}${rest ? '. The GM settles what else this ammunition does' : ''}`;
 }

@@ -79,6 +79,17 @@ async function scene(skills: Record<string, number> = { 'Martial Arts (Karate)':
 }
 
 describe('a strike', () => {
+  it('meets the bulletproof glass of a vehicle (#593), unless the table says that the window is open', async () => {
+    const s = await scene();
+    const van = ok(await post(`/api/game/encounter/${s.id}/vehicles`, { name: '[EXAMPLE] Van', sdp: 50, glass: 100 }), 201).body.combatant.id as string;
+    ok(await post(`/api/game/encounter/${s.id}/combatants/${s.guard}/condition`, { aboard: van }));
+    const { strike } = await s.move(s.player, s.guard, 'bone_breaking', [2, 9, 1, 1]);
+    expect(strike).toMatchObject({ window: { hp_after: 98 }, hp_after: 20 });
+    expect(strike).not.toHaveProperty('aimed_injury');
+    const open = ok(await s.http(s.thug, s.guard, 'bone_breaking', { no_glass: true })).body.strike;
+    expect(open).not.toHaveProperty('window');
+    await expect(s.move(s.thug, s.guard, 'armor_breaking', [], { noGlass: true })).rejects.toThrow(MOVE_ERRORS.NO_GLASS);
+  });
   it('is one attack with its own form that takes the whole Action, and gives its injury also when armor stops the damage', async () => {
     const s = await scene();
     await s.roll();
