@@ -331,4 +331,11 @@ describe('RerankService', () => {
       expect(() => new RerankService()).toThrow(ValidationError);
     });
   });
+
+  it('sends no half character (#460)', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, body: makeBody('[{"index":0,"score":0.5}]') } as never);
+    const { reranked } = await new RerankService().rerankWithStatus('q\ud83d', [makeChunk('1', 1, '\ude00 \u{1F600}')], 1);
+    expect(reranked).toBe(true);
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string)).toMatchObject({ query: 'q\uFFFD', texts: ['\uFFFD \u{1F600}'] });
+  });
 });

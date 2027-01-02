@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
 import {
+  cutText,
   DocumentChunker, lineNeedsChange, normalizeNonceLine, normalizeNonceSection, textWriter, type Section, type TextWriter,
 } from '../../utils/chunking.js';
 import { PAGE_MARKER_RE } from '../recovery/types.js';
@@ -80,12 +81,12 @@ export type PagedSection = Omit<Section, 'path'> & { pathH1?: string; pathH2?: s
 
 /**
  * #426: the section path, exactly the pre-#426 `currentPath || undefined`: an H1 sets the path to the H1 (<= 500,
- * unsliced); an H2 joins with `' > '` only after a non-empty H1, then `.slice(0, 1000)`; `''` -> `undefined`.
+ * unsliced); an H2 joins with `' > '` only after a non-empty H1, then `cutText(…, 1000)`; `''` -> `undefined`.
  */
 export function sectionPath(s: { pathH1?: string; pathH2?: string }): string | undefined {
   return s.pathH2 === undefined
     ? ((s.pathH1 ?? '') || undefined)
-    : ((s.pathH1 ? `${s.pathH1} > ${s.pathH2}` : s.pathH2).slice(0, 1000) || undefined);
+    : (cutText(s.pathH1 ? `${s.pathH1} > ${s.pathH2}` : s.pathH2, 1000) || undefined);
 }
 
 /** #426: fixed text (no counts), also in the server SAFE_MESSAGES list. */
@@ -293,11 +294,11 @@ export class MarkdownExtractor {
       // Update tracking state AFTER saving previous section
       // Caps: section_title <= 500 chars, section_path <= 1000 chars (bound user-controlled input)
       if (h.level === 1) {
-        curH1 = h.capture.trim().slice(0, 500);
+        curH1 = cutText(h.capture.trim(), 500);
         curH2 = undefined;
         curTitle = curH1;
       } else if (h.level === 2) {
-        curH2 = h.capture.trim().slice(0, 500);
+        curH2 = cutText(h.capture.trim(), 500);
         curTitle = curH2;
       }
       outPos += lineLen;
@@ -671,7 +672,7 @@ export class MarkdownExtractor {
         if (truncated) {
           console.warn(`[storeParentSections] Section ${s.index} of document ${documentId} truncated from ${s.text.length} to ${MAX_PARENT_CONTENT} bytes`);
         }
-        const content = truncated ? s.text.slice(0, MAX_PARENT_CONTENT) : s.text;
+        const content = truncated ? cutText(s.text, MAX_PARENT_CONTENT) : s.text;
         stmt.run(id, documentId, content, s.title ?? null, sectionPath(s) ?? null, s.index, s.index,
           s.pdfPageStart ?? null, s.pdfPageEnd ?? null);
         idMap.set(s.index, id);

@@ -11,7 +11,7 @@ import {
   NotFoundError
 } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
-import { DocumentChunker, type Section } from '../../utils/chunking.js';
+import { cutText, DocumentChunker, type Section } from '../../utils/chunking.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
 import { runPageTextChild } from './pagetext.child.js';
 import { PAGETEXT_MAX_TEXT_BYTES } from '../recovery/caps.js';
@@ -235,7 +235,7 @@ export class PDFExtractor {
         if (truncated) {
           console.warn(`[storeParentSections] Section ${s.index} of document ${documentId} truncated from ${s.text.length} to ${MAX_PARENT_CONTENT} bytes`);
         }
-        const content = truncated ? s.text.slice(0, MAX_PARENT_CONTENT) : s.text;
+        const content = truncated ? cutText(s.text, MAX_PARENT_CONTENT) : s.text;
         stmt.run(id, documentId, content, s.title ?? null, s.path ?? null, s.index, s.index);
         idMap.set(s.index, id);
       }

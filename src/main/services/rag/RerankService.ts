@@ -1,5 +1,6 @@
 import type { ChunkResult } from '../../../shared/types/rag.js';
 import { ValidationError } from '../../../shared/errors.js';
+import { wellFormed } from '../../../shared/utils/wellFormed.js';
 
 export class RerankService {
   private teiUrl: string;
@@ -64,8 +65,8 @@ export class RerankService {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            query,
-            texts: chunks.map(c => c.content),
+            query: wellFormed(query), // #460
+            texts: chunks.map(c => wellFormed(c.content)),
             truncate: true,
           }),
           signal: controller.signal,
