@@ -3,9 +3,9 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
 import {
-  cutText,
   DocumentChunker, lineNeedsChange, normalizeNonceLine, normalizeNonceSection, textWriter, type Section, type TextWriter,
 } from '../../utils/chunking.js';
+import { cutText } from '../../../shared/utils/wellFormed.js';
 import { PAGE_MARKER_RE } from '../recovery/types.js';
 import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';

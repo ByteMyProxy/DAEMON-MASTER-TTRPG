@@ -11,7 +11,8 @@ import {
   NotFoundError
 } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
-import { cutText, DocumentChunker, type Section } from '../../utils/chunking.js';
+import { DocumentChunker, type Section } from '../../utils/chunking.js';
+import { cutText } from '../../../shared/utils/wellFormed.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
 import { runPageTextChild } from './pagetext.child.js';
 import { PAGETEXT_MAX_TEXT_BYTES } from '../recovery/caps.js';

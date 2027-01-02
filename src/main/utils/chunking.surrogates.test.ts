@@ -1,6 +1,7 @@
 // #460: no cut of the chunker splits a character outside the BMP. Fixtures are synthetic [EXAMPLE] data.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cutText, DocumentChunker, type RawChunk } from './chunking.js';
+import { DocumentChunker, type RawChunk } from './chunking.js';
+import { cutText } from '../../shared/utils/wellFormed.js';
 
 const NONCE = '0123456789abcdef';
 const LONE = /\p{Surrogate}/u;

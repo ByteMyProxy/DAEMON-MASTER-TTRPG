@@ -19,6 +19,7 @@ import { isValidUUID } from '../../../shared/utils/uuid.js';
 import { upgradeRuleText } from '../../../shared/data/vehicleUpgrades.js';
 import { CHARACTER_STATS } from '../../../shared/data/catalogGuards.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
+import { wellFormed } from '../../../shared/utils/wellFormed.js';
 
 /** #476 security review: every line separator in a descriptor word becomes a space before stripInvisible (which would
  * delete it and join two words); escape-only regex, linear. */
@@ -707,9 +708,10 @@ export class VectorizationService {
       catName: string,
       items: Array<{ id: string; text: string; name: string }>
     ): Promise<void> => {
-      // Deduplicate by ID — same item appears in multiple sourcebooks (Core + Night Market etc.)
+      // Deduplicate by ID — same item appears in multiple sourcebooks (Core + Night Market etc.). The id as it is stored
+      // (#889): two that differ only in half a character would be equal at ChromaDB, which refuses duplicates.
       const seen = new Set<string>();
-      items = items.filter(it => seen.has(it.id) ? false : (seen.add(it.id), true));
+      items = items.map(it => ({ ...it, id: wellFormed(it.id) })).filter(it => seen.has(it.id) ? false : (seen.add(it.id), true));
       // #253: embed every item BEFORE touching the index. If TEI is down, generateEmbeddings throws here and
       // the category's existing chunks are kept (the category is reported failed) instead of being emptied.
       const embeddings: number[][] = [];

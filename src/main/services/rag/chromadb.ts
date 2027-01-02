@@ -24,8 +24,9 @@ function toChromaWhere(where: Record<string, string>, label: string): Record<str
 }
 
 /** #460: one half character anywhere would make ChromaDB refuse the whole batch. */
-function wellFormedRecords(documents: string[], metadatas: Record<string, string>[]): { documents: string[]; metadatas: Record<string, string>[] } {
+function wellFormedRecords(ids: string[], documents: string[], metadatas: Record<string, string>[]): { ids: string[]; documents: string[]; metadatas: Record<string, string>[] } {
   return {
+    ids: ids.map(wellFormed),
     documents: documents.map(wellFormed),
     metadatas: metadatas.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'string' ? wellFormed(v) : v]))),
   };
@@ -205,13 +206,13 @@ export class ChromaDBService {
     embeddings?: number[][]
   ): Promise<void> {
     const collection = await this.getOrCreateCollection(collectionName);
-    const records = wellFormedRecords(documents, metadatas);
+    const records = wellFormedRecords(ids, documents, metadatas);
     if (embeddings) {
       // Pre-computed embeddings: pass both documents (stored clean) and embeddings (indexed)
-      await collection.add({ ids, embeddings, ...records });
+      await collection.add({ embeddings, ...records });
     } else {
       // Let collection's embeddingFunction generate embeddings from documents
-      await collection.add({ ids, ...records });
+      await collection.add(records);
     }
   }
 
@@ -223,11 +224,11 @@ export class ChromaDBService {
     embeddings?: number[][]
   ): Promise<void> {
     const collection = await this.getOrCreateCollection(collectionName);
-    const records = wellFormedRecords(documents, metadatas);
+    const records = wellFormedRecords(ids, documents, metadatas);
     if (embeddings) {
-      await collection.upsert({ ids, embeddings, ...records });
+      await collection.upsert({ embeddings, ...records });
     } else {
-      await collection.upsert({ ids, ...records });
+      await collection.upsert(records);
     }
   }
 

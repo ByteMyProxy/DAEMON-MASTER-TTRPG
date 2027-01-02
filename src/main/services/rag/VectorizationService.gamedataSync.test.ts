@@ -118,6 +118,23 @@ describe('VectorizationService.syncGameData (#253)', () => {
     expect(report).toEqual({ status: 'synced', synced: CATS, failed: [] });
   });
 
+  it('#889: the id of a Defense never ends in half a character', async () => {
+    snapshot = { ...empty(), 'net-architecture': [
+      { name: `${'\u2057'.repeat(127)}***\u{1F600}`, kind: 'active', description: '[EXAMPLE] Hums.', data: '[EXAMPLE]' },
+    ] };
+    await svc.syncGameData('net-architecture');
+    const ids = chroma.upsertDocuments.mock.calls.at(-1)![3] as string[];
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).toMatch(/^gamedata:net-architecture:defense-\P{Surrogate}+$/u);
+  });
+
+  it('#889: names that differ only in half a character give one id, not two equal ones', async () => {
+    snapshot = { ...empty(), 'net-architecture': ['*\ud800', '*\ud801'].map((name) => (
+      { name, kind: 'active', description: '[EXAMPLE] Hums.', data: '[EXAMPLE]' })) };
+    await svc.syncGameData('net-architecture');
+    expect(chroma.upsertDocuments.mock.calls.at(-1)![3]).toEqual(['gamedata:net-architecture:defense-*\uFFFD']);
+  });
+
   it('#468: indexes situational modifiers as one chunk for the whole category with the catalog label', async () => {
     snapshot = { ...empty(), 'situational-modifiers': [
       { name: '[EXAMPLE] Thick Fog', value: -2 }, { name: '[EXAMPLE] Steady Rest', value: 1, description: 'Invented.' },

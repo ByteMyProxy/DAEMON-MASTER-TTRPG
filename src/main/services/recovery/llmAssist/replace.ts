@@ -8,7 +8,8 @@ import fs from 'fs';
 import { StringDecoder } from 'string_decoder';
 import type Database from 'better-sqlite3';
 import type { TextChunk } from '../../../../shared/types/rag.js';
-import { cutText, findBlocks, normalizeNonceSection, type BlockSpan } from '../../../utils/chunking.js';
+import { findBlocks, normalizeNonceSection, type BlockSpan } from '../../../utils/chunking.js';
+import { cutText } from '../../../../shared/utils/wellFormed.js';
 import {
   beginIngest,
   deleteBlocker,

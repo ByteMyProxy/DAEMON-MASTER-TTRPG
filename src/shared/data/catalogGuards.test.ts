@@ -343,6 +343,14 @@ describe('dedupNameKey input cap (#261 security run-2)', () => {
     expect(key.length).toBeLessThanOrEqual(DEDUP_NAME_KEY_MAX_INPUT);
     expect(dedupNameKey('Kevlar ®')).toBe(dedupNameKey('kevlar®'));
   });
+  it('neither cut leaves half a character (#889)', async () => {
+    const { dedupNameKey, meaningNameKey } = await import('../types/gamedata.js');
+    // After NFKC (U+2057 becomes four marks) the smiley sits on the cut; no letter or digit, so the meaning key is this key.
+    const marks = '\u2057'.repeat(127) + '***';
+    expect(dedupNameKey(`${marks}\u{1F600}`)).toBe(dedupNameKey(marks));
+    expect(meaningNameKey(`${marks}\u{1F600}`)).toBe(dedupNameKey(marks));
+    expect(dedupNameKey(`${'x'.repeat(511)}\u{1F600}`)).toBe('x'.repeat(511)); // the cut before NFKC
+  });
 });
 
 // #359 Phase 3 (decision 3): the guards enforce the numeric ranges the extractor schemas (GameDataExtractor.ts Ajv)
