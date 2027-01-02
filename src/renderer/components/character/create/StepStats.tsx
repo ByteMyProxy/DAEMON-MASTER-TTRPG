@@ -9,8 +9,9 @@ import { creationBodyEffects, EDIT_DERIVED_NOTE, getDerivedValues } from './comp
 import { useCatalogStore } from '@/state/catalogStore';
 import { withKit } from './kitState';
 import {
-  CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN, DEFAULT_STAT_RANK, STAT_RANKS, statPointBudget,
+  CREATION_STAT_MAX, CREATION_STAT_MIN, DEFAULT_STAT_RANK, STAT_RANKS, statPointBudget,
 } from '@shared/data/creationRules';
+import { MAX_RANK, START_RANK } from '@shared/rules/roleRanks';
 import type { StepProps } from './WizardShell';
 import type { CharacterStats, CyberpunkRole } from '@shared/types/character';
 import { guidedMethod } from '@shared/data/creationMethods';
@@ -23,7 +24,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
   const pointBuy = guidedMethod(state.character.creation_method) === undefined;
   const role = state.character.role as CyberpunkRole | undefined;
   const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
-  const roleAbilityRank = state.character.role_ability_rank ?? CREATION_ROLE_RANK;
+  const roleAbilityRank = state.character.role_ability_rank;
 
   // Calculate points remaining
   const pointsUsed = useMemo(() => {
@@ -196,37 +197,31 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
             <span className="w-40 text-text font-medium">
               {roleAbility.name}
             </span>
-            {state.editing && (
-              <Button
-                variant="outline"
-                size="icon"
-                disabled={roleAbilityRank <= 1}
-                onClick={() =>
-                  dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank - 1 })
-                }
-              >
-                −
-              </Button>
-            )}
-            <div className="w-10 text-center text-neon-cyan font-bold text-lg">
-              {roleAbilityRank}
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Lower the rank"
+              disabled={roleAbilityRank === undefined || roleAbilityRank <= START_RANK}
+              onClick={() => dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank! - 1 })}
+            >
+              −
+            </Button>
+            <div className={`${roleAbilityRank === undefined ? 'px-2' : 'w-10'} text-center text-neon-cyan font-bold text-lg`}>
+              {roleAbilityRank ?? 'not set'}
             </div>
-            {state.editing && (
-              <Button
-                variant="outline"
-                size="icon"
-                disabled={roleAbilityRank >= 10}
-                onClick={() =>
-                  dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank + 1 })
-                }
-              >
-                +
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Raise the rank"
+              disabled={roleAbilityRank !== undefined && roleAbilityRank >= MAX_RANK}
+              onClick={() => dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: Math.max(START_RANK, (roleAbilityRank ?? 0) + 1) })}
+            >
+              +
+            </Button>
           </div>
           {!state.editing && (
             <p className="mt-2 text-xs text-text-muted">
-              Every new character starts at rank {CREATION_ROLE_RANK} (Core PDF p.43).
+              Every new character starts at rank {START_RANK} (Core PDF p.43). More only with your GM's permission, less never (p.143).
             </p>
           )}
         </div>

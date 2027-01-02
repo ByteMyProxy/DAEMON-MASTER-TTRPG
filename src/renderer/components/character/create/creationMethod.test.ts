@@ -116,7 +116,7 @@ describe('creation method (#484)', () => {
     expect(statList(state)).toEqual(Array(10).fill(7));
     expect(container.textContent).toContain('Rolled 7');
     expect(marked()).toEqual(CHARACTER_STATS.map((_, column) => [7, column]));
-    expect(buttons().filter((b) => ['+', '−'].includes(b.textContent!.trim()))).toEqual([]);
+    expect(buttons().filter((b) => ['+', '−'].includes(b.textContent!.trim())).map((b) => b.getAttribute('aria-label'))).toEqual(['Lower the rank', 'Raise the rank']); // the Role Ability's (#501)
     expect(roll()).toBeUndefined();
     expect(container.textContent).not.toContain('Points Remaining');
     expect(checkCompliance(state).filter((w) => w.field.startsWith('stat'))).toEqual([]);

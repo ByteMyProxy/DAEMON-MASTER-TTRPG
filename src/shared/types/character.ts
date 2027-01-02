@@ -15,29 +15,39 @@ import type { Patron } from '../data/patron.js';
 import type { BoughtQuality } from '../data/weaponQuality.js';
 import type { KitChoices } from '../data/roleKits.js';
 import type { SheetFields } from '../data/sheetNotes.js';
+import type { RoleRank } from '../rules/roleRanks.js';
 
 /** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
 export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
 
 export type CyberpunkRole = typeof CYBERPUNK_ROLES[number];
 
-/** The Role Ability of each role, named as in the Core Rulebook (PDF p.31-40). Its check has no STAT (FAQ p.2). */
-export const ROLE_ABILITIES: Record<CyberpunkRole, { name: string }> = {
-  Solo:      { name: 'Combat Awareness' },
-  Netrunner: { name: 'Interface' },
-  Tech:      { name: 'Maker' },
-  Medtech:   { name: 'Medicine' },
-  Media:     { name: 'Credibility' },
-  Exec:      { name: 'Teamwork' },
-  Lawman:    { name: 'Backup' },
-  Fixer:     { name: 'Operator' },
-  Nomad:     { name: 'Moto' },
-  Rockerboy: { name: 'Charismatic Impact' },
+/** How a Role Ability is rolled by itself (#501): `check` is 1d10 + rank without a STAT (FAQ p.2); `none` has no such roll (PDF p.145-166). */
+export type RoleAbilityRoll = 'check' | 'none';
+
+/** The Role Ability of each role, named as in the Core Rulebook (PDF p.31-40). */
+export const ROLE_ABILITIES: Record<CyberpunkRole, { name: string; roll: RoleAbilityRoll }> = {
+  Solo:      { name: 'Combat Awareness', roll: 'none' },
+  Netrunner: { name: 'Interface', roll: 'check' },
+  Tech:      { name: 'Maker', roll: 'none' },
+  Medtech:   { name: 'Medicine', roll: 'none' },
+  Media:     { name: 'Credibility', roll: 'check' },
+  Exec:      { name: 'Teamwork', roll: 'none' },
+  // Not 1d10 + rank against a DV: its own roll is #514
+  Lawman:    { name: 'Backup', roll: 'none' },
+  Fixer:     { name: 'Operator', roll: 'none' },
+  Nomad:     { name: 'Moto', roll: 'none' },
+  Rockerboy: { name: 'Charismatic Impact', roll: 'check' },
 };
 
 /** The Role Ability name of a stored role; undefined for anything but the ten roles (prototype names included). */
 export function roleAbilityName(role: unknown): string | undefined {
   return typeof role === 'string' && Object.hasOwn(ROLE_ABILITIES, role) ? ROLE_ABILITIES[role as CyberpunkRole].name : undefined;
+}
+
+/** Whether the Role Ability of a stored role is rolled as a check of its own. */
+export function hasRoleCheck(role: unknown): boolean {
+  return typeof role === 'string' && Object.hasOwn(ROLE_ABILITIES, role) && ROLE_ABILITIES[role as CyberpunkRole].roll === 'check';
 }
 
 export type CharacterOrigin = 'template' | 'exported';
@@ -184,7 +194,10 @@ export interface CyberpunkCharacter extends SheetFields {
   wounds?: string[];
   conditions?: string[];
   critical_injuries?: ActiveCriticalInjury[];
+  /** The rank in `role`; derived from `role_ranks` (`rules/roleRanks.ts`, which alone writes both). */
   role_ability_rank?: number;
+  /** #501: server-owned. */
+  role_ranks?: RoleRank[];
 }
 
 export interface CharacterSummary {

@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { DiceTrayPanel } from './DiceTrayPanel';
 import { useCampaignStore } from '@/state/campaignStore';
+import { ROLE_ABILITIES } from '@shared/types/character';
 import { useDiceStore } from '@/state/diceStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 
@@ -25,7 +26,7 @@ describe('Dice Tray role ability (#652)', () => {
   it('posts role_ability with the rank and records the server block', async () => {
     useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as never });
     api.get.mockImplementation(async (url: string) => (url === `/api/game/character/${CAMPAIGN}`
-      ? { character: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [] }, campaign_character_id: 'c-1' }
+      ? { character: { role: 'Media', role_ability_rank: 4, stats: {}, skills: [] }, campaign_character_id: 'c-1' }
       : { items: [] }));
     api.post.mockResolvedValue({
       d10Roll: 5, total: 5, critical: false, fumble: false, stat: 0, skill: 4, modifier: -4,
@@ -36,9 +37,9 @@ describe('Dice Tray role ability (#652)', () => {
     const root = createRoot(container);
     await act(async () => { root.render(createElement(DiceTrayPanel)); });
     act(() => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
-    const select = [...container.querySelectorAll('select')].find((s) => s.textContent!.includes('Combat'))!;
+    const select = [...container.querySelectorAll('select')].find((s) => s.textContent!.includes('Credibility'))!;
     act(() => {
-      select.value = [...select.options].find((o) => o.textContent!.includes('Combat'))!.value;
+      select.value = [...select.options].find((o) => o.textContent!.includes('Credibility'))!.value;
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await act(async () => {
@@ -46,6 +47,21 @@ describe('Dice Tray role ability (#652)', () => {
     });
     expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 4, campaign_id: CAMPAIGN });
     expect(useDiceStore.getState().sessionHistory.at(-1)).toMatchObject({ total: 5, stat: 0, skill: 4, modifier: -4 });
+    act(() => { root.unmount(); });
+  });
+
+  it.each(['Solo', 'Tech', 'Medtech', 'Exec', 'Lawman', 'Fixer', 'Nomad'] as const)('offers no rank + 1d10 for a %s (#501)', async (role) => {
+    useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as never });
+    api.get.mockImplementation(async (url: string) => (url === `/api/game/character/${CAMPAIGN}`
+      ? { character: { role, role_ability_rank: 4, stats: {}, skills: [{ name: 'Brawling', level: 2, stat: 'DEX' }] }, campaign_character_id: 'c-1' }
+      : { items: [] }));
+    const container = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(container);
+    await act(async () => { root.render(createElement(DiceTrayPanel)); });
+    act(() => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    const offered = [...container.querySelectorAll('option')].map((o) => o.textContent!);
+    expect(offered.some((o) => o.includes('Brawling'))).toBe(true);
+    expect(offered.some((o) => o.includes(ROLE_ABILITIES[role].name))).toBe(false);
     act(() => { root.unmount(); });
   });
 

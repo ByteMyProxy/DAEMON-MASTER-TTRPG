@@ -6,6 +6,8 @@ import type { CyberpunkCharacter } from '../../shared/types/character.js';
 import { authorizeCharacterAccess, authorizeCampaignAccess } from '../middleware/auth.js';
 import { assignmentRateLimiter } from '../middleware/rateLimiter.js';
 import { validateSheetPatch } from '../../shared/schemas/character-library.js';
+import { isOpenRank, ROLE_RANK_ERRORS } from '../../shared/rules/roleRanks.js';
+import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { SHEET_ERRORS, type SheetPatch } from '../../shared/data/sheetNotes.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
@@ -69,6 +71,20 @@ router.patch('/:id/sheet', authorizeCharacterAccess, async (req: Request, res: R
     if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid character ID format');
     if (!validateSheetPatch(req.body)) throw new ValidationError(SHEET_ERRORS.INVALID);
     const { campaignId } = svc.characterManager.updateSheet(req.params.id, req.body as SheetPatch);
+    await mirrorSheet(svc, campaignId);
+    res.json(await svc.characterManager.get(req.params.id));
+  } catch (error) { next(error); }
+});
+
+// POST /api/characters/:id/role-rank — a Role Ability rank that is missing or below the start (#501)
+router.post('/:id/role-rank', authorizeCharacterAccess, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid character ID format');
+    const body = asObject(req.body);
+    const rank = ownValue(body, 'rank');
+    if (!isOpenRank(rank) || Object.keys(body!).length !== 1) throw new ValidationError(ROLE_RANK_ERRORS.INVALID);
+    const { campaignId } = svc.characterManager.setStartRank(req.params.id, rank);
     await mirrorSheet(svc, campaignId);
     res.json(await svc.characterManager.get(req.params.id));
   } catch (error) { next(error); }

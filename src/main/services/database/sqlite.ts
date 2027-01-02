@@ -7,6 +7,7 @@ import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/da
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { legacyDeckLinks, type LinkRow } from '../../../shared/netrunning/deck.js';
+import { readRoleRanks, storeRoleRanks } from '../../../shared/rules/roleRanks.js';
 import { currentLuck } from '../../../shared/rules/luck.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 
@@ -252,6 +253,9 @@ export class DatabaseService {
     }
     if (currentVersion < 71) {
       this.migrateToV71();
+    }
+    if (currentVersion < 72) {
+      this.migrateToV72();
     }
   }
 
@@ -1842,6 +1846,22 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'corp_police')) this.db.exec('ALTER TABLE encounters ADD COLUMN corp_police TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(70);
+    })();
+  }
+
+  /** #501: the bare Role Ability rank becomes a record of its gains (`shared/rules/roleRanks.ts`). A row without a usable rank stays without one. Safe to run twice. */
+  private migrateToV72(): void {
+    this.db.transaction(() => {
+      const update = this.db.prepare('UPDATE characters SET data = ? WHERE id = ?');
+      for (const row of this.db.prepare('SELECT id, data FROM characters').all() as Array<{ id: string; data: string }>) {
+        const data = parseJsonObject(row.data);
+        const ranks = readRoleRanks(data);
+        if (data === null || ranks.length === 0) continue;
+        storeRoleRanks(data, ranks);
+        const json = JSON.stringify(data);
+        if (json.length <= MAX_CHARACTER_DATA_LENGTH) update.run(json, row.id); // else `readRoleRanks` derives it each time
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(72);
     })();
   }
 

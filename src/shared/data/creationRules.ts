@@ -7,6 +7,7 @@ import { CHARACTER_STATS } from './catalogGuards.js';
 import { CREATION_METHODS, guidedMethod, statsOnTemplate, type GuidedMethod, type GuidedTemplates } from './creationMethods.js';
 import type { TemplateSkill } from '../types/gamedata.js';
 import { freeLanguageName, NATIVE_LANGUAGE_PLACEHOLDER } from './culturalOrigin.js';
+import { isOpenRank, START_RANK } from '../rules/roleRanks.js';
 import { isSpecialisationBase, normSkillName, parseSpecialised } from '../rules/improvement.js';
 
 /**
@@ -40,11 +41,8 @@ export const CREATION_SKILL_POINTS = 86;
 export const CREATION_BASIC_SKILL_MIN = 2;
 export const CREATION_MAX_SKILL_LEVEL = 6;
 
-/**
- * Starting Role Ability rank (Core Rulebook PDF p.43). FAQ p.2: it counts as having gained a Rank this many separate
- * times, so a role with sub-choices (e.g. Medtech specialties) makes one choice per gain. The per-role spread is #312.
- */
-export const CREATION_ROLE_RANK = 4;
+/** Starting Role Ability rank (Core Rulebook PDF p.43): that many single gains (FAQ p.2, `rules/roleRanks.ts`). The GM may allow more. */
+export const CREATION_ROLE_RANK = START_RANK;
 
 const basic = (name: string, stat: string): CharacterSkill =>
   ({ name, level: CREATION_BASIC_SKILL_MIN, stat } as CharacterSkill);
@@ -308,8 +306,8 @@ export function creationProblems(
   if (!guided && character.stat_rank !== undefined && !STAT_RANKS.some((r) => r.id === character.stat_rank)) {
     problems.push({ field: 'stat_rank', message: 'Unknown character rank' });
   }
-  if (character.role_ability_rank !== CREATION_ROLE_RANK) {
-    problems.push({ field: 'role_ability_rank', message: `Role Ability rank must be ${CREATION_ROLE_RANK} at creation` });
+  if (!isOpenRank(character.role_ability_rank)) {
+    problems.push({ field: 'role_ability_rank', message: `Role Ability rank must be at least ${CREATION_ROLE_RANK} at creation` });
   }
   return problems;
 }

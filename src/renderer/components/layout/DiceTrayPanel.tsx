@@ -9,7 +9,7 @@ import { apiClient } from '@/lib/api';
 import { extractRollHistory } from '@/lib/rollHistorySelectors';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CharacterSkill, CyberpunkRole } from '@shared/types/character';
-import { ROLE_ABILITIES } from '@shared/types/character';
+import { hasRoleCheck, ROLE_ABILITIES } from '@shared/types/character';
 import { withChipSkills } from '@shared/data/chipGear';
 import { chipTerm } from '@shared/data/skillChip';
 import { formatModifiers, modifierNote } from '@shared/dice/modifiers';
@@ -107,7 +107,7 @@ function DiceTray() {
       name, level: 0, stat: resolveCatalogSkill(skillCatalogMap, name)?.stat ?? '',
     })).sort((a, b) => a.name.localeCompare(b.name));
     const role = activeChar?.role as CyberpunkRole | undefined;
-    const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
+    const roleAbility = role && hasRoleCheck(role) ? ROLE_ABILITIES[role] : undefined; // #501: the others have no such roll
     if (!roleAbility || activeChar?.role_ability_rank === undefined) return base;
     // Role abilities roll as 1d10 + Rank only — no stat added.
     // Use a sentinel stat key so the stat lookup returns undefined → 0.

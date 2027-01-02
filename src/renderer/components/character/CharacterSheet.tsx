@@ -115,7 +115,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
         </TabsList>
 
         <TabsContent value="overview">
-          <OverviewTab character={character} characterId={characterId} campaignId={campaignId} />
+          <OverviewTab character={character} characterId={characterId} campaignId={campaignId} onSaved={hlActionsEnabled === false ? undefined : onCharacterChanged} />
         </TabsContent>
         <TabsContent value="skills">
           <SkillsTab character={character} characterId={characterId} campaignId={campaignId} />

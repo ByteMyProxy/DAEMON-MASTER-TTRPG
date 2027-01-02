@@ -475,7 +475,7 @@ describe('skillCreationCost (Complete Package)', () => {
 
 describe('creation limits block Finish for a new character only (#480)', () => {
   const broken = {
-    character: { ...NEW_CHARACTER, stats: { ...legalStats(), REF: 9 }, skills: [sk('Handgun', 8)], role_ability_rank: 7 },
+    character: { ...NEW_CHARACTER, stats: { ...legalStats(), REF: 9 }, skills: [sk('Handgun', 8)], role_ability_rank: 3 },
   };
 
   it('a legal new character has nothing to fix', () => {

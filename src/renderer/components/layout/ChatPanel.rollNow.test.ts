@@ -40,10 +40,10 @@ beforeEach(async () => {
   api.get.mockReset();
   api.post.mockReset();
   const { ROLE_ABILITIES } = await import('@shared/types/character');
-  const content = REQUEST.replace("ROLE", ROLE_ABILITIES.Solo.name);
+  const content = REQUEST.replace("ROLE", ROLE_ABILITIES.Media.name);
   const message = { id: 'gm-1', campaign_id: A, session_id: SESSION, role: 'assistant', content, created_at: '2026-01-01T00:00:00Z' };
   api.get.mockImplementation(async (url: string) => (url.includes(`session_id=${SESSION}`) ? { messages: [message] }
-    : url === `/api/game/character/${A}` ? { character: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [] }, campaign_character_id: 'c-1' } : {}));
+    : url === `/api/game/character/${A}` ? { character: { role: 'Media', role_ability_rank: 4, stats: {}, skills: [] }, campaign_character_id: 'c-1' } : {}));
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
   useSessionStore.setState({ currentSession: { id: SESSION, campaign_id: A, started_at: '2026-01-01T00:00:00Z' } as Session, browsingSession: null });
   useCharacterStore.setState({ activeCharacter: null });
@@ -70,7 +70,7 @@ describe('Roll Now: role ability (#652)', () => {
   it('asks about an injury that only counts for some checks, ticked as the GM said (#532)', async () => {
     const jaw = { name: '[EXAMPLE] Jaw', effect: '-3 to all Actions involving speech.', treated: false, body_part: 'head' };
     api.get.mockImplementation(async (url: string) => (url === `/api/game/character/${A}`
-      ? { character: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [], critical_injuries: [jaw] }, campaign_character_id: 'c-1' } : {}));
+      ? { character: { role: 'Media', role_ability_rank: 4, stats: {}, skills: [], critical_injuries: [jaw] }, campaign_character_id: 'c-1' } : {}));
     const [message] = useChatStore.getState().messages;
     await act(async () => { root.unmount(); });
     useChatStore.setState({ messages: [{ ...message, content: message.content.replace('"dv":13', '"dv":13,"involves":["speech"]') }] as never });

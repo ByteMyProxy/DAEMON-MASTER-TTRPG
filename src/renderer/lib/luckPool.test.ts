@@ -176,7 +176,7 @@ describe('Dice Tray', () => {
     expect(spinner()!.value).toBe('0');
   });
 
-  it.each([['Solo', false], ['Rockerboy', true]] as const)('the Role Ability of a %s: %s', async (who, offered) => {
+  it.each([['Media', false], ['Rockerboy', true]] as const)('the Role Ability of a %s: %s', async (who, offered) => {
     role = who;
     await tray();
     await pick(ROLE_ABILITIES[who].name);

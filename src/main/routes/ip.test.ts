@@ -240,8 +240,8 @@ describe('IP API - POST /spend', () => {
     insertCharacter(campaignId, 10);
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/spend`)
-      .send({ role_ability_rank_to: 1, cost: 60 });
-    expect(res.status).toBe(400);
+      .send({ cost: 100, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5 });
+    expect([res.status, res.body.error]).toEqual([400, 'Insufficient IP balance']);
   });
 
   it('returns 400 for invalid cost (zero)', async () => {
@@ -448,7 +448,7 @@ describe('IP API - award checks', () => {
 
   it('a restored snapshot takes the award, what was bought and its history back together', async () => {
     const id = await createCampaign();
-    await campaignManager.assignCharacter(id, { name: '[EXAMPLE]', role: 'Solo', ip: 5, skills: [{ name: 'Brawling', level: 4, stat: 'DEX' }] } as never);
+    await campaignManager.assignCharacter(id, { name: '[EXAMPLE]', role: 'Solo', ip: 5, role_ability_rank: 1, role_ranks: [{ role: 'Solo', gains: [{}] }], skills: [{ name: 'Brawling', level: 4, stat: 'DEX' }] } as never);
     const session_id = await startSession(id);
     const world = async () => (await request(app).get(`/api/game/character/${id}`)).body.character as { ip: number; skills: object[] };
     const sheet = () => JSON.parse((db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(id) as { data: string }).data) as { ip: number; skills: object[]; role_ability_rank?: number };
@@ -463,8 +463,8 @@ describe('IP API - award checks', () => {
     expect((await award(id, { session_id, warrior_ip: 80, group_ip: 80, total_ip: 160 })).status).toBe(204);
     const spend = (body: object) => request(app).post(`/api/campaigns/${id}/ip/spend`).send(body);
     expect((await spend({ cost: 100, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5 })).status).toBe(204);
-    expect((await spend({ cost: 60, role_ability_rank_to: 1 })).status).toBe(204);
-    expect(sheet()).toMatchObject({ ip: 85, role_ability_rank: 1, skills: [{ name: 'Brawling', level: 5 }] });
+    expect((await spend({ cost: 120, role_ability_rank_to: 2 })).status).toBe(204);
+    expect(sheet()).toMatchObject({ ip: 25, role_ability_rank: 2, skills: [{ name: 'Brawling', level: 5 }] });
 
     const restore = async () => expect((await request(app).post(`/api/sessions/snapshots/${id}/${snap.id}/restore`).send({})).status).toBeLessThan(300);
     for (let i = 0; i < 2; i++) {
@@ -535,11 +535,15 @@ describe('IP API - award checks', () => {
     expect((await request(app).post(`/api/sessions/snapshots/${id}/${snap.id}/restore`).send({})).status).toBeLessThan(300);
     expect([sheet().ip, sheet().role_ability_rank, (await history(id)).lifetimeEarned]).toEqual([45, 4, 40]);
     for (const [ip, rank] of [[-5, 0], [-0.5, 11], [1e300, 2.5]]) {
-      Object.assign(file.world_state.character, { ip, role_ability_rank: rank });
+      file.world_state.character = { ...file.world_state.character, ip, role_ability_rank: rank };
       writeFileSync(onDisk, JSON.stringify(file));
       expect((await request(app).post(`/api/sessions/snapshots/${id}/${snap.id}/restore`).send({})).status).toBeLessThan(300);
-      expect([sheet().ip, sheet().role_ability_rank]).toEqual([undefined, undefined]);
+      expect([sheet().ip, sheet().role_ability_rank]).toEqual([undefined, 4]); // #501: the record of gains decides, not the number next to it
     }
+    file.world_state.character.role_ranks = 'junk';
+    writeFileSync(onDisk, JSON.stringify(file));
+    expect((await request(app).post(`/api/sessions/snapshots/${id}/${snap.id}/restore`).send({})).status).toBeLessThan(300);
+    expect(sheet().role_ability_rank).toBeUndefined();
   });
 
   it('an older snapshot without this character leaves the I.P. and its history alone; a new one has neither', async () => {

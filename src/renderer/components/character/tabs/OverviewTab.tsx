@@ -27,6 +27,8 @@ import { frameEffect } from '@shared/data/linearFrame';
 import { useFrames } from '@/lib/frames';
 import { complianceCyberwareLookup, snapshotCreationLookup } from '../create/compliance';
 import { chipGear } from '@shared/data/chipGear';
+import { StartRank } from '../StartRank';
+import { START_RANK } from '@shared/rules/roleRanks';
 import { WoundTracker } from './WoundTracker';
 import { patronText } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
@@ -37,6 +39,8 @@ interface OverviewTabProps {
   characterId?: string;
   /** The campaign this sheet belongs to (#742); without it (a library character) the Role Ability cannot be raised. */
   campaignId?: string;
+  /** Reads the character again after a change made here. */
+  onSaved?: () => void | Promise<void>;
 }
 
 function statColor(value: number | undefined): string {
@@ -61,7 +65,7 @@ function heatColor(level: number | undefined): string {
   return 'text-[#00f0ff]';
 }
 
-export function OverviewTab({ character, characterId, campaignId }: OverviewTabProps) {
+export function OverviewTab({ character, characterId, campaignId, onSaved }: OverviewTabProps) {
   // The store holds the active campaign's Reputation only; a sheet of another campaign shows a dash (#742).
   const activeCampaignId = useCampaignStore((s) => s.activeCampaign?.id);
   const activeReputation = useReputationStore((s) => s.status);
@@ -90,9 +94,9 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
   const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleUpgradeRoleAbility() {
-    const currentRank = character.role_ability_rank ?? 0;
-    const cost = roleIpCostOrNull(currentRank + 1);
-    if (!campaignId || cost === null) return;
+    const currentRank = character.role_ability_rank;
+    const cost = currentRank === undefined ? null : roleIpCostOrNull(currentRank + 1);
+    if (!campaignId || currentRank === undefined || cost === null) return;
     setRoleUpgrading(true);
     setRoleUpgradeError(null);
     try {
@@ -230,8 +234,9 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
         {/* Role Ability */}
         {character.role && ROLE_ABILITIES[character.role] && (() => {
           const currentRank = character.role_ability_rank ?? 0;
-          const upgradeCost = roleIpCostOrNull(currentRank + 1);
-          const atMaxRank = upgradeCost === null;
+          const isSet = currentRank > 0; // #501: a missing rank has no price
+          const upgradeCost = isSet ? roleIpCostOrNull(currentRank + 1) : null;
+          const atMaxRank = isSet && upgradeCost === null;
           const canAffordRank = upgradeCost !== null && currentIp >= upgradeCost;
           return (
             <ScanPanel>
@@ -242,7 +247,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
                     className="text-2xl font-bold text-[#00f0ff]"
                     style={{ fontFamily: "'JetBrains Mono', monospace" }}
                   >
-                    {currentRank || '—'}
+                    {isSet ? currentRank : 'Not set'}
                   </span>
                   {atMaxRank ? (
                     <span
@@ -251,7 +256,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
                     >
                       MAX
                     </span>
-                  ) : (
+                  ) : isSet && (
                     <div className="flex items-center gap-1.5">
                       <span
                         className="text-[9px] text-[#3a6a80] tabular-nums"
@@ -281,6 +286,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
                     />
                   ))}
                 </div>
+                {currentRank < START_RANK && <StartRank rank={character.role_ability_rank} characterId={characterId} onSaved={onSaved} />}
                 {roleUpgradeError && (
                   <p className="text-[9px] text-[#f03a47]" style={{ fontFamily: "'Rajdhani', sans-serif" }}>
                     {roleUpgradeError}

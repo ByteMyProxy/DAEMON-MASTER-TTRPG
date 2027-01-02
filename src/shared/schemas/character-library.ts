@@ -15,6 +15,7 @@ import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 import { SHEET_FIELDS, SHEET_LIMITS } from '../data/sheetNotes.js';
 import { LIFEPATH_LIMITS } from '../data/lifepath.js';
+import { MAX_RANK, PICK_LIMITS } from '../rules/roleRanks.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { LIFEPATH_SLUG_RE } from '../types/gamedata.js';
 import { HP_MAX_LIMIT } from '../rules/derived.js';
@@ -278,7 +279,22 @@ export const LibraryCharacterSchema = {
     wounds: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     conditions: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     critical_injuries: { type: 'array' as const, maxItems: 50, items: criticalInjuryItemSchema },
-    role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 },
+    role_ability_rank: { type: 'integer' as const, minimum: 1, maximum: MAX_RANK },
+    // #501: server-owned, a client value is ignored
+    role_ranks: {
+      type: 'array' as const, maxItems: CYBERPUNK_ROLES.length, items: {
+        type: 'object' as const, required: ['role', 'gains'] as const, additionalProperties: false,
+        properties: {
+          role: { type: 'string' as const, enum: [...CYBERPUNK_ROLES] },
+          gains: {
+            type: 'array' as const, minItems: 1, maxItems: MAX_RANK, items: {
+              type: 'object' as const, additionalProperties: false,
+              properties: { picks: { type: 'array' as const, maxItems: PICK_LIMITS.perGain, items: { type: 'string' as const, maxLength: PICK_LIMITS.length } } },
+            }
+          },
+        }
+      }
+    },
     // #487: the player-kept sheet areas and the GM's maximum-HP override
     addictions: { type: 'array' as const, maxItems: SHEET_LIMITS.addictions, items: { type: 'string' as const, maxLength: SHEET_LIMITS.text } },
     housing: { type: 'string' as const, maxLength: SHEET_LIMITS.text },

@@ -98,8 +98,12 @@ describe('creation limits', () => {
     expect(statPointBudget(stat_rank)).toBe(62);
   });
 
-  it.each([3, 5, 4.5, '4', undefined, null])('rank %s is refused', (role_ability_rank) => {
+  it.each([3, 11, 4.5, '4', undefined, null])('rank %s is refused', (role_ability_rank) => {
     expect(fields({ role_ability_rank })).toEqual(['role_ability_rank']);
+  });
+
+  it.each([4, 5, 10])('rank %s is a start the GM may allow (#501)', (role_ability_rank) => {
+    expect(fields({ role_ability_rank })).toEqual([]);
   });
 
   // #484 (Core PDF p.74, p.78). An invented template: every STAT of roll n is 2 + (n - 1) % 4 (2 to 5), LUCK one higher.
@@ -178,7 +182,7 @@ describe('creation limits', () => {
       expect(guidedFields({ creation_method, stats: TABLE[0], role: 'Media' })).toEqual(['stats', 'skills']);
       expect(fields({ creation_method, stats: TABLE[0] })).toEqual(['stats', 'skills']);
       expect(guidedFields({ creation_method, stats: TABLE[0], stat_rank: 'starting' })).toEqual(['stat_rank']);
-      expect(guidedFields({ creation_method, stats: TABLE[0], role_ability_rank: 5 })).toEqual(['role_ability_rank']);
+      expect(guidedFields({ creation_method, stats: TABLE[0], role_ability_rank: 3 })).toEqual(['role_ability_rank']);
       for (const stats of [undefined, null, 'x', [], Object.create(TABLE[0])]) {
         expect(guidedFields({ creation_method, stats })).toEqual(['stats']);
       }
