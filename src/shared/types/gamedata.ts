@@ -3,6 +3,7 @@ import type { SpecialMoveId } from '../combat/specialMoves.js';
 import type { CharacterStats, CyberpunkRole } from './character.js';
 import type { BlockChange, GroupSize } from '../combat/encounterGroup.js';
 import { DEFENSE_KINDS, type DefenseKind, type NetRating } from './netrun.js';
+import { cutText } from '../utils/wellFormed.js';
 import type { AMMO_TYPES, MELEE_CLASSES, WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
 
 export type MeleeClass = typeof MELEE_CLASSES[number];
@@ -742,18 +743,18 @@ export const WHOLE_TABLE_CATEGORIES: ReadonlySet<CatalogCategory> = new Set<Cata
  * "Kevlar ®" and "Kevlar®" collide. The signs are removed BEFORE NFKC, which would otherwise turn "™" into the
  * letters "TM". Used only as a Map/Set key, never as an object key.
  * The input is capped before NFKC (which can expand one code unit up to 18x): every schema rejects names over 200
- * characters, so the cap only bounds the work on hostile table cells (#261 security run-2).
+ * characters, so the cap only bounds the work on hostile table cells (#261 security run-2). Neither cut splits a
+ * surrogate pair: some ids of the search index are made from this key (#889).
  */
 export const DEDUP_NAME_KEY_MAX_INPUT = 512;
 export function dedupNameKey(name: string): string {
-  return name
-    .slice(0, DEDUP_NAME_KEY_MAX_INPUT)
+  const key = cutText(name, DEDUP_NAME_KEY_MAX_INPUT)
     .replace(/[®™©℠]/g, '')
     .normalize('NFKC')
     .replace(/\s+/g, ' ')
     .trim()
-    .toLowerCase()
-    .slice(0, DEDUP_NAME_KEY_MAX_INPUT);
+    .toLowerCase();
+  return cutText(key, DEDUP_NAME_KEY_MAX_INPUT);
 }
 
 /**

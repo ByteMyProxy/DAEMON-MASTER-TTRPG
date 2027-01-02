@@ -6,6 +6,7 @@
  */
 
 import { PAGE_MARKER_RE } from '../services/recovery/types.js';
+import { safeCut } from '../../shared/utils/wellFormed.js';
 
 export interface ChunkingConfig {
   chunkSize: number;      // Target characters per chunk (default: 1024)
@@ -282,16 +283,6 @@ function findPageMarkers(fullText: string): Array<{ pos: number; page: number }>
 
 /** #397: the label of an accepted LLM answer (`labelLineLlm`); fixed and anchored. */
 const LLM_BLOCK_LABEL_RE = /^\[Recovered table, PDF p\.\d+, LLM-assisted, verified\]$/;
-
-/** #460: `pos`, or one unit before it when it lies inside a surrogate pair. O(1), no allocation. */
-function safeCut(text: string, pos: number): number {
-  return pos > 0 && (text.charCodeAt(pos) & 0xfc00) === 0xdc00 && (text.charCodeAt(pos - 1) & 0xfc00) === 0xd800 ? pos - 1 : pos;
-}
-
-/** #460: the first `max` units of a text, one less when the cut would split a pair. */
-export function cutText(text: string, max: number): string {
-  return text.slice(0, safeCut(text, max));
-}
 
 /** #460: the end of a piece of at most `room` units that begins at `start`; never splits a pair, always advances. */
 function cutEnd(text: string, start: number, room: number, limit: number): number {

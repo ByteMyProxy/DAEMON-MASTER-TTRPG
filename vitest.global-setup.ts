@@ -16,8 +16,8 @@ export default function setup(): () => void {
     for (const name of fs.readdirSync(dir)) {
       const cliDir = path.join(dir, name);
       if (!name.startsWith('daemon-master-test-cli-') || !fs.existsSync(path.join(cliDir, 'calls'))) continue;
+      process.exitCode = 1; // first: a file name that cannot be read must not hide the call (#889)
       console.error(`Called the Claude CLI (#449, see vitest.setup.ts): ${fs.readFileSync(path.join(cliDir, 'file'), 'utf8')}`);
-      process.exitCode = 1;
     }
     // Vitest ends the workers only after this: until then an aborted run must still find the stand-in of the CLI.
     process.once('exit', () => { fs.rmSync(dir, { recursive: true, force: true }); });

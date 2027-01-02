@@ -235,7 +235,7 @@ describe('ChromaDBService', () => {
     });
   });
 
-  it('sends half a character to neither server (#460)', async () => {
+  it('sends half a character to neither server, ids included (#460, #889)', async () => {
     const svc = new ChromaDBService();
     const client = ChromaClientMock.mock.instances.at(-1) as unknown as { getOrCreateCollection: ReturnType<typeof vi.fn> };
     const add = vi.fn(), upsert = vi.fn();
@@ -243,9 +243,9 @@ describe('ChromaDBService', () => {
     const meta = { filename: 'f\ud83d', document_id: 'd' };
     const clean = { documents: ['a\uFFFD', '\u{1F600}'], metadatas: [{ filename: 'f\uFFFD', document_id: 'd' }, { filename: 'f\uFFFD', document_id: 'd' }] };
     for (const embeddings of [undefined, [[1], [2]]]) {
-      await svc.addDocuments('c', ['a\ud83d', '\u{1F600}'], [meta, meta], ['1', '2'], embeddings);
-      await svc.upsertDocuments('c', ['a\ud83d', '\u{1F600}'], [meta, meta], ['1', '2'], embeddings);
-      for (const call of [add, upsert]) expect(call).toHaveBeenLastCalledWith({ ids: ['1', '2'], ...clean, ...(embeddings ? { embeddings } : {}) });
+      await svc.addDocuments('c', ['a\ud83d', '\u{1F600}'], [meta, meta], ['1\ud83d', '2'], embeddings);
+      await svc.upsertDocuments('c', ['a\ud83d', '\u{1F600}'], [meta, meta], ['1\ud83d', '2'], embeddings);
+      for (const call of [add, upsert]) expect(call).toHaveBeenLastCalledWith({ ids: ['1\uFFFD', '2'], ...clean, ...(embeddings ? { embeddings } : {}) });
     }
     fetchMock.mockResolvedValue({ ok: true, body: makeBody('[[1],[2]]') });
     await svc.generateEmbeddings(['\ude00q', '\u{1F600}']);
