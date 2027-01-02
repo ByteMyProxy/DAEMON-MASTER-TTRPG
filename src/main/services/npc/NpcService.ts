@@ -33,6 +33,8 @@ export interface NpcRow extends NpcRole {
   pinned: boolean;
   /** #634: what is kept of the stat block they were made from. */
   stat_block: NpcBlock | null;
+  /** #504: a fan of the campaign's character. */
+  fan: boolean;
   created_at: string;
 }
 
@@ -69,6 +71,8 @@ export interface NpcGMSummary {
   notes: string | null;
   favors_owed: number;
   pending_pipeline_count: number;
+  /** #504: only of a fan of the character. */
+  fan?: true;
 }
 
 function parseJsonField<T>(raw: string | null, fallback: T): T {
@@ -85,6 +89,7 @@ function rowToNpc(row: Record<string, unknown>): NpcRow {
     stats: parseJsonField(row.stats as string | null, null),
     skills: parseJsonField(row.skills as string | null, null),
     pinned: (row.pinned as number) === 1,
+    fan: row.fan === 1,
     stat_block: readNpcBlock(row.stat_block),
   } as unknown as NpcRow;
 }
@@ -173,8 +178,8 @@ export class NpcService {
       INSERT INTO npcs (
         id, campaign_id, name, relationship, attitude_score, organization, position,
         first_met, last_interaction, backstory, personality_traits, plot_hooks,
-        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, fan, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, campaignId,
       data.name,
@@ -198,6 +203,7 @@ export class NpcService {
       own.role ?? null,
       own.role_ability_rank ?? null,
       block && JSON.stringify(block.keep),
+      data.fan === true ? 1 : 0,
       now,
       now,
     );
@@ -229,13 +235,13 @@ export class NpcService {
       'name', 'relationship', 'attitude_score', 'organization', 'position',
       'first_met', 'last_interaction', 'backstory', 'personality_traits',
       'plot_hooks', 'favors_owed', 'notes', 'stats', 'skills', 'tags', 'pinned',
-      'role', 'role_ability_rank',
+      'role', 'role_ability_rank', 'fan',
     ]);
     const jsonFields = new Set(['personality_traits', 'plot_hooks', 'tags', 'stats', 'skills']);
     for (const [key, val] of Object.entries(data)) {
       if (!ALLOWED_NPC_COLUMNS.has(key)) continue;
-      if (key === 'pinned') {
-        sets.push('pinned = ?'); params.push(val ? 1 : 0);
+      if (key === 'pinned' || key === 'fan') {
+        sets.push(`${key} = ?`); params.push(val ? 1 : 0);
       } else if (jsonFields.has(key)) {
         sets.push(`${key} = ?`); params.push(JSON.stringify(val));
       } else {
@@ -422,6 +428,7 @@ export class NpcService {
         n.organization,
         SUBSTR(n.notes, 1, 200) AS notes,
         n.favors_owed,
+        n.fan,
         COUNT(CASE WHEN ci.resolved_at IS NULL AND ci.attributed_npc_id = n.id THEN 1 END) AS pending_pipeline_count
       FROM npcs n
       LEFT JOIN campaign_intel ci ON ci.attributed_npc_id = n.id AND ci.campaign_id = n.campaign_id
@@ -429,10 +436,10 @@ export class NpcService {
       GROUP BY n.id
       ORDER BY n.pinned DESC, n.last_interaction DESC NULLS LAST
       LIMIT 25
-    `).all(campaignId) as Array<Omit<NpcGMSummary, 'role' | 'role_ability'> & NpcRole & { job: string | null }>;
-    return rows.map(({ job, role, role_ability_rank, ...row }) => {
+    `).all(campaignId) as Array<Omit<NpcGMSummary, 'role' | 'role_ability' | 'fan'> & NpcRole & { job: string | null; fan: number }>;
+    return rows.map(({ job, role, role_ability_rank, fan, ...row }) => {
       const ability = npcRoleForGM({ role, role_ability_rank });
-      return { ...row, role: job, ...(ability ? { role_ability: ability } : {}) };
+      return { ...row, role: job, ...(ability ? { role_ability: ability } : {}), ...(fan === 1 ? { fan: true as const } : {}) };
     });
   }
 
@@ -484,6 +491,7 @@ export class NpcService {
       relationship: 'neutral',
       ...answer,
       ...readNpcRole(answer?.['role'], answer?.['role_ability_rank']),
+      fan: false, // #504: nobody new has been won
       created_by: 'ai',
     } as Record<string, unknown>;
 

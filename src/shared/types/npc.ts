@@ -24,6 +24,8 @@ export interface NpcRow extends NpcRole {
   pinned: boolean;
   /** #634: what is kept of the stat block they were made from. */
   stat_block: NpcBlock | null;
+  /** #504: a fan of the campaign's character. */
+  fan: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -68,7 +70,7 @@ export interface IntelRow {
 }
 
 export type NpcCreatePayload = Omit<NpcRow,
-  'id' | 'campaign_id' | 'created_at' | 'updated_at' | 'ai_generated_at' | 'stat_block' | keyof NpcRole> & Partial<NpcRole>;
+  'id' | 'campaign_id' | 'created_at' | 'updated_at' | 'ai_generated_at' | 'stat_block' | 'fan' | keyof NpcRole> & Partial<NpcRole> & { fan?: boolean };
 
 /** #634: an NPC with the numbers of a stat block, which the server looks up. */
 export type NpcFromBlock = Pick<NpcRow, 'name' | 'relationship' | 'first_met'> & Partial<Omit<NpcCreatePayload, 'stats' | 'skills' | keyof NpcRole>> & { from_block: string };

@@ -7,6 +7,7 @@ import { app, db, campaignManager, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { ROLE_RANK_ERRORS } from '../../shared/rules/roleRanks.js';
 import { LUCK_ERRORS } from '../../shared/rules/luck.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../shared/schemas/character-library.js';
 import { spendLuck } from '../services/rolls/luckPool.js';
@@ -98,12 +99,12 @@ describe('POST /roll', () => {
   });
 
   it('Role Abilities: Charismatic Impact and Interface only', async () => {
-    const ability = { stat_name: undefined, role_ability: true, skill: 4, luck_spent: 2 };
+    const ability = { stat_name: undefined, role_ability: true, luck_spent: 2 };
     for (const [role, status, left] of [['Rockerboy', 200, 4], ['Netrunner', 200, 4], ['Media', 400, 6], ['Solo', 400, 6]] as const) {
       const c = await played(role);
       const res = await c.roll(ability);
       expect([role, res.status, c.left()]).toEqual([role, status, left]);
-      if (status === 400) expect(res.body.error).toBe(LUCK_ERRORS.ROLL_TYPE);
+      if (status === 400) expect(res.body.error).toBe(role === 'Media' ? LUCK_ERRORS.ROLL_TYPE : ROLE_RANK_ERRORS.NO_CHECK);
       else expect(res.body.total).toBe(die(res.body) + 4 + 2);
     }
   });

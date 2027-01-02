@@ -62,6 +62,8 @@ import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { applyGmPlace, isGmPlace, placeLabel } from '@/lib/gmPlace';
 import { applyGmEncounter } from '@/lib/gmEncounter';
 import { readEncounterFence } from '@shared/combat/encounterRoll';
+import { followImpact, useImpactDvs } from '@/lib/impact';
+import { ACT_TEXT, AUDIENCE_TEXT } from '@shared/rules/charismaticImpact';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { InjuryPicker } from '@/components/dice/InjuryPicker';
@@ -240,7 +242,10 @@ function MessageBubble({
   const [involved, setInvolved] = useState<Involves[] | null>(null);
   const open = rollRequest?.dice === '1d10' && !isDeathSave(rollRequest) ? openPenalties(injuries, rollRequest.skill) : [];
   const luckPool = rollRequest && pool && takesLuck(rollRequest) ? pool : null;
-  const rollAgainst = rollRequest ? opposedOf(rollRequest) : undefined;
+  const impactDvs = useImpactDvs();
+  const impact = rollRequest?.impact; // #504
+  const rollAgainst = rollRequest && !impact ? opposedOf(rollRequest) : undefined;
+  const rollDv = impact ? impactDvs?.[impact.audience].dv ?? rollRequest?.dv : rollRequest?.dv;
   const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
   const genArchPayload = hasGenArchFence ? (parseAllGenerateArchitectureFences(fullContent)[0] ?? null) : null;
 
@@ -354,9 +359,10 @@ function MessageBubble({
             🎲 Roll Now — {rollRequest.label}
             {rollAgainst
               ? ` (vs ${rollAgainst.opponent ? `${rollAgainst.opponent}, ` : ''}${rollAgainst.skill})`
-              : rollRequest.dv !== undefined && ` (DV ${rollRequest.dv})`}
+              : rollDv !== undefined && ` (DV ${rollDv})`}
             {rollRequest.dice && ` [${rollRequest.dice}]`}
           </button>
+          {impact && <p className="text-xs text-text-muted">{ACT_TEXT[impact.act]}: {impact.npc ?? AUDIENCE_TEXT[impact.audience]}</p>}
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={rollDisabled} />
           {rollRequest.dice === '1d10' && !isDeathSave(rollRequest) && <DrugNotes effects={drugs} skill={rollRequest.skill} stat={(rollRequest.skill ? statOf?.(rollRequest.skill) : undefined) ?? rollRequest.stat} />}
           <SkillBonusPicker bonuses={bonuses} claimed={claimed} onChange={setClaimed} disabled={rollDisabled} />
@@ -565,6 +571,7 @@ function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayl
     position: mention.role ?? null,
     role: mention.cpr_role ?? null,
     role_ability_rank: mention.role_ability_rank ?? null,
+    fan: mention.fan ?? false,
     organization: mention.organization ?? null,
     first_met: today,
     attitude_score: 0,
@@ -602,6 +609,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
         (existing.attitude_score ?? 0) + update.attitude_delta
       ));
     }
+    if (update.fan !== undefined) patches.fan = update.fan; // #504
     if (update.notes !== undefined) patches.notes = update.notes;
     if (update.cpr_role) {
       patches.role = update.cpr_role;
@@ -1054,6 +1062,7 @@ export function ChatPanel() {
       if (!stillCurrent()) return;
       const level = plan.kind === 'role' ? plan.rank : plan.skillLevel;
       setPendingRoll(playerRollFromServer(resp, plan.label, level, plan.dv).block);
+      followImpact(campaignId, resp.impact);
       if (plan.kind === 'server' && plan.gmStatIgnored !== undefined) setRollNowNote(gmStatNote(plan.gmStatIgnored, plan.statName));
     } catch (err) {
       if (stillCurrent()) setRollNowNote(err instanceof ApiError ? err.message : ROLL_NOW_ERRORS.FAILED);

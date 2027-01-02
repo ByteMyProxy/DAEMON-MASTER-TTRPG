@@ -27,6 +27,7 @@ export const npcCreateSchema = {
     created_by:         { type: 'string', enum: ['ai','player','manual'] },
     tags:               { type: ['array', 'null'], items: { type: 'string', maxLength: 50 }, maxItems: 20 },
     pinned:             { type: 'boolean' },
+    fan:                { type: 'boolean' },
   },
 } as const;
 

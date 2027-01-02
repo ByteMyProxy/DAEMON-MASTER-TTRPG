@@ -5,7 +5,10 @@ import { GROUP_LIMITS, buildGroup, groupSize, type GroupSpec, type StoredGroup }
 import { blockCatalog } from '../blockCatalog.js';
 import { STASIS_ERRORS, STASIS_SKILL, chargesLeft, deviceText, isDeviceBroken, readStasis, stasisIn, stasisLevel, type Stasis, type StasisRequest } from '../../../shared/combat/stasis.js';
 import type { StasisGearView, StasisResult } from '../../../shared/types/combat.js';
-import { hasRole, rankIn } from '../../../shared/rules/roleRanks.js';
+import { hasRole, isRole, rankIn, ROLE_RANK_ERRORS } from '../../../shared/rules/roleRanks.js';
+import { dislikes, IMPACT_ERRORS, IMPACT_ROLE, impactDvs } from '../../../shared/rules/charismaticImpact.js';
+import type { ImpactOutcome, ImpactRequest } from '../../../shared/rules/charismaticImpact.js';
+import { hasRoleCheck } from '../../../shared/types/character.js';
 import type { CyberpunkRole } from '../../../shared/types/character.js';
 import { npcAbilityRank, type NpcRole } from '../../../shared/data/npcRole.js';
 import {
@@ -311,7 +314,7 @@ type PlayerCheck = ({
   statName: CprStat; roleAbility?: undefined;
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */
   skillName?: string; cyberware?: readonly string[];
-} | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility; /** #503: absent: the current Role. */ role?: CyberpunkRole })
+} | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility; /** #503: absent: the current Role. */ role?: CyberpunkRole; /** #504 */ impact?: ImpactRequest })
   & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number; /** #626 */ afraid?: boolean; /** #532: what it involves, as somebody said. */ involves?: readonly Involves[] };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
@@ -5809,8 +5812,8 @@ export class CombatService {
   /**
    * POST /api/game/roll with a campaign (#470 Assumption 4). With `statName` the world-state character is required
    * (400), the STAT is read here (integer 1-20, else 409 COMBATANT_STAT_MISSING) and made effective (REF/DEX/MOVE
-   * worst armor penalty, MOVE mortal wound, EMP from Humanity). With `roleAbility` (#652) `skill` is the rank and no
-   * STAT applies. Either way the `skill_check` providers add the wound term. With `opposed` (#493) the opponent is
+   * worst armor penalty, MOVE mortal wound, EMP from Humanity). With `roleAbility` (#652) no STAT applies and the rank is
+   * the character's own, never the client's `skill` (#504). Either way the `skill_check` providers add the wound term. With `opposed` (#493) the opponent is
    * looked up first, rolls after the player, and `success` says whether the player won. Luck (#494) is spent in one
    * transaction with the dice, after everything that can refuse the roll.
    */
@@ -5824,14 +5827,62 @@ export class CombatService {
     const against = opts.opposed && this.findOpponent(campaignId, opts.opposed, undefined, opts.involves?.some(isSense) ? opts.involves.filter(isSense) : undefined); // #532: how the player speaks or acts is not theirs
     // #626: only who acts is held back, never who defends
     const held = (by: FacedownSide): boolean => against !== undefined && side === (by === 'player' ? 'attacker' : 'defender') && this.fears(campaignId, by, against.who);
-    const rollOwn = await this.ownRoll(campaignId, { ...opts, afraid: held('player') }, rng);
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     if (against && held('npc')) against.terms.push(fearTerm());
-    const roll = this.db.getDatabase().transaction(() => rollOwn(
-      spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, opts.roleAbility ? { ability: opts.role } : 'skill_check'),
-    ))();
+    const roll = this.db.getDatabase().transaction((): SkillRollResponse => {
+      const ability = opts.roleAbility ? this.ownAbility(campaignId, state, opts) : undefined;
+      const impact = ability && this.impactOf(campaignId, ability.role, opts.roleAbility ? opts.impact : undefined, opts.dv);
+      const rollOwn = this.ownRollIn(campaignId, state, { ...opts, ...(ability ? { skill: ability.rank } : {}), ...(impact ? { dv: impact.dv } : {}), afraid: held('player') }, rng);
+      const rolled = rollOwn(spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, ability ? { ability: ability.role } : 'skill_check'));
+      return impact ? this.impactDone(campaignId, impact, rolled) : rolled;
+    })();
     if (!side || !against) return roll;
     const opponent: OpponentRoll = { ...against.info, ...asOpponent('npc', () => resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng)) };
     return { ...roll, success: playerWinsOpposed(side, roll.total, opponent.total), opposed: { side, opponent } };
+  }
+
+  /** #504: the Role Ability a check is made with and its rank, as stored: of the campaign's character, or of the world state where there is no such row. Refuses before any die. */
+  private ownAbility(campaignId: string, state: WorldState, opts: { role?: CyberpunkRole; interfaceAbility?: InterfaceAbility }): { role: CyberpunkRole; rank: number } {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
+    const record = row ? parseJsonObject(row.data) : state.character;
+    if (!record) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const role = opts.role ?? (opts.interfaceAbility !== undefined ? 'Netrunner' : ownValue(record, 'role'));
+    if (!isRole(role) || !hasRole(record, role)) throw new ValidationError(ROLE_RANK_ERRORS.NOT_OWNED);
+    if (!hasRoleCheck(role)) throw new ValidationError(ROLE_RANK_ERRORS.NO_CHECK);
+    const rank = rankIn(record, role);
+    if (rank === null) throw new ConflictError(ROLE_RANK_ERRORS.NOT_SET);
+    return { role, rank };
+  }
+
+  /** #504: what a Charismatic Impact check is for, with the DV of its audience and the person who is meant. Refuses before any die. */
+  private impactOf(campaignId: string, role: CyberpunkRole, req: ImpactRequest | undefined, said: number | undefined): ImpactOutcome | undefined {
+    if (role !== IMPACT_ROLE) {
+      if (req) throw new ValidationError(IMPACT_ERRORS.ROLE);
+      return undefined;
+    }
+    if (this.encounters.getActive(campaignId)) throw new ConflictError(IMPACT_ERRORS.IN_FIGHT);
+    if (!req) return undefined;
+    const dv = impactDvs(this.gameDataService.getRoleAbilities())?.[req.audience].dv ?? said;
+    if (dv === undefined) throw new ConflictError(IMPACT_ERRORS.NO_DV);
+    const out: ImpactOutcome = { act: req.act, audience: req.audience, dv };
+    if (req.npc_id === undefined && req.npc === undefined) return out;
+    const npcs = this.db.getDatabase().prepare('SELECT id, name, relationship, fan FROM npcs WHERE campaign_id = ?').all(campaignId) as { id: string; name: string; relationship: string; fan: number }[];
+    const key = req.npc === undefined ? undefined : dedupNameKey(req.npc);
+    const meant = npcs.filter((n) => (req.npc_id !== undefined ? n.id === req.npc_id : dedupNameKey(n.name) === key));
+    if (req.npc_id !== undefined && meant.length === 0) throw new NotFoundError('NPC');
+    if (meant.length !== 1) return out; // nobody, or several of that name: somebody the app does not know
+    const [npc] = meant;
+    if (req.act === 'favor' && npc.fan !== 1) throw new ConflictError(IMPACT_ERRORS.NOT_A_FAN);
+    return { ...out, npc: { id: npc.id, name: shownName(npc.name), fan: npc.fan === 1, ...(req.act === 'win' && dislikes(npc) ? { dislikes: true as const } : {}) } };
+  }
+
+  /** Whoever was won is a fan from now on. Somebody who dislikes the character is not won, whatever was rolled. */
+  private impactDone(campaignId: string, impact: ImpactOutcome, roll: SkillRollResponse): SkillRollResponse {
+    const { npc } = impact;
+    const success = roll.success === true && !npc?.dislikes;
+    if (!npc || impact.act !== 'win' || !success) return { ...roll, success, impact };
+    this.db.getDatabase().prepare('UPDATE npcs SET fan = 1, updated_at = ? WHERE id = ? AND campaign_id = ?').run(new Date().toISOString(), npc.id, campaignId);
+    return { ...roll, success, impact: { ...impact, npc: { ...npc, fan: true } } };
   }
 
   /**

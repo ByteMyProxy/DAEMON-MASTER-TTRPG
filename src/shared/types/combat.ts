@@ -1,3 +1,4 @@
+import type { ImpactOutcome } from '../rules/charismaticImpact.js';
 import type { Driving, OnTop } from '../combat/driving.js';
 import type { VehicleView, WindowHit } from '../data/vehicleState.js';
 import type { GlassView, VehicleMark } from '../combat/vehicleTarget.js';
@@ -957,4 +958,6 @@ export interface SkillRollResponse {
   armor_penalty?: number;
   /** #493: the opponent's own roll; `success` then says whether the player won. */
   opposed?: { side: OpposedSide; opponent: OpponentRoll };
+  /** #504: what a Charismatic Impact check was for; `success` then says whether it worked. */
+  impact?: ImpactOutcome;
 }

@@ -24,6 +24,7 @@ export const ROLE_RANK_ERRORS = Object.freeze({
   ALREADY_SET: 'The Role Ability rank is already set',
   NEXT_ROLE: 'The newest Role must be at least Rank 4 before a new one',
   HAS_ROLE: 'The character already has this Role',
+  NO_CHECK: 'This Role Ability is not rolled as a check of its own',
   NOT_OWNED: 'The character does not have this Role',
   SEVERAL: 'A character with several Roles gets a new one with Improvement Points only',
 } as const);

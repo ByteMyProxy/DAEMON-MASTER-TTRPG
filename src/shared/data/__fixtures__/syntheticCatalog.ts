@@ -530,6 +530,9 @@ export const SYN_ROLE_ABILITIES: readonly RoleAbilityRow[] = [
   { name: 'Operator Rank 6', kind: 'operator', from: 6, to: 6, contacts: '[EXAMPLE] The lighthouse', haggle: '[EXAMPLE] More pay.', deal: { type: 'job_pay', percent: 15 }, grease: '[EXAMPLE] You know the ships.' },
   { name: 'Operator Rank 7-9', kind: 'operator', from: 7, to: 9, contacts: '[EXAMPLE] The admiral', haggle: '[EXAMPLE] Pay later.', deal: { type: 'half_later', categories: ['luxury'], months: 2 }, grease: '[EXAMPLE] You know the sea.' },
   { name: 'Operator Rank 10', kind: 'operator', from: 10, to: 10, contacts: '[EXAMPLE] The tide', haggle: '[EXAMPLE] Much more pay.', deal: { type: 'job_pay', percent: 90, dangerous: true }, grease: '[EXAMPLE] You know everybody.' },
+  { name: 'Single Passenger', kind: 'impact', audience: 'single', dv: 7 },
+  { name: 'Small Boatload', kind: 'impact', audience: 'small', dv: 11, up_to: 4 },
+  { name: 'Huge Harbor', kind: 'impact', audience: 'huge', dv: 16 },
 ];
 
 /** The whole synthetic Core catalog. No category is empty. */

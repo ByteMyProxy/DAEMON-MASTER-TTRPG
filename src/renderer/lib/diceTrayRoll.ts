@@ -17,6 +17,7 @@ import type { SkillCatalogMap } from '@shared/rules/improvement';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import { readOpposedBlock } from '@shared/dice/opposed';
 import type { SkillRollResponse } from '@shared/types/combat';
+import type { ImpactRequest } from '@shared/rules/charismaticImpact';
 import type { Involves } from '@shared/combat/injuryEffects';
 import type { BodyEffect } from '@shared/rules/derived';
 import { linkedStat, statDisplay } from './statDisplay';
@@ -73,7 +74,7 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
   return body;
 }
 
-/** #652: a role-ability check, 1d10 + rank and no STAT; with a campaign the server adds the wound term. */
+/** #652: a role-ability check, 1d10 + rank and no STAT; with a campaign the server reads the rank itself (#504) and adds the wound term. */
 export function roleRollBody(i: {
   campaignId: string | null | undefined; rank: number; dv?: number; terms: readonly RequestTerm[];
   /** #503: whose ability it is, for a character with several Roles. */
@@ -81,9 +82,12 @@ export function roleRollBody(i: {
   /** #564: the server adds this ability's Rezzed Boosters (a campaign roll only). */
   ability?: InterfaceAbility;
   involves?: readonly Involves[];
+  /** #504: what a Charismatic Impact check is for (a campaign roll only). */
+  impact?: ImpactRequest;
 }): Record<string, unknown> {
-  const body: Record<string, unknown> = { role_ability: true, skill: i.rank };
+  const body: Record<string, unknown> = { role_ability: true, ...(i.campaignId ? {} : { skill: i.rank }) };
   if (i.campaignId) {
+    if (i.impact) body.impact = { ...i.impact };
     body.campaign_id = i.campaignId;
     if (i.role !== undefined) body.role = i.role;
     if (i.involves) body.involves = [...i.involves];
@@ -121,12 +125,15 @@ export interface ServerRollResponse {
   skill?: number;
   /** #493: the opponent's own roll. */
   opposed?: SkillRollResponse['opposed'];
+  /** #504: what a Charismatic Impact check was for, with the DV it had. */
+  impact?: SkillRollResponse['impact'];
 }
 
 /**
  * #471: the chat roll block for a server skill check (Roll Now, Dice Tray). The expression is the skill-check shape of
  * `ROLL_EXPRESSION_RE`; `stat` is the server's effective STAT; `modifiers` the server's `applied_modifiers`; `hit`
- * is the server's `success` only when a valid DV was sent. `baseStat` is set when the server changed the STAT.
+ * is the server's `success` only when there was a DV: the one of the audience (#504), else the valid one that was sent. The rank of a
+ * Role Ability is the server's. `baseStat` is set when the server changed the STAT.
  */
 export function playerRollFromServer(
   resp: ServerRollResponse,
@@ -135,6 +142,8 @@ export function playerRollFromServer(
   dv?: number,
 ): { block: PlayerRollBlock; baseStat?: number } {
   const chatStat = diceTrayChatStat(resp, 0);
+  const level = isStat(resp.skill) ? resp.skill : skillLevel;
+  const against = resp.impact ? resp.impact.dv : dv;
   const modifier = typeof resp.modifier === 'number' && Number.isInteger(resp.modifier) ? resp.modifier : 0;
   const extra = resp.explodingD10 !== undefined
     ? `+crit(${resp.explodingD10}) `
@@ -143,10 +152,10 @@ export function playerRollFromServer(
     : '';
   const block: PlayerRollBlock = {
     label,
-    expression: `1d10(${resp.d10Roll}) ${extra}+ stat(${chatStat.stat}) + skill(${skillLevel}) + mod(${modifier})`,
+    expression: `1d10(${resp.d10Roll}) ${extra}+ stat(${chatStat.stat}) + skill(${level}) + mod(${modifier})`,
     d10: resp.d10Roll,
     stat: chatStat.stat,
-    skill: skillLevel,
+    skill: level,
     modifier,
     modifiers: Array.isArray(resp.applied_modifiers) ? resp.applied_modifiers : [],
     total: resp.total,
@@ -155,9 +164,13 @@ export function playerRollFromServer(
     explodingD10: resp.explodingD10,
     penaltyD10: resp.penaltyD10,
   };
-  if (validDv(dv)) {
-    block.dv = dv;
+  if (validDv(against)) {
+    block.dv = against;
     if (typeof resp.success === 'boolean') block.hit = resp.success;
+  }
+  if (resp.impact) {
+    const { act, audience, npc } = resp.impact;
+    block.impact = { act, audience, ...(npc ? { npc_id: npc.id } : {}), ...(npc?.dislikes ? { dislikes: true as const } : {}) };
   }
   if (resp.opposed) {
     const { side, opponent } = resp.opposed;

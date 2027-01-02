@@ -4,7 +4,8 @@ import { withoutFacedownCalls } from '@shared/combat/facedown';
 import { withoutEncounterFences } from '@shared/combat/encounterRoll';
 import { withoutSaleOffers } from '@shared/rules/selling';
 import { readNpcRole } from '@shared/data/npcRole';
-import type { CyberpunkRole } from '@shared/types/character';
+import { roleOfAbility, type CyberpunkRole } from '@shared/types/character';
+import { IMPACT_ROLE, readGmImpact, readImpactBlock } from '@shared/rules/charismaticImpact';
 import { withoutMarketOffers } from '@shared/rules/nightMarket';
 import { withoutServiceOffers } from '@shared/rules/services';
 import { isIpPlaystyle, isIpStep, type IpStep } from '@shared/rules/ipAward';
@@ -190,6 +191,11 @@ export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
         delete block.dv;
       } else delete block.opposed;
     }
+    if (Object.hasOwn(parsed, 'impact')) { // #504
+      const impact = readImpactBlock((parsed as Record<string, unknown>).impact);
+      if (impact !== null) block.impact = impact;
+      else delete block.impact;
+    }
     return block;
   } catch { return null; }
 }
@@ -253,6 +259,8 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
     const said = own('involves');
     const involves = Array.isArray(said) ? INVOLVES.filter((i) => said.includes(i)) : [];
     if (involves.length > 0) block.involves = involves;
+    const impact = roleOfAbility(block.skill) === IMPACT_ROLE ? readGmImpact(own('impact')) : null; // #504
+    if (impact !== null) block.impact = impact;
     return block;
   } catch { return null; }
 }
@@ -357,12 +365,14 @@ export interface NpcMentionFencePayload {
   /** #615: one of the ten Roles, with the rank of its Role Ability; both cleaned by `readNpcRole`. */
   cpr_role?: CyberpunkRole;
   role_ability_rank?: number;
+  /** #504: whether they are a fan of the character. */
+  fan?: boolean;
   organization?: string;
   relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
 }
 
 // S2: allowlist prevents extra keys from leaking through (defense against prototype pollution + unexpected fields)
-const ALLOWED_MENTION_KEYS = new Set(['name', 'role', 'organization', 'relationship', 'cpr_role', 'role_ability_rank']);
+const ALLOWED_MENTION_KEYS = new Set(['name', 'role', 'organization', 'relationship', 'cpr_role', 'role_ability_rank', 'fan']);
 const VALID_MENTION_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
 
 /** #615: the Role part of an NPC fence; a wrong one is left out and never costs the fence its other fields. */
@@ -380,8 +390,8 @@ export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[]
       if (Object.keys(parsed).some((k) => !ALLOWED_MENTION_KEYS.has(k))) continue;
       if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
       if (parsed['relationship'] && !VALID_MENTION_RELATIONSHIPS.has(parsed['relationship'] as string)) continue;
-      const { cpr_role, role_ability_rank, ...mention } = parsed;
-      results.push({ ...mention, ...npcRoleOf(cpr_role, role_ability_rank) } as NpcMentionFencePayload);
+      const { cpr_role, role_ability_rank, fan, ...mention } = parsed;
+      results.push({ ...mention, ...npcRoleOf(cpr_role, role_ability_rank), ...(typeof fan === 'boolean' ? { fan } : {}) } as NpcMentionFencePayload);
     } catch { /* skip malformed */ }
   }
   return results;
@@ -399,6 +409,7 @@ export interface NpcUpdateFencePayload {
   name: string;
   cpr_role?: CyberpunkRole;
   role_ability_rank?: number;
+  fan?: boolean;
   relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
   attitude_delta?: number;
   interaction?: string;
@@ -413,7 +424,7 @@ export interface NpcUpdateFencePayload {
 const ALLOWED_UPDATE_KEYS = new Set([
   'name', 'relationship', 'attitude_delta', 'interaction',
   'notes', 'backstory', 'add_hooks', 'resolve_hooks', 'add_relation', 'add_intel',
-  'cpr_role', 'role_ability_rank',
+  'cpr_role', 'role_ability_rank', 'fan',
 ]);
 const VALID_UPDATE_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
 
@@ -432,6 +443,7 @@ export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
       if (typeof parsed['relationship'] === 'string' && VALID_UPDATE_RELATIONSHIPS.has(parsed['relationship'])) {
         payload.relationship = parsed['relationship'] as NpcUpdateFencePayload['relationship'];
       }
+      if (typeof parsed['fan'] === 'boolean') payload.fan = parsed['fan'];
       if (typeof parsed['attitude_delta'] === 'number' && Number.isInteger(parsed['attitude_delta'])) {
         payload.attitude_delta = Math.max(-5, Math.min(5, parsed['attitude_delta']));
       }
@@ -490,7 +502,7 @@ export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
       if (
         payload.relationship || payload.attitude_delta !== undefined || payload.interaction ||
         payload.notes !== undefined || payload.backstory !== undefined ||
-        payload.add_hooks || payload.resolve_hooks || payload.add_relation || payload.add_intel || payload.cpr_role
+        payload.add_hooks || payload.resolve_hooks || payload.add_relation || payload.add_intel || payload.cpr_role || payload.fan !== undefined
       ) {
         results.push(payload);
       }

@@ -11,6 +11,7 @@
  *    GM STAT it is refused. A bare `Science` takes the one specialty on the sheet; several are refused (#496). An opposed request (#493) goes along with a STAT, skill or role check only. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
  */
 import { abilityIn } from '@shared/netrunning/programEffects';
+import { IMPACT_ROLE, type ImpactRequest } from '@shared/rules/charismaticImpact';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
@@ -34,7 +35,7 @@ export const ROLL_NOW_ERRORS = {
   UNSUPPORTED_DICE: 'Roll request uses dice the app does not roll',
   WHICH_SPECIALTY: 'The character has several specialties of this skill; the GM has to name one',
   OPPOSED_CHECK: 'Roll request names no STAT or skill for the player\'s side',
-  NO_ROLE_CHECK: 'This Role Ability is not rolled as a check of its own',
+  NO_ROLE_CHECK: ROLE_RANK_ERRORS.NO_CHECK,
   NO_ROLE_RANK: ROLE_RANK_ERRORS.NOT_SET,
   NO_CHARACTER: 'No character in this campaign',
   NO_CAMPAIGN: 'Open a campaign to roll a skill check',
@@ -49,7 +50,7 @@ export type RollNowPlan =
     /** #549: the Skill as the sheet has it. */
     skillName?: string;
   }
-  | { kind: 'role'; role: CyberpunkRole; label: string; rank: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest; ability?: InterfaceAbility }
+  | { kind: 'role'; role: CyberpunkRole; label: string; rank: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest; ability?: InterfaceAbility; /** #504 */ impact?: ImpactRequest }
   | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number }
   | { kind: 'percentile'; label: string; dv?: number }
   | { kind: 'refused'; error: string };
@@ -132,6 +133,8 @@ export function planRollNow(
   const ability = roleRank(char, skillName);
   if (typeof ability === 'string') return { kind: 'refused', error: ability };
   if (ability !== undefined) {
+    // #504: against the DV of the audience, never against a person's roll
+    if (ability.role === IMPACT_ROLE && request.impact) return withDv({ kind: 'role' as const, label, ...ability, modifiers, impact: request.impact });
     return check({ kind: 'role' as const, label, ...ability, modifiers, ...(netAbility ? { ability: netAbility } : {}) });
   }
 
@@ -164,7 +167,7 @@ export function planRollNow(
 export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string, cyberware: readonly string[] = [], involves?: readonly Involves[]): Record<string, unknown> {
   const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
   const body = plan.kind === 'role'
-    ? roleRollBody({ campaignId, role: plan.role, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability, involves })
+    ? roleRollBody({ campaignId, role: plan.role, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability, impact: plan.impact, involves })
     : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms, skillName: plan.skillName, cyberware, involves });
   return plan.opposed ? { ...body, opposed: plan.opposed } : body;
 }

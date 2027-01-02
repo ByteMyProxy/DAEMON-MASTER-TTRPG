@@ -45,7 +45,7 @@ describe('Dice Tray role ability (#652)', () => {
     await act(async () => {
       [...container.querySelectorAll('button')].filter((b) => /roll/i.test(b.textContent!)).at(-1)!.click();
     });
-    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, role: 'Media', skill: 4, campaign_id: CAMPAIGN });
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, role: 'Media', campaign_id: CAMPAIGN });
     expect(useDiceStore.getState().sessionHistory.at(-1)).toMatchObject({ total: 5, stat: 0, skill: 4, modifier: -4 });
     act(() => { root.unmount(); });
   });

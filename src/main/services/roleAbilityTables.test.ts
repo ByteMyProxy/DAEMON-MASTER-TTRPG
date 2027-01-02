@@ -51,7 +51,9 @@ const OPERATOR = [
   rank(' 9', 'If successful, when buying a Luxury item, you pay half now and half in one month.', 'You know the sky.'),
   rank(' 10', 'If successful, you double the pay per person for a Dangerous Job.', 'You know everybody.'),
 ].join('\n\n');
-const BOOK = ['## Teamwork (exeC Role Ability)', ...['GARDENER', 'Lamp LighteR', 'Cook', 'Porter', 'Piper'].map((n) => MEMBER(n)), '## Backup (lawman Role Ability)', BACKUP, '## Operator (FixeR Role Ability)', OPERATOR, '## The End'].join('\n\n');
+/** #504: the one sentence of Charismatic Impact, with other numbers than the book's. */
+const IMPACT = 'Ashore, you can wave at people (unless they look away) by rolling Charismatic Impact + 1d10 vs. a DV7 for a Single Passenger, DV11 for a Small Group of up to 4, or DV16 for a Huge Group.';
+const BOOK = ['## Charismatic imPACt (rockerboy Role Ability)', IMPACT, '## Teamwork (exeC Role Ability)', ...['GARDENER', 'Lamp LighteR', 'Cook', 'Porter', 'Piper'].map((n) => MEMBER(n)), '## Backup (lawman Role Ability)', BACKUP, '## Operator (FixeR Role Ability)', OPERATOR, '## The End'].join('\n\n');
 /** As many rows as the Core has: six bands of Backup. */
 const CORE_BOOK = BOOK.replace('## ▶ Backup RAnk 3 thRu 8', ['3', '4 thRu 7'].map((n) => `## ▶ Backup RAnk ${n}\n\nCombat Number : 8 • SP : 4 • HP : 25 • MOVE & BODY : 4\n\nTwo Oars . Two rowers.`).join('\n\n') + '\n\n## ▶ Backup RAnk 8');
 const backups = (text: string): BackupRow[] => parseRoleAbilities(text) as BackupRow[];
@@ -209,6 +211,7 @@ describe('guard and schema', () => {
       { ...of('team-member'), name: text(L.name), job: text(L.line), cover: text(L.line), skills: Array.from({ length: L.list }, () => ({ name: text(L.entry), level: L.level })), gear: Array(L.list).fill(text(L.entry)), source: 'a-book' },
       { ...of('backup'), from: 10, to: 10, count: L.count, combat_number: L.combatNumber, sp: L.sp, hp: L.hp, move: L.body, body: L.body, text: text(L.text) },
       { ...of('operator'), deal: { type: 'percent', percent: L.percent }, grease: text(L.line), grease_gain: { cultures: L.count, language_level: L.level } },
+      { ...of('impact', 1), dv: L.dv, up_to: L.people },
     ];
     for (const row of [...SYN_ROLE_ABILITIES, ...full]) expect([CATALOG_VALIDATORS[CAT](row), validateItem(row)]).toEqual([true, { valid: true, errors: [] }]);
   });
@@ -230,6 +233,11 @@ describe('guard and schema', () => {
     ['a deal nobody knows', { ...of('operator'), deal: { type: 'free' } }],
     ['a deal without a category', { ...of('operator'), deal: { type: 'half_later', categories: [], months: 1 } }],
     ['a gain with half of its fields', { ...of('operator'), grease_gain: { cultures: 1 } }],
+    ['an audience nobody knows', { ...of('impact'), audience: 'everybody' }],
+    ['DV 0', { ...of('impact'), dv: 0 }],
+    ['DV 100', { ...of('impact'), dv: 100 }],
+    ['a small group without its size', { ...of('impact', 1), up_to: undefined }],
+    ['one person with a size', { ...of('impact'), up_to: 3 }],
     ['too long a text', { ...of('backup'), text: 'x'.repeat(L.text + 1) }],
   ])('refuse %s', (_what, row) => {
     expect(CATALOG_VALIDATORS[CAT](row)).toBe(false);
@@ -237,6 +245,29 @@ describe('guard and schema', () => {
   });
   it('a row only the guard refuses gets a fixed text', () => {
     expect(validateItem({ ...of('operator'), from: 5, to: 4 }).errors).toEqual([ROLE_ABILITY_GUARD_ERROR]);
+  });
+});
+
+describe('Charismatic Impact (#504)', () => {
+  const rows = (text: string) => parseRoleAbilities(text).map((r) => (r.kind === 'impact' ? [r.audience, r.dv, r.up_to] : r.kind));
+  const ALL = [['single', 7, undefined], ['small', 11, 4], ['huge', 16, undefined]];
+
+  it('reads the three DVs from the one sentence, also when it stands there twice', () => {
+    expect(rows(IMPACT)).toEqual(ALL);
+    expect(parseRoleAbilities(IMPACT).map((r) => r.name)).toEqual(['Single Passenger', 'Small Group', 'Huge Group']);
+    expect(rows([IMPACT, 'He rolls 4 (his Charismatic Impact Rank) + 1d10 vs. DV9.', IMPACT].join('\n\n'))).toEqual(ALL);
+  });
+  it.each([
+    ['one number missing', IMPACT.replace('DV11 for', 'some for')], ['other words', IMPACT.replace('vs. a', 'vs. almost a')], ['a DV out of range', IMPACT.replace('DV7', 'DV0')],
+    ['cut by the end of the line', IMPACT.replace(', or DV16', '\nor DV16')], ['a group that is not the one', IMPACT.replace('Huge Group', 'Huge Groupie')],
+    ['two sentences that disagree', `${IMPACT}\n\n${IMPACT.replace('DV16', 'DV17')}`], ['a second one nobody can read', `${IMPACT}\n\nby rolling Charismatic Impact as usual`],
+  ])('none of them with %s (#252)', (_what, text) => {
+    expect(rows(text)).toEqual([]);
+  });
+  it('is over quickly with a line or a book made of it', () => {
+    const start = Date.now();
+    parseRoleAbilities(`${'rolling Charismatic Impact + 1d10 vs. a DV7 for a Single '.repeat(30)}\n`.repeat(20_000));
+    expect(Date.now() - start).toBeLessThan(1500);
   });
 });
 
@@ -264,15 +295,15 @@ describe('role-abilities extraction', () => {
     expect(['## Backup in acTion', 'The Role Ability is Backup (Lawman Role Ability)', '## Moto (nomAD Role Ability)'].map((l) => chunkHasEvidence(CAT, l))).toEqual([false, false, false]);
     const out = await extract(CORE, CORE_BOOK);
     expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: CORE_ROLE_ABILITY_ROW_COUNT });
-    expect(out[CAT].map((r: RoleAbilityRow) => r.kind)).toEqual([...Array(5).fill('team-member'), ...Array(6).fill('backup'), ...Array(6).fill('operator')]);
+    expect(out[CAT].map((r: RoleAbilityRow) => r.kind)).toEqual([...Array(5).fill('team-member'), ...Array(6).fill('backup'), ...Array(6).fill('operator'), ...Array(3).fill('impact')]);
     expect((await extract('example-supplement', '# Empty')).extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 0 });
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it.each([['a class', 'True Job :', 16], ['a band of Backup', 'SP : 4', 11], ['the Operator ranks', 'Grease :', 11]])('the Core without %s is suspicious, with fixed public texts and no second look', async (_what, cut, count) => {
+  it.each([['a class', 'True Job :', 19], ['a band of Backup', 'SP : 4', 14], ['the Operator ranks', 'Grease :', 14], ['the DVs of Charismatic Impact', 'rolling Charismatic Impact', 17]])('the Core without %s is suspicious, with fixed public texts and no second look', async (_what, cut, count) => {
     const out = await extract(CORE, CORE_BOOK.replace(cut, 'Nothing'));
     const shown = (projectStatusMetadata(out.extraction_metadata) as Record<string, any>)[CAT];
-    expect(shown).toMatchObject({ status: 'suspicious', count, suspicious_reason: 'Core Rulebook Role Ability tables missing or incomplete', incomplete_reason: `${count} of 17 Core Rulebook Role Ability rows extracted` });
+    expect(shown).toMatchObject({ status: 'suspicious', count, suspicious_reason: 'Core Rulebook Role Ability tables missing or incomplete', incomplete_reason: `${count} of 20 Core Rulebook Role Ability rows extracted` });
     expect(out.extraction_metadata[CAT]).not.toHaveProperty('auto_retried');
     expect(vi.mocked(console.log).mock.calls.flat().filter((l) => /retry/i.test(String(l)))).toEqual([]);
     expect((await extract('example-supplement', CORE_BOOK.replace(cut, 'Nothing'))).extraction_metadata[CAT].status).toBe('success');
@@ -288,7 +319,7 @@ describe('role-abilities extraction', () => {
   it('a run for this category leaves the others as they were', async () => {
     const out = await extract(CORE, CORE_BOOK, { hazards: SYN_HAZARDS, extraction_metadata: { hazards: { status: 'success', count: SYN_HAZARDS.length }, normalization_version: 1 } });
     expect(out.hazards).toEqual(SYN_HAZARDS);
-    expect(out[CAT]).toHaveLength(17);
+    expect(out[CAT]).toHaveLength(20);
   });
 
   it('UPGRADE_VERSION 42 re-extracts only this category, for a Core file without its entry', () => {
@@ -297,5 +328,14 @@ describe('role-abilities extraction', () => {
     expect(upgradeCategories({ extraction_metadata: meta }, 42, CORE)).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 42, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 42, CORE)).toEqual([]);
+  });
+
+  it('UPGRADE_VERSION 43 reads it again while it has rows and no DV of Charismatic Impact (#504)', () => {
+    const meta = { ...Object.fromEntries(CATALOG_CATEGORIES.map((c) => [c, {}])), upgrade_version: 42 };
+    const file = (rows: readonly RoleAbilityRow[]) => ({ extraction_metadata: meta, [CAT]: rows });
+    const before = SYN_ROLE_ABILITIES.filter((r) => r.kind !== 'impact');
+    expect(upgradeCategories(file(before), 43, CORE)).toEqual([CAT]);
+    expect(upgradeCategories(file(before), 43, 'example-supplement')).toEqual([]);
+    expect(upgradeCategories(file(SYN_ROLE_ABILITIES), 43, CORE)).toEqual([]);
   });
 });

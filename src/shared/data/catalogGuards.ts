@@ -9,7 +9,7 @@ import { isExoticRules } from '../combat/exoticRules.js';
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { ENCOUNTER_TABLES, TEAM_MEMBER_STATS, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { AUDIENCES, ENCOUNTER_TABLES, TEAM_MEMBER_STATS, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, UPGRADE_CLASSES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -811,7 +811,7 @@ function isEncounterRow(i: unknown): i is CatalogItemMap['encounters'] {
 /** #502: caps of the Role Ability rows (invented; HP, SP, MOVE and BODY are what a combatant can have). */
 export const ROLE_ABILITY_LIMITS = {
   name: 100, line: 600, text: 2000, list: 40, entry: 100, rolls: 6, stat: 10, level: 10, rank: 10, count: 10,
-  combatNumber: 30, sp: 50, hp: 200, body: 20, percent: 100, per: 100, months: 12,
+  combatNumber: 30, sp: 50, hp: 200, body: 20, percent: 100, per: 100, months: 12, dv: 99, people: 100,
 } as const;
 
 function isOperatorDeal(d: unknown): boolean {
@@ -835,6 +835,10 @@ function isRoleAbilityRow(i: unknown): i is CatalogItemMap['role-abilities'] {
       && Array.isArray(i.skills) && i.skills.length > 0 && i.skills.length <= L.list && i.skills.every((s) => isRec(s) && onlyKeys(s, ['name', 'level']) && keyStr(s.name, L.entry) && intIn(s.level, 1, L.level))
       && names(i.cyberware) && names(i.gear)
       && (i.role === undefined ? i.role_ability_rank === undefined : CYBERPUNK_ROLES.some((r) => r === i.role) && intIn(i.role_ability_rank, 1, L.rank));
+  }
+  if (i.kind === 'impact') {
+    return ownKeys(i, ['name', 'kind', 'audience', 'dv', 'up_to', 'source']) && oneOf(i.audience, AUDIENCES) && intIn(i.dv, 1, L.dv)
+      && (i.audience === 'small' ? intIn(i.up_to, 1, L.people) : i.up_to === undefined);
   }
   if (!intIn(i.from, 1, L.rank) || !intIn(i.to, i.from as number, L.rank)) return false;
   if (i.kind === 'backup') {

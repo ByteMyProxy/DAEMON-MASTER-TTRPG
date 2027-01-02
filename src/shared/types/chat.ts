@@ -1,3 +1,4 @@
+import type { ImpactBlock, ImpactRequest } from '../rules/charismaticImpact.js';
 import type { OpposedRequest, OpposedRollBlock } from '../dice/opposed.js';
 import type { Involves } from '../combat/injuryEffects.js';
 import type { RollModifier } from '../dice/modifiers.js';
@@ -85,6 +86,8 @@ export interface PlayerRollBlock {
   percentile?: { tens: number; ones: number };
   /** #493: the opponent's own roll; there is no `dv` then, and `hit` says whether the player won. */
   opposed?: OpposedRollBlock;
+  /** #504: what a Charismatic Impact check was for; `hit` says whether it worked. */
+  impact?: ImpactBlock;
 }
 
 export interface RollRequestBlock {
@@ -99,6 +102,8 @@ export interface RollRequestBlock {
   opposed?: OpposedRequest;
   /** #532: what the check involves, for the Critical Injuries that only count then. */
   involves?: Involves[];
+  /** #504: what a Charismatic Impact check is for (readGmImpact). */
+  impact?: ImpactRequest;
 }
 
 export interface IpMomentFencePayload {

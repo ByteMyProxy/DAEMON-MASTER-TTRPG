@@ -444,7 +444,7 @@ export class SessionManager {
     const npcRows = db.prepare(
       'SELECT id, campaign_id, name, relationship, attitude_score, organization, position, ' +
       'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
-      'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, created_at, updated_at ' +
+      'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, fan, created_at, updated_at ' +
       'FROM npcs WHERE campaign_id = ?'
     ).all(campaignId) as Record<string, unknown>[];
     const npcRelations = db.prepare(
@@ -611,6 +611,8 @@ export class SessionManager {
     // #626: one from before the Facedowns leaves them alone
     if (envelope.facedown !== undefined) db.prepare('UPDATE campaigns SET facedown = ? WHERE id = ?').run(envelope.facedown === null ? null : JSON.stringify(readFacedowns(envelope.facedown)), snapshot.campaign_id);
     const { whole } = envelope;
+    const characterId = () => (db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string } | undefined)?.id;
+    const before = characterId();
     if (whole) restoreCharacter(db, snapshot.campaign_id, whole);
     // An older snapshot knows only its own session: those created after it go (cascade deletes their messages)
     else db.prepare('DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?').run(snapshot.campaign_id, envelope.captured_at);
@@ -624,26 +626,29 @@ export class SessionManager {
       db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ?').run(snapshot.campaign_id);
       db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ?').run(snapshot.campaign_id);
       db.prepare('DELETE FROM npc_relations WHERE campaign_id = ?').run(snapshot.campaign_id);
-      // #615: a snapshot from before v59 does not know Roles: an NPC that is still here keeps theirs; #634: so it is with the stat block
-      const stored = new Map((db.prepare('SELECT id, role, role_ability_rank, stat_block FROM npcs WHERE campaign_id = ?')
-        .all(snapshot.campaign_id) as Array<{ id: unknown; role: unknown; role_ability_rank: unknown; stat_block: unknown }>).map((n) => [n.id, n]));
+      // #615: a snapshot from before v59 does not know Roles: an NPC that is still here keeps theirs; #634: so it is with the stat block.
+      // #504: a fan is one of this character: with another one than before nobody stays a fan that the file does not know
+      const same = before === characterId();
+      const stored = new Map((db.prepare('SELECT id, role, role_ability_rank, stat_block, fan FROM npcs WHERE campaign_id = ?')
+        .all(snapshot.campaign_id) as Array<{ id: unknown; role: unknown; role_ability_rank: unknown; stat_block: unknown; fan: unknown }>).map((n) => [n.id, n]));
       db.prepare('DELETE FROM npcs WHERE campaign_id = ?').run(snapshot.campaign_id);
 
       const insertNpc = db.prepare(
         'INSERT INTO npcs (id, campaign_id, name, relationship, attitude_score, organization, position, ' +
         'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
-        'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, created_at, updated_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, fan, created_at, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
       // The campaign comes from the snapshot row, never from the file, as for the session below
       for (const n of envelope.npc_state.npcs) {
         const from = Object.hasOwn(n, 'role') ? n : stored.get(n.id);
         const { role, role_ability_rank } = readNpcRole(from?.role, from?.role_ability_rank);
         const block = readNpcBlock((Object.hasOwn(n, 'stat_block') ? n : stored.get(n.id))?.stat_block);
+        const fan = Object.hasOwn(n, 'fan') ? n.fan : same && stored.get(n.id)?.fan;
         insertNpc.run(n.id, snapshot.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
           n.position, n.first_met, n.last_interaction, n.backstory, n.personality_traits, n.plot_hooks,
           n.favors_owed, n.notes, n.stats, n.skills, n.created_by, n.ai_generated_at, n.tags,
-          n.pinned, role, role_ability_rank, block && JSON.stringify(block), n.created_at, n.updated_at);
+          n.pinned, role, role_ability_rank, block && JSON.stringify(block), fan === 1 ? 1 : 0, n.created_at, n.updated_at);
       }
 
       const insertRel = db.prepare(
