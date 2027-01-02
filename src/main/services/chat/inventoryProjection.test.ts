@@ -12,6 +12,18 @@ const row = (over: { item_name: string; item_category: string; item_data: string
 });
 
 describe('projectInventoryForGM', () => {
+  it('says what the weapons of a vehicle are on, where they point and what is in them (#594)', () => {
+    const of = (id: string, item_category: string, item_name: string, data: object = {}) => ({ id, item_key: `${item_category}:${item_name.toLowerCase()}`, ...row({ item_name, item_category, item_data: JSON.stringify(data) }) });
+    const projected = projectInventoryForGM([
+      of('car', 'vehicles', 'Tin Car'), of('hood', 'gear', 'Hood Burster', { on_vehicle: 'car', facing: 'front' }), of('ring', 'gear', 'Roof Ring', { on_vehicle: 'car', facing: '<b>' }), of('gun', 'weapons', 'Tin Rifle', { on_mount: 'ring' }),
+      of('lot', 'ammunition', 'Basic Ammunition', { in_weapon: 'hood', rounds_per_unit: 1, ammo_type: 'rifle' }), of('box', 'gear', 'Hood Burster', { facing: 'front' }),
+    ], noCyberware, ({ id }) => (id === 'hood' || id === 'box' ? 24 : null));
+    expect(projected[1]).toMatchObject({ held_in: 'Tin Car', faces: 'front', magazine: expect.stringContaining('1 of 24, Basic Ammunition') });
+    expect(projected[2]).toMatchObject({ held_in: 'Tin Car' });
+    expect(projected[2]).not.toHaveProperty('faces');
+    expect(projected[3]).toMatchObject({ held_in: 'Tin Car', equipped: false });
+    expect(projected[5]).toEqual({ item_name: 'Hood Burster', item_category: 'gear', quantity: 1, equipped: false });
+  });
   it('adds shield_hp for shield rows', () => {
     const projected = projectInventoryForGM([
       row({

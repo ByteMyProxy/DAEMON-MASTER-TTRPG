@@ -22,7 +22,8 @@ import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { batteryOf, batteryStatus, packBattery, shotsLeft } from '@shared/data/battery';
 import { attachedMelee, endsConcealment, feedWith, fittedOn, underbarrelOf } from '@shared/data/attachments';
 import { MotorpoolPanel, VehicleUpgradeLine } from './VehicleUpgrades';
-import { ON_VEHICLE_KEY, isFamily, onVehicle, upgradeOf } from '@shared/data/vehicleUpgrades';
+import { isFamily, upgradeOf } from '@shared/data/vehicleUpgrades';
+import { gunSeat, onboardWeapon, readVehicleWeapon } from '@shared/data/vehicleWeapons';
 import { AttachmentLine } from './AttachmentLine';
 import { WornHostLine } from './WornHostLine';
 import { wornHost } from '@/lib/wornHosts';
@@ -336,22 +337,30 @@ interface InventoryRowProps {
   onNavigate?: GearTabProps['onNavigate'];
 }
 
-/** #552: the implant a row is in, or the weapon a round is in (#522) or an attachment is on (#604); its link counts only while that is owned. */
+/** #552: the implant a row is in, or the weapon a round is in (#522) or an attachment is on (#604), or the vehicle it is part of (#592, #594); its link counts only while that is owned. */
 function useHolderName(item: InventoryItem): string | null {
-  return useInventoryStore((s) => (fittedOn(item, s.items) ?? onVehicle(item, s.items))?.item_name ?? s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
+  return useInventoryStore((s) => (fittedOn(item, s.items) ?? gunSeat(item, s.items)?.vehicle)?.item_name ?? s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
     || (item.item_category === 'ammunition' && i.id === inWeapon(item.item_data)))?.item_name ?? null);
 }
 
-/** #522: a weapon's magazine as the server reads it, or that of a fitted underbarrel (#606); null for a row without one. */
+/** #594: the weapon that an upgrade on a vehicle is; null for any other row. */
+function onboardOf(item: InventoryItem, rows: readonly InventoryItem[]) {
+  const upgrade = item.item_category === 'gear' && gunSeat(item, rows) ? upgradeOf(item, getEconomy()) : undefined;
+  const spec = upgrade && readVehicleWeapon(upgrade);
+  return spec?.kind === 'onboard' ? onboardWeapon(spec, getWeapons()) : null;
+}
+
+/** #522: a weapon's magazine as the server reads it, or that of a fitted underbarrel (#606) or an onboard weapon (#594); null for a row without one. */
 function useMagazine(item: InventoryItem, entry: unknown) {
   const rows = useInventoryStore((s) => s.items);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   return useMemo(() => {
     const on = fittedOn(item, rows);
-    if (effectiveCategory(item) !== 'weapon' && !on) return null;
-    const battery = on ? undefined : batteryOf(entry);
+    const onboard = onboardOf(item, rows);
+    if (effectiveCategory(item) !== 'weapon' && !on && !onboard) return null;
+    const battery = on || onboard ? undefined : batteryOf(entry);
     if (battery) return { ...batteryStatus(item.item_data, (entry as Weapon).name, battery, rows), loaded: undefined }; // #603
-    const feed = on ? underbarrelOf(attachmentEntry(item), getWeapons())?.feed : feedWith(entry as Weapon | undefined, rows.filter((r) => fittedOn(r, [item])).map(attachmentEntry));
+    const feed = onboard ? onboard.feed : on ? underbarrelOf(attachmentEntry(item), getWeapons())?.feed : feedWith(entry as Weapon | undefined, rows.filter((r) => fittedOn(r, [item])).map(attachmentEntry));
     const inside = loadedRows(rows, item.id);
     if (!feed?.size && inside.length === 0) return null;
     const ammunition = getAmmunition();
@@ -406,6 +415,7 @@ function InventoryRow({ campaignId, item, stats, character, onEquip, onSell, exp
   // Cyberware install state is owned by the Cyberware tab (#288): no equip or sell here.
   const isCyberware = item.item_category === 'cyberware';
   const holder = useHolderName(item);
+  const onVehicle = useInventoryStore((s) => gunSeat(item, s.items) !== null); // #592, #594
   const gmControlled = useGmControlledSheet(); // #557
   const onTheGround = !isEquipped && isDropped(parsed); // #521
   const gunOnTheGround = useInventoryStore((s) => { const on = fittedOn(item, s.items); return on !== null && on.equipped !== 1 && isDropped(safeParseItemData(on.item_data)); }); // #606
@@ -457,7 +467,7 @@ function InventoryRow({ campaignId, item, stats, character, onEquip, onSell, exp
               ×{item.quantity}{holding !== null && ` (${holding})`}
             </span>
           )}
-          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">{item.item_category === 'weapon-attachments' || parsed[ON_VEHICLE_KEY] !== undefined ? 'On' : 'In'} {holder}</span>}
+          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">{item.item_category === 'weapon-attachments' || onVehicle ? 'On' : 'In'} {holder}</span>}
           {holder !== null && !isShieldItem ? null : isCyberware ? (
             <Button
               variant="ghost"
@@ -565,8 +575,8 @@ function InventoryRow({ campaignId, item, stats, character, onEquip, onSell, exp
       )}
       {frame && <p className={`mx-4 py-1 text-xs ${frame.working ? 'text-muted-foreground' : 'text-warning'}`}>{frameLine(frame)}</p>}
       {expanded && <WornHostLine campaignId={campaignId} item={item} stats={stats} disabled={gmControlled} />}
-      {expanded && effectiveCategory(item) === 'weapon' && !host && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
-      {expanded && effectiveCategory(item) === 'vehicles' && <VehicleUpgradeLine vehicle={item} entry={entry as Vehicle | undefined} character={character} disabled={gmControlled} />}
+      {expanded && effectiveCategory(item) === 'weapon' && !host && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null && !onVehicle} disabled={gmControlled} />}
+      {expanded && effectiveCategory(item) === 'vehicles' && <VehicleUpgradeLine campaignId={campaignId} vehicle={item} entry={entry as Vehicle | undefined} character={character} disabled={gmControlled} />}
       {expanded && facts?.own?.needsKey && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <KeyLine characterId={item.character_id} weaponId={item.id} isSet={facts.keyed === true} disabled={gmControlled} />

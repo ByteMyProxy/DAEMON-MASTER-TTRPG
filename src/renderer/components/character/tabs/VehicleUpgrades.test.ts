@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // #592: fitting upgrades and drawing from the Family Motorpool on the sheet, and what a vehicle with upgrades is called and worth. Invented data.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotorpoolPanel, VehicleUpgradeLine } from './VehicleUpgrades';
@@ -11,6 +11,7 @@ import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { canLeave, salePrice, saleTitle } from '@shared/rules/selling';
 import { UPGRADE_ERRORS } from '@shared/data/vehicleUpgrades';
 import { DEFENCE_ROWS } from '@shared/data/__fixtures__/vehicleDefences';
+import { GUN_ROWS, GUN_WEAPONS } from '@shared/data/__fixtures__/vehicleWeapons';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -126,4 +127,64 @@ it('#593: what the upgrades do to the vehicle, and its two switches', async () =
   expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/switch', { what: 'ejector_seats', on: true });
   await act(async () => { container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click(); });
   expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/switch', { what: 'cloak', on: false });
+});
+
+describe('the weapons of a vehicle (#594)', () => {
+  beforeEach(() => setCatalogSnapshot({ vehicles: [CAR], weapons: GUN_WEAPONS, economy: [...GUN_ROWS] } as never));
+  const choose = (label: string, value: string) => act(async () => {
+    const s = container.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(s, value);
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const options = (label: string) => [...container.querySelectorAll(`[aria-label="${label}"] option`)].map((o) => o.textContent);
+
+  it('asks where one points when its text leaves a choice', async () => {
+    const send = post();
+    const car = row('v', 'vehicles', 'Tin Groundcar');
+    await show([car, row('t', 'gear', 'Hood Torch'), row('b', 'gear', 'Hood Burster')], line(car, solo));
+    await choose('Upgrade to fit', 't');
+    await click('Fit');
+    expect(options('Where it points')).toEqual(['front', 'side', 'back']);
+    await choose('Where it points', 'back');
+    await click('Fit it');
+    expect(send).toHaveBeenCalledWith('/api/inventory/c/vehicles/v/upgrade', { item_id: 't', facing: 'back' });
+    await choose('Upgrade to fit', 'b');
+    await click('Fit');
+    expect(options('Where it points')).toEqual([]);
+  });
+
+  it('shows what is on it, mounts a two-handed ranged weapon and takes it off', async () => {
+    const send = post();
+    const car = row('v', 'vehicles', 'Tin Groundcar');
+    const on = { on_vehicle: 'v' };
+    const parts = [car, row('t', 'gear', 'Hood Torch', { ...on, facing: 'side' }), row('r', 'gear', 'Roof Ring', on)];
+    await show([...parts, row('g', 'weapons', 'Tin Rifle'), row('p', 'weapons', 'Tin Pistol'), row('f', 'weapons', 'Great Fan'), row('d', 'weapons', 'Tin Rifle', { dropped: true })], line(car, solo));
+    expect(container.textContent).toContain('Hood Torch: Tin Torch, points to the side.');
+    expect(container.textContent).not.toContain('your Family');
+    expect(options('Weapon for the Roof Ring')).toEqual(['Choose a weapon', 'Tin Rifle']);
+    expect((button('Mount it') as HTMLButtonElement).disabled).toBe(true);
+    await choose('Weapon for the Roof Ring', 'g');
+    await click('Mount it');
+    expect(send).toHaveBeenCalledWith('/api/inventory/c/vehicles/v/mount', { mount_id: 'r', weapon_id: 'g' });
+    await show([...parts, row('g', 'weapons', 'Tin Rifle', { on_mount: 'r' })], line(car, solo));
+    expect(container.textContent).toContain('Roof Ring: Tin Rifle, for a passenger');
+    await click('Take it off');
+    expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/mount', { mount_id: 'r', weapon_id: null });
+  });
+
+  it('offers the Family’s gift to a Nomad until it was taken', async () => {
+    const send = post();
+    const car = row('v', 'vehicles', 'Tin Groundcar');
+    const items = [car, row('r', 'gear', 'Roof Ring', { on_vehicle: 'v' })];
+    await show(items, line(car, { ...nomad, family_gift: true } as CyberpunkCharacter));
+    expect(button('Tin Coil')).toBeUndefined();
+    await show(items, line(car, nomad));
+    expect(button('Lost Gun')).toBeUndefined(); // the catalog does not know it
+    send.mockRejectedValueOnce(new Error('No'));
+    await click('Tin Coil');
+    expect(button('Tin Coil')).toBeDefined();
+    await click('Tin Coil');
+    expect(send).toHaveBeenLastCalledWith('/api/inventory/c/vehicles/v/gift', { weapon: 'Tin Coil' });
+    expect(button('Tin Coil')).toBeUndefined();
+  });
 });

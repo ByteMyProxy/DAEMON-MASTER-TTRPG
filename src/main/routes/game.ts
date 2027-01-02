@@ -1570,9 +1570,18 @@ router.post('/vehicle-spot', async (req: Request, res: Response, next: NextFunct
 router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
+    const { campaign_id, inventory_id, combatant_id } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const validInventoryId = validateInventoryId(inventory_id);
+    if (combatant_id !== undefined) { // #594: an NPC clears the jam of a weapon on the mount of the vehicle they are in
+      const combatantId = validateUuidField(combatant_id, 'combatant_id');
+      const row = svc.encounterService.getActive(validCampaignId)?.combatants.find((c) => c.id === combatantId);
+      if (!row) throw new NotFoundError('Combatant');
+      if (row.kind !== 'player') {
+        res.json(await svc.combatService.clearJamAs(validCampaignId, combatantId, validInventoryId));
+        return;
+      }
+    }
     await checkByPlayer(svc, validCampaignId);
     res.json(await svc.netrunningService.meatAction(validCampaignId, () => svc.combatService.clearJam(validCampaignId, validInventoryId), (r) => r.was_jammed));
   } catch (error) {

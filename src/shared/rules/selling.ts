@@ -18,6 +18,7 @@ import { craftPrice, roomsName, roomsOf } from '../data/vehicles.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
 import { shieldRowHp } from '../data/shields.js';
 import { isFamily, onVehicle, upgradesOn, type UpgradeItem } from '../data/vehicleUpgrades.js';
+import { mountOf } from '../data/vehicleWeapons.js';
 import { keptByWearing } from '../data/wornHosts.js';
 import { deckPlace, deckSide } from '../netrunning/deck.js';
 import { readFence, withoutFences } from '../utils/chatFence.js';
@@ -95,9 +96,9 @@ export function isBroken(row: Pick<SaleRow, 'item_category' | 'item_data'>): boo
   return isDeviceBroken(row.item_data) || (shieldRowHp(row)?.destroyed ?? false);
 }
 
-/** Whether a row can leave the inventory as it is: nothing loaded, fitted to a weapon (#604), held by an implant, on the ground, installed or in something worn (#609), no built-in deck. The server checks the rest. */
+/** Whether a row can leave the inventory as it is: nothing loaded, fitted to a weapon (#604), held by an implant or the mount of a vehicle (#594), on the ground, installed or in something worn (#609), no built-in deck. The server checks the rest. */
 export const canLeave = <T extends AmmoRow & { equipped: number; slot?: string | null }>(row: T, rows: readonly T[]): boolean =>
-  !isFamily(row.item_data) && onVehicle(row, rows) === null && keptByWearing(row, rows) === null && deckSide(row) === null && deckPlace(row, rows) === null && isLoose(row, rows) && fittedOn(row, rows) === null && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
+  !isFamily(row.item_data) && onVehicle(row, rows) === null && keptByWearing(row, rows) === null && deckSide(row) === null && deckPlace(row, rows) === null && isLoose(row, rows) && fittedOn(row, rows) === null && mountOf(row, rows) === null && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
 
 /** The least and the most a Fixer of this rank takes when they win, in percent: what the Haggle rows of the ranks reached say. */
 export function cutRange(rank: number, rows: readonly EconomyRow[]): [number, number] | null {

@@ -28,6 +28,7 @@ import {
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPoolOf } from '@/lib/luckPool';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
 import { moreCards, traumaTier, type MoreKey } from '@/lib/moreActions';
+import { reloadProblem, rideWeapons } from '@/lib/rideWeapons';
 import { knownMoves } from '@/lib/specialMoves';
 import {
   AREA_LABELS, ATTACK_KIND_LABELS, aimEffect, aimText, attackBody, attackBonusLine, smartgunText, attackStatName, blastBody,
@@ -63,7 +64,7 @@ import { resolveSituational, type RequestTerm } from '@shared/dice/modifiers';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import { luckTerms } from '@shared/rules/luck';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
-import type { AreaAttackResult, ClearJamResult, CombatResult, CombatStatus, CombatantView, EncounterView, SuppressionResult } from '@shared/types/combat';
+import type { AreaAttackResult, ClearJamResult, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
 import { ActionCards, Chips, type ActionCard } from './Chips';
 import { ActionBar, ActionFrame, ActionPair, ChanceLine, GoButton, LuckStepper, PairFields } from './ActionFrame';
 import { DistancePicker } from './DistancePicker';
@@ -75,6 +76,7 @@ const isCharacterWeapon = (w: string | CharacterWeapon): w is CharacterWeapon =>
 
 /** Not a weapon name: the dice and the skill are typed in. */
 const OTHER_WEAPON = ' ';
+const NO_RIDE = { of: '', key: '' };
 const WAY_LABELS: Readonly<Partial<Record<AttackKind, string>>> = { ranged: 'Shoot', melee: 'Strike', thrown: 'Throw' };
 const VERBS: Readonly<Record<AttackKind, string>> = { ranged: 'Shoot', thrown: 'Throw at', melee: 'Strike', brawling: 'Hit', martial_arts: 'Hit' };
 const dice = ({ count, sides }: { count: number; sides: number }) => `${count}d${sides}`;
@@ -110,10 +112,10 @@ export function YourAction({ before, more, ...form }: YourActionProps) {
 function ActionForm({ campaignId, character, encounter, setLastResult, onAttacked, status }: Omit<YourActionProps, 'before' | 'more'> & { character: CyberpunkCharacter; encounter: EncounterView }) {
   // #470: with an inventory character the weapons are its equipped inventory rows (keyed by inventory id); null =
   // no inventory character, so the legacy world-state list (keyed by name) applies. Until the status loads: none.
-  const invChoices = useMemo(() => (status ? weaponChoices(status) : []), [status]);
+  const inOwnHand = useMemo(() => (status ? weaponChoices(status) : []), [status]);
   const equipped = useMemo(
-    () => (invChoices === null ? (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped) : []),
-    [invChoices, character.weapons],
+    () => (inOwnHand === null ? (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped) : []),
+    [inOwnHand, character.weapons],
   );
   // #663: a world-state weapon is read by the same rule as an inventory row, on the catalog row of its name
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
@@ -132,6 +134,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     [catalogVersion],
   );
   const [selectedWeapon, setSelectedWeapon] = useState('');
+  const [rideChoice, setRideChoice] = useState(NO_RIDE); // #594: the weapon of a vehicle an NPC fires
   const actorId = useCombatStore((s) => s.actorId);
   const targetId = useCombatStore((s) => s.targetId);
   const setActor = useCombatStore((s) => s.setActor);
@@ -180,6 +183,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const record = useNpcRecord(campaignId, attacker?.kind === 'npc' ? attacker.npc_id : null);
   if (chosenFor !== attacker?.id) { // another attacker, maybe picked in another part of the board: their usual attack
     setChosenFor(attacker?.id);
+    setRideChoice(NO_RIDE);
     setKind('');
     setMore('');
     setChosenSkill('');
@@ -202,9 +206,14 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const facts: OwnFacts = { status, own };
 
   // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
+  const rides = rideWeapons(status, attacker, encounter.combatants); // #594
+  const invChoices = isPlayerAttacker ? inOwnHand && [...inOwnHand, ...rides] : rides;
   const weaponKeys = invChoices === null ? legacyChoices.map((w) => w.name) : invChoices.map((w) => w.inventory_id);
-  const selectedKey = weaponKeys.includes(selectedWeapon) ? selectedWeapon : weaponKeys[0] ?? '';
-  const invWeapon = isPlayerAttacker && invChoices !== null ? invChoices.find((w) => w.inventory_id === selectedKey) : undefined;
+  const ride = !isPlayerAttacker && rideChoice.of === attacker?.id ? rides.find((w) => w.inventory_id === rideChoice.key) : undefined;
+  const selectedKey = !isPlayerAttacker ? ride?.inventory_id ?? '' : weaponKeys.includes(selectedWeapon) ? selectedWeapon : weaponKeys[0] ?? '';
+  const invWeapon = ride ?? (isPlayerAttacker && invChoices !== null ? invChoices.find((w) => w.inventory_id === selectedKey) : undefined);
+  /** The weapon is a row with facts of its own, not one the GM names or types in for an NPC. */
+  const byRow = isPlayerAttacker || ride !== undefined;
   const legacyWeapon = isPlayerAttacker && invChoices === null ? legacyChoices.find((w) => w.name === selectedKey) : undefined;
   // One shape for both: an inventory row carries the server's facts, a world-state weapon the ones read above
   const ownFacts = invWeapon ?? legacyWeapon?.facts;
@@ -215,18 +224,18 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const maTrained = attackSkillLevel('martial_arts', undefined, attackerSkills);
   const maLevel = maTrained + (chipFor('martial_arts', undefined, maTrained)?.value ?? 0);
   // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
-  const ways: AttackKind[] = hasWeapon ? weaponWays(ownFacts.skill, invWeapon ? invWeapon.kind : legacyWeapon?.facts.type, invWeapon?.cyberweapon || invWeapon?.attached) : [];
+  const ways: AttackKind[] = hasWeapon ? weaponWays(ownFacts.skill, invWeapon ? invWeapon.kind : legacyWeapon?.facts.type, invWeapon?.cyberweapon || invWeapon?.attached || invWeapon?.vehicle !== undefined) : [];
   const unarmed: AttackKind[] = ['brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
-  const kindOptions: AttackKind[] = isPlayerAttacker ? [...ways, ...unarmed.filter((k) => !ways.includes(k))] : ['ranged', 'melee', 'thrown', ...unarmed];
+  const kindOptions: AttackKind[] = ride ? ways : isPlayerAttacker ? [...ways, ...unarmed.filter((k) => !ways.includes(k))] : ['ranged', 'melee', 'thrown', ...unarmed];
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
   const activeKind: AttackKind = kind !== '' && kind !== 'grab' && kindOptions.includes(kind) ? kind : kindOptions[0];
   const usesBody = isUnarmed(activeKind);
   const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
-  const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
+  const npcChoices = byRow ? [] : namedWeapons(catalogWeapons, activeKind);
   /** The weapon picked for this NPC, else the one they were seen with (#787). */
   const npcWeaponOf = (k: AttackKind) => npcWeapons.get(`${attacker?.id ?? ''}/${k}`) ?? (k === 'ranged' || k === 'melee' ? attacker?.weapons?.[k].name : undefined);
   const npcWeapon = npcChoices.find((w) => w.name === npcWeaponOf(activeKind));
-  const weaponFacts = usesBody ? undefined : isPlayerAttacker ? ownFacts : npcWeapon?.facts;
+  const weaponFacts = usesBody ? undefined : byRow ? ownFacts : npcWeapon?.facts;
   const weaponSkillFact = weaponFacts?.skill;
   // #520: shown only; the server works out the dice from BODY itself. An NPC's Cyberarm is the GM's word.
   const npcArm = attacker !== undefined && npcArms.has(attacker.id);
@@ -236,9 +245,9 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const inReach = reach.of === pair ? reach.ok : true;
 
   // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
-  const resolvedWeaponSkill = usesBody || (!isPlayerAttacker && !npcWeapon) ? null : weaponAttackSkill(activeKind, weaponSkillFact);
+  const resolvedWeaponSkill = usesBody || (!byRow && !npcWeapon) ? null : weaponAttackSkill(activeKind, weaponSkillFact);
   // #662: the catalog lists the weapon without damage dice, so it cannot attack and nothing is asked for it
-  const noDamage = isPlayerAttacker && weaponFacts?.damage_missing === true;
+  const noDamage = byRow && weaponFacts?.damage_missing === true;
   const needsSkillChoice = !noDamage && activeKind === 'ranged' && resolvedWeaponSkill === null;
   const weaponSkill = resolvedWeaponSkill ?? chosenSkill;
   const weaponId = usesBody ? '' : invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? '';
@@ -258,8 +267,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const level = attackSkillLevel(activeKind, rolledSkill || undefined, attackerSkills);
   const chip = chipFor(activeKind, rolledSkill || undefined, level);
   const gearMode: BonusMode = burst ? 'autofire' : shells ? 'shell' : suppress ? 'suppressive' : 'single';
-  const weaponBonuses = isPlayerAttacker && !usesBody ? invWeapon?.attack_bonuses ?? [] : []; // #605
-  const attackBonuses = isPlayerAttacker ? [...(own?.attackBonuses ?? []), ...weaponBonuses] : [];
+  const weaponBonuses = byRow && !usesBody ? invWeapon?.attack_bonuses ?? [] : []; // #605
+  const attackBonuses = isPlayerAttacker ? [...(own?.attackBonuses ?? []), ...weaponBonuses] : weaponBonuses;
   // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
   const ranged = usesRange(activeKind) && !noDamage && !fixedRange;
   // #497: a throw has its own entry of the table, as far as somebody can throw
@@ -269,7 +278,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     () => (thrown ? [throwRow(rangeTables)].filter((r) => r !== undefined) : rangeTables.filter((r) => r.mode === rangeMode)), [thrown, rangeTables, rangeMode],
   );
   const weaponName = isPlayerAttacker ? legacyWeapon?.catalogName : npcWeapon?.name;
-  const rangeNames = thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [];
+  const rangeNames = thrown ? rows.map((r) => r.weapon) : byRow ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [];
   const chosenType = rangeType.get(weaponOf) ?? '';
   const viewOf = (choice: RangeChoice) => rangeView(rows, rangeNames, choice, bonusesFor(attackBonuses, gearMode), rangeMode);
   // The distance said before counts for this weapon too when its table has the same band, and it reaches that far
@@ -305,7 +314,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const damage = usesBody ? bodyDice ?? '' : asksDamage ? damageText.trim() : weaponFacts?.damage ?? '';
   const filled = weaponFacts?.filling !== undefined && filledOf === weaponOf;
   const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || (!usesBody && weaponFacts?.no_damage ? (filled ? 'none, a hit takes SP off the armor' : 'none, the GM says what a hit does') : '—');
-  const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : isPlayerAttacker ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
+  const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : byRow ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
   const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses, status); // #528: nobody dodges what they do not sense
   const surprised = !wide && isUnseen(encounter, target?.id);
   const canDodge = !wide && usesRange(activeKind) && target !== undefined && dodges(target);
@@ -321,30 +330,30 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
   const inFront = areaTargets(areaPick, inArea, canLeave);
   // An NPC's own weapon of this kind; a grenade is none of them (#524)
-  const npcOwn = isPlayerAttacker || npcWeapon?.grenade ? null : npcWeaponFor(attacker, activeKind);
+  const npcOwn = byRow || npcWeapon?.grenade ? null : npcWeaponFor(attacker, activeKind);
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
-  const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcOwn?.jammed === true;
+  const jammed = byRow ? !usesBody && invWeapon?.jammed === true : npcOwn?.jammed === true;
   // #521: on the ground: the NPC's weapon of this kind, or what the player lost hold of or threw
   const npcDropped = npcOwn?.dropped === true;
   // #526: what somebody took out of the hand comes back with a Grab, or like anything on the ground once they no longer hold it
   const takenBy = (id: string | undefined) => live.find((c) => c.id === id && !c.unconscious);
   const onTheGround = isPlayerAttacker && status?.inventory_character_id ? (status.weapons ?? []).filter((w) => w.dropped) : [];
-  const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
+  const empty = byRow && !usesBody && invWeapon?.empty === true; // #553
   // #522: a bow draws an arrow for every shot
-  const arrows = isPlayerAttacker && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
+  const arrows = byRow && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   // #520; #526: an NPC in a Grapple has one hand for a weapon the catalog knows
   // #533: or fewer arms, because of an injury
   const armsLeft = !isPlayerAttacker && !usesBody && attacker ? handsFree([], false, attacker.critical_injuries) - wheelHands(attacker.driving) : 2;
   const npcHands = armsLeft <= 0 || (armsLeft === 1 && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker?.stats.BODY ?? null)) ? CLOSE_ERRORS.HANDS
     : !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
-  const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
+  const handsProblem = byRow ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
   const inStasis = target?.stasis ?? null; // #540
   const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.kind === 'player' ? withLegsOut(target.critical_injuries, status?.legs_out) : target.critical_injuries); // #533, #601
   const vehicle = target?.vehicle !== undefined; // #590: it cannot dodge, and a Melee Attack lands but for the weak point of a moving one
   const helpless = target?.unconscious === true || lamed || vehicle || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
-    ? attacker ? npcAttackLine(attacker, activeKind) : ''
+    ? attacker ? npcAttackLine(attacker, activeKind, byRow) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}, attacker?.driving) : '';
 
   const gmPlays = gmControlled ? `${CONTROL_ERRORS.GM}.` : '';
@@ -353,14 +362,14 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const ambushed = ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null); // #528
   // #602: the BODY a heavy exotic takes, and how it may be fired
   const shooter: Shooter = { body: (isPlayerAttacker ? status?.effective_stats?.BODY : attacker?.stats.BODY) ?? null, mounted: attacker?.mounted === true || (attacker !== undefined && attacker.defense_spot !== null) };
-  const limited = activeKind === 'ranged' ? limitProblem(weaponFacts?.limits, { mode: burst ? 'autofire' : wide ? 'area' : 'single', aimed: isAimed(location), ...shooter }) : null;
+  const limited = activeKind === 'ranged' ? limitProblem(weaponFacts?.limits, { mode: burst ? 'autofire' : wide ? 'area' : 'single', aimed: isAimed(location), ...shooter, mounted: shooter.mounted || invWeapon?.vehicle !== undefined }) : null;
   /** The first reason why the button is off. */
   const why = stops || [
     ambushed && `${ambushed}.`,
     attacker?.no_action && `${INJURY_ERRORS.NO_ACTION}.`, // #533
     action.blocked && action.text,
     noDamage && 'This weapon has no damage dice in the catalog, so it cannot attack.',
-    isPlayerAttacker && !usesBody && invWeapon?.shorted && `${WEAPON_ERRORS.SHORTED}.`,
+    byRow && !usesBody && invWeapon?.shorted && `${WEAPON_ERRORS.SHORTED}.`,
     jammed && 'The weapon is jammed.',
     npcDropped && 'The weapon is not in their hand.',
     handsProblem && `${handsProblem}.`,
@@ -428,40 +437,43 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           const mine = k === 'thrown' && weapon === 'Grenade' ? null : npcWeaponFor(attacker, k);
           return {
             key: k, name: ATTACK_KIND_LABELS[k], info: weapon && weapon !== OTHER_WEAPON ? weapon : 'Weapon not named',
-            left: k === activeKind ? leftOf(attacker, encounter.round, { kind: k, rof: weaponFacts?.rof }) : null,
+            left: !ride && k === activeKind ? leftOf(attacker, encounter.round, { kind: k, rof: weaponFacts?.rof }) : null,
             problem: mine?.jammed ? 'Jammed' : mine?.dropped ? 'Not in the hand' : undefined,
           };
-        })),
+        }).concat(weaponCards(rides, attacker, encounter.round, shooter))),
     ...unarmed.map((k): ActionCard => ({
       key: k, name: ATTACK_KIND_LABELS[k], info: (isPlayerAttacker ? bodyDamageDice(k, character, status) : unarmedDice(k, attacker.stats.BODY, npcArm)) ?? 'BODY not known',
       left: leftOf(attacker, encounter.round, { kind: k }),
     })),
     { key: 'grab', name: 'Grab', info: 'Hold them, or take what they hold', problem: cannotGrab ? `${cannotGrab}.` : undefined },
   ] : [];
-  const onWeapon = isPlayerAttacker && hasWeapon && !(usesBody && !ways.includes(activeKind));
+  const onWeapon = byRow && hasWeapon && !(usesBody && !ways.includes(activeKind));
   const chooseCard = (key: string) => {
     setError(null);
     setMore('');
     const weapon = weaponKeys.find((k) => weaponKey(k) === key);
+    setRideChoice(weapon === undefined || isPlayerAttacker || !attacker ? NO_RIDE : { of: attacker.id, key: weapon });
     if (weapon === undefined) return setKind(key as AttackKind | 'grab');
     setKind('');
+    if (!isPlayerAttacker) return; // the skill chosen for a weapon typed in stays with that one
     if (weapon !== selectedKey) setChosenSkill('');
     setSelectedWeapon(weapon);
   };
   // #786: a weapon in hand that can fire so: the chosen one, else one that can do it now
   const firing = (m: 'suppressive' | 'shell'): { key: string; name: string; problem?: string } | undefined => {
     const named = namedWeapons(catalogWeapons, 'ranged').find((w) => w.name === npcWeaponOf('ranged'));
+    const ofRows = (rows: readonly InventoryWeaponStatus[]) => rows.map((w) => ({ key: w.inventory_id, name: w.name, facts: w, problem: weaponProblem(w) ?? tooWeak(w, shooter) ?? ((m === 'suppressive' && burstProblem(w)) || undefined) }));
     const guns: { key: string; name: string; facts: Parameters<typeof fireModes>[0]; problem?: string }[] = !isPlayerAttacker
-      ? (named ? [{ key: named.name, name: named.name, facts: named.facts, problem: npcWeaponFor(attacker, 'ranged')?.jammed ? 'Jammed' : npcWeaponFor(attacker, 'ranged')?.dropped ? 'Not in the hand' : undefined }] : [])
+      ? (named ? [{ key: named.name, name: named.name, facts: named.facts, problem: npcWeaponFor(attacker, 'ranged')?.jammed ? 'Jammed' : npcWeaponFor(attacker, 'ranged')?.dropped ? 'Not in the hand' : undefined }] : []).concat(ofRows(rides))
       : invChoices === null ? legacyChoices.map((w) => ({ key: w.name, name: w.name, facts: w.facts, problem: w.facts.damage_missing ? 'No damage' : tooWeak(w.facts, shooter) }))
-        : invChoices.map((w) => ({ key: w.inventory_id, name: w.name, facts: w, problem: weaponProblem(w) ?? tooWeak(w, shooter) ?? ((m === 'suppressive' && burstProblem(w)) || undefined) }));
+        : ofRows(invChoices);
     const able = guns.filter((w) => fireModes(w.facts).includes(m));
     return able.find((w) => w.key === selectedKey && !w.problem) ?? able.find((w) => !w.problem) ?? able[0];
   };
   const isMedtech = (isPlayerAttacker ? (own?.character ?? character).role : record?.role) === 'Medtech' || attacker?.trauma_team === 'medic'; // #540, #542
   const [suppressor, shotgun] = [firing('suppressive'), firing('shell')];
   const sheet = { character: own?.character ?? character, chips: own?.skillChips ?? [], status };
-  const inHand = isPlayerAttacker ? invChoices ?? [] : [];
+  const inHand = isPlayerAttacker ? inOwnHand ?? [] : [];
   const others: ActionCard[] = attacker ? moreCards(attacker, {
     encounter, status, medtech: isMedtech, coverage: traumaTier(sheet.character), weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
   }) : [];
@@ -475,6 +487,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     setKind('ranged');
     if (isPlayerAttacker && gun.key !== selectedKey) setChosenSkill('');
     if (isPlayerAttacker) setSelectedWeapon(gun.key);
+    setRideChoice(!isPlayerAttacker && rides.some((w) => w.inventory_id === gun.key) ? { of: attacker.id, key: gun.key } : NO_RIDE);
     setFire({ of: `${attacker.id}/ranged/${gun.key}`, mode: key as FireMode });
   };
   const moreNow = more !== '' ? more : grabbing ? '' : suppress ? 'suppressive' : shells ? 'shell' : '';
@@ -532,7 +545,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     setLoading(true);
     try {
       if (invWeapon) {
-        await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id });
+        await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id, ...(ride ? { combatant_id: attacker.id } : {}) });
         await onAttacked();
       } else {
         const which = npcWeaponKind(activeKind);
@@ -609,7 +622,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
         location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose, noGlass,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
-        modifiers, luck: spend, secondLuck, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
+        modifiers, luck: spend, secondLuck, weaponInventoryId: byRow && !usesBody ? invWeapon?.inventory_id : undefined,
         arrowId: arrow?.item_id, autofire: burst, filled: filled && !wide,
       }));
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
@@ -633,7 +646,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     attackKind: activeKind, location, dodge, interpose, unseen: surprised, modifiers: extras.resolved,
     afraid: isAfraid(encounter.fears, attacker?.id, wide ? [...areaPick.hit] : target ? [target.id] : []), skill: rolledSkill || undefined, level, mode: gearMode, weaponBonuses,
     second: second && { by: second.by, bonus: second.adds + secondLuck },
-    quality: usesBody ? undefined : isPlayerAttacker ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
+    quality: usesBody ? undefined : byRow ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
     distance: distance?.ok ? distance.distance : undefined, dv: shot.band?.dv ?? undefined,
     hurtHand: usesBody || !attacker ? false : invWeapon ? invWeapon.hurt_hand === true
       : namedHurtHand(catalogWeapons, weaponName ?? (ranged && !shot.known ? rangeChoice.type : undefined), (isPlayerAttacker ? status?.effective_stats?.BODY : attacker.stats.BODY) ?? null, isPlayerAttacker ? status?.critical_injuries ?? [] : attacker.critical_injuries),
@@ -777,10 +790,11 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
               {!takenBy(npcOwn?.taken_by) && <Button variant="outline" size="sm" onClick={() => void pickUp()} disabled={loading}>Pick it up (Action)</Button>}
             </div>
           )}
-          {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.rounds && status?.inventory_character_id && (
+          {activeKind === 'ranged' && invWeapon?.rounds && status?.inventory_character_id && (
             <MagazineLine
               key={invWeapon.inventory_id} characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} disabled={gmControlled || loading}
               rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads} reload={invWeapon.reload} battery={invWeapon.battery}
+              combatantId={ride && attacker?.id} why={reloadProblem(invWeapon, attacker, encounter.combatants)}
             />
           )}
           {activeKind === 'ranged' && weaponFacts?.filling !== undefined && (
@@ -789,7 +803,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
               Filled with {weaponFacts.filling}: a hit takes SP off the armor there
             </label>
           )}
-          {activeKind === 'ranged' && weaponFacts?.limits?.mountable && attacker && attacker.defense_spot === null && (
+          {activeKind === 'ranged' && weaponFacts?.limits?.mountable && !invWeapon?.vehicle && attacker && attacker.defense_spot === null && (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={attacker.mounted === true} disabled={loading}
@@ -801,7 +815,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {!isPlayerAttacker || activeKind !== 'melee' || !invWeapon?.key || !status?.inventory_character_id ? null : (
             <KeyLine characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} isSet={invWeapon.key === 'set'} disabled={gmControlled || loading} />
           )}
-          {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.untracked && (
+          {byRow && activeKind === 'ranged' && invWeapon?.untracked && (
             <p className="text-xs text-muted-foreground" role="status">The app does not track the ammunition of this weapon: count its shots with the GM.</p>
           )}
           {arrow && arrows && (
@@ -865,8 +879,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {bonusLine && <p role="status">{bonusLine}</p>}
           {isPlayerAttacker && activeKind === 'ranged' && !suppress && invWeapon?.smartgun && !invWeapon.connection_problem && <p role="status">{smartgunText(invWeapon.smartgun)}</p>}
           {isPlayerAttacker && attacker?.grapple && <p role="status">In a Grapple: {GRAPPLE_PENALTY} to the attack.</p>}
-          {!isPlayerAttacker && attacker?.grapple && !usesBody && !npcWeapon && <p role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
-          {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge, no shield{closeUp ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!isPlayerAttacker && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
+          {!byRow && attacker?.grapple && !usesBody && !npcWeapon && <p role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
+          {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge, no shield{closeUp ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!byRow && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
           {isPlayerAttacker && needsSkillChoice && <p role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>}
           {suppress && targets.some((c) => shieldUp(c.shield)) && <p role="status">{SHIELD_ERRORS.BEHIND}.</p>}
           {isAimed(location) && <p>Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target)}</p>}

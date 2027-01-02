@@ -1,10 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
-import { apiClient } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
-import { useCombatStore } from '@/state/combatStore';
-import { refreshInventoryOf, useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
+import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { getEconomy, getVehicles } from '@shared/data/GameDataLoader';
 import {
   UPGRADE_ERRORS, classText, countedNames, familyPicks, familyProblem, isFamily, isUpgradeRow, motoRank, motorpool, onVehicle, upgradeOf, upgradeProblem, upgradesOn, vehicleClass,
@@ -15,39 +13,21 @@ import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { Vehicle } from '@shared/types/gamedata';
 import { useGmControlledSheet } from '../GmControl';
+import { readVehicleWeapon, type Facing } from '@shared/data/vehicleWeapons';
+import { VehicleGuns } from './VehicleGuns';
+import { SELECT, useChange } from './vehicleChange';
 
-const SELECT = 'bg-transparent border border-border py-1 pl-2 pr-8 text-xs';
-
-/** Sends one change, then reads the inventory and an open fight window again. */
-function useChange(characterId: string) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const send = async (path: string, body: object): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    try {
-      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/${path}`, body);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'The change failed');
-    }
-    await refreshInventoryOf(characterId).catch(() => undefined);
-    const { status, statusFor, fetchStatus } = useCombatStore.getState();
-    if (statusFor && status?.inventory_character_id === characterId) await fetchStatus(statusFor).catch(() => undefined);
-    setBusy(false);
-  };
-  return { busy, error, send };
-}
-
-interface VehicleUpgradeLineProps { vehicle: InventoryItem; entry: Vehicle | undefined; character: CyberpunkCharacter; disabled?: boolean }
+interface VehicleUpgradeLineProps { campaignId?: string; vehicle: InventoryItem; entry: Vehicle | undefined; character: CyberpunkCharacter; disabled?: boolean }
 
 /** #592 (Core PDF p.164-166): what is fitted to a vehicle and what can go onto it, on the Gear tab. The server decides. */
-export function VehicleUpgradeLine({ vehicle, entry, character, disabled = false }: VehicleUpgradeLineProps) {
+export function VehicleUpgradeLine({ campaignId, vehicle, entry, character, disabled = false }: VehicleUpgradeLineProps) {
   const rows = useInventoryStore((s) => s.items);
   const snapshot = useCatalogStore((s) => s.snapshotVersion);
   const economy = useMemo(() => getEconomy(), [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   const { busy, error, send } = useChange(vehicle.character_id);
   const [picked, setPicked] = useState('');
   const [sure, setSure] = useState(false);
+  const [facing, setFacing] = useState<Facing | ''>(''); // #594
   const kind = vehicleClass(vehicle.item_name, vehicle.item_data, entry ?? null);
   const family = isFamily(vehicle.item_data);
   const fitted = upgradesOn(vehicle.id, rows).map((r) => upgradeOf(r, economy)?.name ?? r.item_name);
@@ -71,13 +51,16 @@ export function VehicleUpgradeLine({ vehicle, entry, character, disabled = false
 
   const own = rows.flatMap((row) => {
     const upgrade = onVehicle(row, rows) ? undefined : upgradeOf(row, economy);
-    return upgrade ? [{ value: row.id, label: `${row.item_name}${row.quantity > 1 ? ` (${row.quantity})` : ''}`, body: { item_id: row.id }, problem: isFamily(row.item_data) && !family ? UPGRADE_ERRORS.NOT_FAMILY : upgradeProblem(upgrade, target, fitted) }] : [];
+    return upgrade ? [{ upgrade, value: row.id, label: `${row.item_name}${row.quantity > 1 ? ` (${row.quantity})` : ''}`, body: { item_id: row.id }, problem: isFamily(row.item_data) && !family ? UPGRADE_ERRORS.NOT_FAMILY : upgradeProblem(upgrade, target, fitted) }] : [];
   });
   const lent = family && motoRank(character) !== null ? economy.filter(isUpgradeRow).map((u) => ({
-    value: `family:${u.name}`, label: `${u.name} (Moto Rank ${u.rank})`, body: { family: u.name }, problem: familyProblem(character, u.rank, rows) ?? upgradeProblem(u, target, fitted),
+    upgrade: u,    value: `family:${u.name}`, label: `${u.name} (Moto Rank ${u.rank})`, body: { family: u.name }, problem: familyProblem(character, u.rank, rows) ?? upgradeProblem(u, target, fitted),
   })) : [];
   const choice = [...own, ...lent].find((c) => c.value === picked);
-  const pick = (value: string) => { setPicked(value); setSure(false); };
+  const gun = choice && readVehicleWeapon(choice.upgrade);
+  const facings = gun?.kind === 'onboard' ? gun.facings : [];
+  const points = facings.length > 0 ? facings.find((f) => f === facing) ?? facings[0] : undefined;
+  const pick = (value: string) => { setPicked(value); setSure(false); setFacing(''); };
 
   return (
     <div className="mt-0.5 mx-1 px-3 py-1.5 space-y-1 text-xs">
@@ -102,12 +85,21 @@ export function VehicleUpgradeLine({ vehicle, entry, character, disabled = false
       )}
       {choice && choice.problem === null && sure && (
         <div className="flex flex-wrap items-center gap-2">
+          {facings.length > 1 && (
+            <label className="flex items-center gap-1">
+              It points to the
+              <select aria-label="Where it points" className={SELECT} value={points} disabled={busy || disabled} onChange={(e) => setFacing(e.target.value as Facing)}>
+                {facings.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select>
+            </label>
+          )}
           <span className="text-warning">{`It stays on this vehicle for good${'family' in choice.body ? ' and uses up one Moto pick' : family ? ', and what is on a vehicle of the Family is never sold' : ''}.`}</span>
-          <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => { void send(`vehicles/${encodeURIComponent(vehicle.id)}/upgrade`, choice.body).then(() => pick('')); }}>Fit it</Button>
+          <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => { void send(`vehicles/${encodeURIComponent(vehicle.id)}/upgrade`, { ...choice.body, ...(points ? { facing: points } : {}) }).then(() => pick('')); }}>Fit it</Button>
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => setSure(false)}>Cancel</Button>
         </div>
       )}
       {error && <span role="alert" className="text-danger">{error}</span>}
+      <VehicleGuns campaignId={campaignId} vehicle={vehicle} character={character} disabled={disabled} />
     </div>
   );
 }

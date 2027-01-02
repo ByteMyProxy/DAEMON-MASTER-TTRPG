@@ -6,6 +6,8 @@ import { ammoFamily, ammoRoundsPerPurchase, ammoUnitText, isAmmoType, purchasabl
 import { firesRound, loadsOf, namedWeapon } from '@shared/data/cyberweapon';
 import { underbarrelOf } from '@shared/data/attachments';
 import { feedOf, type Feed } from '@shared/data/magazine';
+import { upgradeOf } from '@shared/data/vehicleUpgrades';
+import { onboardWeapon, readVehicleWeapon } from '@shared/data/vehicleWeapons';
 import { otherQualities, type BoughtQuality } from '@shared/data/weaponQuality';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
@@ -197,10 +199,11 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
 /** #597: an owned weapon whose ammunition the Market can pick out. */
 export interface AmmoWeapon { name: string; feed: Omit<Feed, 'size'> }
 
-/** #597: the owned weapons that are known to be fed, implants with a built-in gun (#553) and underbarrels (#606) too, one per catalog row, by name. */
+/** #597: the owned weapons that are known to be fed, implants with a built-in gun (#553), underbarrels (#606) and the weapons of a vehicle (#594) too, one per catalog row, by name. */
 export function ammoWeapons(items: readonly { item_key: string; item_name: string; item_category: string }[], lookup: CyberwareLookup): AmmoWeapon[] {
   const byName = new Map<string, AmmoWeapon>();
   const weapons = getWeapons();
+  const economy = getEconomy();
   for (const item of items) {
     if (isUnpricedKey(item.item_key)) continue;
     if (item.item_category === 'cyberware') {
@@ -211,6 +214,12 @@ export function ammoWeapons(items: readonly { item_key: string; item_name: strin
     if (item.item_category === 'weapon-attachments') { // #606: a launcher or shotgun under the barrel
       const under = underbarrelOf(getWeaponAttachments().find((a) => canonicalCyberwareName(a.name) === canonicalCyberwareName(item.item_name)), weapons);
       if (under) byName.set(canonicalCyberwareName(item.item_name), { name: item.item_name, feed: under.feed });
+    }
+    if (item.item_category === 'gear') { // #594: a weapon that is part of a vehicle
+      const upgrade = upgradeOf(item, economy);
+      const spec = upgrade ? readVehicleWeapon(upgrade) : null;
+      const feed = spec?.kind === 'onboard' ? onboardWeapon(spec, weapons).feed : null;
+      if (feed) byName.set(canonicalCyberwareName(item.item_name), { name: item.item_name, feed });
     }
     if (item.item_category !== 'weapons') continue;
     const name = canonicalCyberwareName(item.item_name);

@@ -644,6 +644,8 @@ export interface InventoryWeaponStatus {
   equipped: boolean;
   /** #604: on a weapon that is listed by itself, a bayonet or an underbarrel (#606): never thrown, and nobody takes it out of a hand. */
   attached?: true;
+  /** #594: part of a vehicle (`item`: its inventory row), in no hand (`equipped` false); who uses it (`seatProblem`), where it points. */
+  vehicle?: { item: string; name: string; seat: 'driver' | 'passenger'; facing?: 'front' | 'side' | 'back' };
   /** #521: on the ground; picking it up takes an Action. */
   dropped?: true;
   /** #526: the combatant who took it out of the hand. */

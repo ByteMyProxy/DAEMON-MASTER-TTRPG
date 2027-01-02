@@ -14,6 +14,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { UPGRADE_ERRORS } from '../../shared/data/vehicleUpgrades.js';
+import { VEHICLE_WEAPON_ERRORS, type Facing } from '../../shared/data/vehicleWeapons.js';
 import { SWITCHES, SWITCH_ERRORS } from '../../shared/data/vehicleEffects.js';
 import { FIT_ERRORS } from '../../shared/data/attachments.js';
 import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
@@ -37,7 +38,7 @@ import {
   validateChipSkill,
   validateCoat,
   validateShorted,
-  validateHeldItem, validateMotorpool, validateVehicleUpgrade, validateHostOption, validateReload,
+  validateHeldItem, validateMotorpool, validateVehicleUpgrade, validateHostOption, validateReload, validateReloadAction, validateMount, validateFamilyGift,
   validateBodysculpt,
   validateHumanityTherapy,
   validateLifestyle, validateHome, validateBill, validatePayFirst, validateCorporation, validateCoverage,
@@ -63,6 +64,20 @@ async function byPlayer(req: Request, _res: Response, next: NextFunction): Promi
     await (req as ServiceRequest).services.combatService.checkPlayer(req.params.characterId);
     next();
   } catch (error) { next(error); }
+}
+
+/** #594: the NPC of the fight who does the work; null: the character, whom the player has to play. */
+async function workerOf(svc: ServiceRequest['services'], characterId: string, campaignId: string | null, combatantId: unknown): Promise<string | null> {
+  if (combatantId !== undefined) {
+    if (!isValidUUID(combatantId as string)) throw new ValidationError(VEHICLE_WEAPON_ERRORS.INVALID);
+    const fight = campaignId === null ? null : svc.encounterService.getActive(campaignId);
+    if (!fight) throw new ValidationError(VEHICLE_WEAPON_ERRORS.NO_FIGHT);
+    const row = fight.combatants.find((c) => c.id === combatantId);
+    if (!row) throw new NotFoundError('Combatant');
+    if (row.kind !== 'player') return row.id;
+  }
+  await svc.combatService.checkPlayer(characterId);
+  return null;
 }
 
 // ── Balance ──────────────────────────────────────────────────────────────────
@@ -375,10 +390,44 @@ router.post('/:characterId/vehicles/:inventoryId/upgrade', byPlayer, async (req:
     if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
     if (!validateVehicleUpgrade(req.body)) throw new ValidationError(UPGRADE_ERRORS.INVALID);
-    const from = req.body as { item_id: string } | { family: string };
+    const from = req.body as ({ item_id: string } | { family: string }) & { facing?: Facing };
     if ('item_id' in from && !isValidUUID(from.item_id)) throw new ValidationError(UPGRADE_ERRORS.INVALID);
     const { combatService, inventoryService } = (req as ServiceRequest).services;
     res.json(await combatService.workOnVehicles(characterId, () => inventoryService.upgradeVehicle(characterId, inventoryId, from)));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/vehicles/:inventoryId/mount - a weapon onto the swivelling mount or off it, an Action (#594, Core PDF p.165)
+router.post('/:characterId/vehicles/:inventoryId/mount', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    const { mount_id, weapon_id, combatant_id } = (req.body ?? {}) as { mount_id: string; weapon_id: string | null; combatant_id?: string };
+    if (!validateMount(req.body) || !isValidUUID(mount_id) || (weapon_id !== null && !isValidUUID(weapon_id))) throw new ValidationError(VEHICLE_WEAPON_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const campaignId = svc.inventoryService.campaignOf(characterId);
+    const worker = await workerOf(svc, characterId, campaignId, combatant_id);
+    const gun = { item: inventoryId, seat: 'passenger' } as const;
+    const act = () => svc.inventoryService.mountWeapon(characterId, inventoryId, mount_id, weapon_id);
+    if (campaignId === null) { res.json(act()); return; }
+    if (worker !== null) { res.json(await svc.combatService.workAs(campaignId, worker, () => gun, act)); return; }
+    res.json(await svc.netrunningService.ownAction(campaignId, () => {
+      svc.combatService.assertCanWork(campaignId, gun);
+      return act();
+    }, 'MOUNT: a weapon on a vehicle'));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/vehicles/:inventoryId/gift - the weapon a Nomad's Family gives with the first mount (#594, Core PDF p.165)
+router.post('/:characterId/vehicles/:inventoryId/gift', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateFamilyGift(req.body)) throw new ValidationError(VEHICLE_WEAPON_ERRORS.INVALID);
+    const { combatService, inventoryService } = (req as ServiceRequest).services;
+    res.json(await combatService.workOnVehicles(characterId, () => inventoryService.takeFamilyGift(characterId, inventoryId, (req.body as { weapon: string }).weapon)));
   } catch (error) { next(error); }
 });
 
@@ -421,17 +470,25 @@ router.post('/:characterId/worn/:hostId/option', byPlayer, async (req: Request, 
 });
 
 // POST /api/inventory/:characterId/weapons/:inventoryId/reload — the Reload Action (#522, Core PDF p.170-171); `item_id` null empties the magazine
-router.post('/:characterId/weapons/:inventoryId/reload', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/weapons/:inventoryId/reload', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { characterId, inventoryId } = req.params;
     if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
-    const { item_id } = (req.body ?? {}) as { item_id: string | null };
-    if (!validateReload(req.body) || (item_id !== null && !isValidUUID(item_id))) throw new ValidationError(MAGAZINE_ERRORS.INVALID);
-    const { inventoryService, netrunningService } = (req as ServiceRequest).services;
-    const act = (_counts?: boolean, scope: string | null = null) => inventoryService.reloadWeapon(characterId, inventoryId, item_id, scope);
+    const { item_id, combatant_id } = (req.body ?? {}) as { item_id: string | null; combatant_id?: string };
+    if (!validateReloadAction(req.body) || (item_id !== null && !isValidUUID(item_id))) throw new ValidationError(MAGAZINE_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const { combatService, inventoryService, netrunningService } = svc;
     const campaignId = inventoryService.campaignOf(characterId);
-    res.json(campaignId === null ? act() : await netrunningService.ownAction(campaignId, act, 'RELOAD: a weapon'));
+    const worker = await workerOf(svc, characterId, campaignId, combatant_id);
+    const act = (scope: string | null = null) => inventoryService.reloadWeapon(characterId, inventoryId, item_id, scope);
+    if (campaignId === null) { res.json(act()); return; }
+    const place = () => inventoryService.vehicleWeaponOf(characterId, inventoryId); // #594
+    if (worker !== null) { res.json(await combatService.workAs(campaignId, worker, place, act)); return; }
+    res.json(await netrunningService.ownAction(campaignId, (_counts, scope) => {
+      combatService.assertCanWork(campaignId, place());
+      return act(scope);
+    }, 'RELOAD: a weapon'));
   } catch (error) { next(error); }
 });
 

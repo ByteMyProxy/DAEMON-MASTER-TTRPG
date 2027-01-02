@@ -4,6 +4,7 @@ import { attackRof, attacksLeft, actionNow } from '@shared/combat/attackAction';
 import { limitProblem, type ShotLimits } from '@shared/combat/exoticRules';
 import type { AttackKind } from '@shared/combat/rules';
 import { QUALITY_LABELS, weaponAttackKinds, type LegacyWeaponFacts } from '@/pages/combatHelpers';
+import { rideText } from '@/lib/rideWeapons';
 import type { CombatantView, InventoryWeaponStatus } from '@shared/types/combat';
 import type { Rof } from '@shared/combat/attackAction';
 
@@ -26,8 +27,8 @@ export const weaponProblem = (w: InventoryWeaponStatus): string | undefined =>
 
 /** #602: who fires, for a weapon that takes a minimum BODY; `body` null: not known. */
 export interface Shooter { body: number | null; mounted: boolean }
-export const tooWeak = (w: { limits?: ShotLimits }, who: Shooter | undefined): string | undefined =>
-  (who && w.limits?.min_body !== undefined ? limitProblem({ min_body: w.limits.min_body, mountable: w.limits.mountable }, { mode: 'single', aimed: false, ...who }) ?? undefined : undefined);
+export const tooWeak = (w: { limits?: ShotLimits; /** #594: a vehicle holds it. */ vehicle?: object }, who: Shooter | undefined): string | undefined =>
+  (who && w.limits?.min_body !== undefined ? limitProblem({ min_body: w.limits.min_body, mountable: w.limits.mountable }, { mode: 'single', aimed: false, ...who, mounted: who.mounted || w.vehicle !== undefined }) ?? undefined : undefined);
 
 type Actor = Pick<CombatantView, 'turn_action'>;
 export const leftOf = (attacker: Actor, round: number | null, attack: { kind: AttackKind; rof?: Rof; aimed?: boolean }): number | null =>
@@ -37,7 +38,7 @@ export const leftOf = (attacker: Actor, round: number | null, attack: { kind: At
 export function weaponCards(weapons: readonly InventoryWeaponStatus[], attacker: Actor, round: number | null, who?: Shooter): ActionCard[] {
   return weapons.map((w) => ({
     key: weaponKey(w.inventory_id), name: w.name,
-    info: line(w.damage ?? (w.no_damage ? 'Deals no damage' : 'Damage not known'), w.quality !== 'standard' && QUALITY_LABELS[w.quality], roundsText(w), w.loaded, w.coated_with),
+    info: line(w.damage ?? (w.no_damage ? 'Deals no damage' : 'Damage not known'), w.quality !== 'standard' && QUALITY_LABELS[w.quality], roundsText(w), w.loaded, w.coated_with, rideText(w)),
     left: leftOf(attacker, round, { kind: weaponAttackKinds(w.skill, w.kind)[0], rof: w.rof }), problem: weaponProblem(w) ?? tooWeak(w, who),
   }));
 }

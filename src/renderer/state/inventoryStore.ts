@@ -97,7 +97,8 @@ interface InventoryState {
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
   /** #522: the Reload Action; `itemId` null empties the magazine. */
   /** `loaded` false: only begun (#602), or emptied. */
-  reloadWeapon: (characterId: string, weaponId: string, itemId: string | null) => Promise<{ loaded?: boolean; reload?: { done: number; of: number } }>;
+  /** `combatantId`: an NPC reloads a weapon of the vehicle they are in (#594). */
+  reloadWeapon: (characterId: string, weaponId: string, itemId: string | null, combatantId?: string) => Promise<{ loaded?: boolean; reload?: { done: number; of: number } }>;
   /** #604: an attachment goes onto a weapon, or comes off it. Answers the hours that passed in the campaign (#605). */
   changeAttachment: (characterId: string, weaponId: string, change: 'attach' | 'detach', itemId: string) => Promise<number>;
   setWeaponKey: (characterId: string, weaponId: string, on: boolean) => Promise<void>;
@@ -313,9 +314,9 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     await reread(characterId);
   },
 
-  reloadWeapon: async (characterId, weaponId, itemId) => {
+  reloadWeapon: async (characterId, weaponId, itemId, combatantId) => {
     try {
-      return await apiClient.post<{ loaded?: boolean; reload?: { done: number; of: number } }>(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/reload`, { item_id: itemId });
+      return await apiClient.post<{ loaded?: boolean; reload?: { done: number; of: number } }>(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/reload`, { item_id: itemId, ...(combatantId === undefined ? {} : { combatant_id: combatantId }) });
     } catch (err) {
       console.error('[inventoryStore] reloadWeapon:', err);
       throw err;
