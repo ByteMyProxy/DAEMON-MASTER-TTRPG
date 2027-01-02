@@ -1,5 +1,6 @@
 import { ChromaClient, ChromaClientError, ChromaNotFoundError, Collection, EmbeddingFunction } from 'chromadb';
 import { ValidationError } from '../../../shared/errors.js';
+import { wellFormed } from '../../../shared/utils/wellFormed.js';
 
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
 /** #273: page size of `countByDocumentId` (plan P4). */
@@ -20,6 +21,14 @@ function toChromaWhere(where: Record<string, string>, label: string): Record<str
   return entries.length === 1
     ? { [entries[0][0]]: { $eq: entries[0][1] } }
     : { $and: entries.map(([k, v]) => ({ [k]: { $eq: v } })) };
+}
+
+/** #460: one half character anywhere would make ChromaDB refuse the whole batch. */
+function wellFormedRecords(documents: string[], metadatas: Record<string, string>[]): { documents: string[]; metadatas: Record<string, string>[] } {
+  return {
+    documents: documents.map(wellFormed),
+    metadatas: metadatas.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'string' ? wellFormed(v) : v]))),
+  };
 }
 
 export interface ChromaQueryResult {
@@ -55,7 +64,7 @@ class TEIEmbeddingFunction implements EmbeddingFunction {
       const res = await fetch(`${this.url}/embed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inputs: texts, truncate: true }),
+        body: JSON.stringify({ inputs: texts.map(wellFormed), truncate: true }), // #460
         signal: controller.signal,
       });
       clearTimeout(timeout);
@@ -196,12 +205,13 @@ export class ChromaDBService {
     embeddings?: number[][]
   ): Promise<void> {
     const collection = await this.getOrCreateCollection(collectionName);
+    const records = wellFormedRecords(documents, metadatas);
     if (embeddings) {
       // Pre-computed embeddings: pass both documents (stored clean) and embeddings (indexed)
-      await collection.add({ ids, embeddings, documents, metadatas });
+      await collection.add({ ids, embeddings, ...records });
     } else {
       // Let collection's embeddingFunction generate embeddings from documents
-      await collection.add({ ids, documents, metadatas });
+      await collection.add({ ids, ...records });
     }
   }
 
@@ -213,10 +223,11 @@ export class ChromaDBService {
     embeddings?: number[][]
   ): Promise<void> {
     const collection = await this.getOrCreateCollection(collectionName);
+    const records = wellFormedRecords(documents, metadatas);
     if (embeddings) {
-      await collection.upsert({ ids, embeddings, documents, metadatas });
+      await collection.upsert({ ids, embeddings, ...records });
     } else {
-      await collection.upsert({ ids, documents, metadatas });
+      await collection.upsert({ ids, ...records });
     }
   }
 

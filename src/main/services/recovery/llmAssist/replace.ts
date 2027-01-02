@@ -8,7 +8,7 @@ import fs from 'fs';
 import { StringDecoder } from 'string_decoder';
 import type Database from 'better-sqlite3';
 import type { TextChunk } from '../../../../shared/types/rag.js';
-import { findBlocks, normalizeNonceSection, type BlockSpan } from '../../../utils/chunking.js';
+import { cutText, findBlocks, normalizeNonceSection, type BlockSpan } from '../../../utils/chunking.js';
 import {
   beginIngest,
   deleteBlocker,
@@ -428,7 +428,7 @@ async function patchInSlot(deps: ReplaceDeps, doc: DocRow & { pdf_source_hash: s
           newText = normalizeNonceSection(x.newText);
           if (!content.includes(oldText)) continue;
         }
-        writeParent.run(content.replace(oldText, () => newText).slice(0, PARENT_MAX_CONTENT), parentId);
+        writeParent.run(cutText(content.replace(oldText, () => newText), PARENT_MAX_CONTENT), parentId);
       }
       database.prepare('UPDATE text_chunks SET chunk_index = -1 - chunk_index WHERE document_id = ?').run(doc.id);
       const insChunk = database.prepare(

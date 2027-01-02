@@ -283,12 +283,29 @@ function findPageMarkers(fullText: string): Array<{ pos: number; page: number }>
 /** #397: the label of an accepted LLM answer (`labelLineLlm`); fixed and anchored. */
 const LLM_BLOCK_LABEL_RE = /^\[Recovered table, PDF p\.\d+, LLM-assisted, verified\]$/;
 
+/** #460: `pos`, or one unit before it when it lies inside a surrogate pair. O(1), no allocation. */
+function safeCut(text: string, pos: number): number {
+  return pos > 0 && (text.charCodeAt(pos) & 0xfc00) === 0xdc00 && (text.charCodeAt(pos - 1) & 0xfc00) === 0xd800 ? pos - 1 : pos;
+}
+
+/** #460: the first `max` units of a text, one less when the cut would split a pair. */
+export function cutText(text: string, max: number): string {
+  return text.slice(0, safeCut(text, max));
+}
+
+/** #460: the end of a piece of at most `room` units that begins at `start`; never splits a pair, always advances. */
+function cutEnd(text: string, start: number, room: number, limit: number): number {
+  if (start + room >= limit) return limit;
+  const end = safeCut(text, start + room);
+  return end > start ? end : Math.min(start + 2, limit);
+}
+
 /**
  * Split a recovered block's inner lines into chunks of at most `RECOVERED_BLOCK_MAX_CHARS` where possible. The first
  * line is the label; when lines 2-3 are a table header and separator row they are the header (#397: after up to 2
  * caption lines when the label is the LLM-assisted one; the captions repeat with it). Every part repeats the
  * label and the header while they fit in `BLOCK_PREFIX_MAX_CHARS` (#457), else the label alone, else nothing; a single
- * row longer than the remaining room is cut by characters. A part is never blank and never starts with a blank line.
+ * row longer than the remaining room is cut (`cutEnd`). A part is never blank and never starts with a blank line.
  */
 function splitBlock(innerText: string): string[] {
   // #426: only a line starting with '|' can change under compactSeparatorRow; when none does, the inner slice is the
@@ -345,7 +362,11 @@ function splitBlock(innerText: string): string[] {
   };
   for (const row of rows) {
     const pieces: string[] = [];
-    for (let i = 0; i < row.length; i += room) pieces.push(row.slice(i, i + room));
+    for (let i = 0; i < row.length;) {
+      const end = cutEnd(row, i, room, row.length);
+      pieces.push(row.slice(i, end));
+      i = end;
+    }
     if (pieces.length === 0) pieces.push('');
     for (const piece of pieces) {
       const added = (current.length > 0 ? 1 : 0) + piece.length;
@@ -679,7 +700,7 @@ function countPipes(text: string, from: number, to: number): number {
  * #334: walks the rows of `[rowsStart, rowsEnd)` by offset and emits parts of at most `room` row characters as
  * offsets: `emit(partStart, partEnd, first)`. The caller decides the part's content (part 1 as a `fullText` slice
  * from the label or header, a plain slice for an empty prefix, else `prefix + '\n' + rows`). A row longer than
- * `room` is cut by characters. `emit` returns false to stop (budget abort). Builds no strings.
+ * `room` is cut (`cutEnd`). `emit` returns false to stop (budget abort). Builds no strings.
  */
 function splitRows(
   fullText: string,
@@ -702,8 +723,8 @@ function splitRows(
   while (pos < rowsEnd) {
     const nl = fullText.indexOf('\n', pos);
     const rowEnd = nl === -1 || nl > rowsEnd ? rowsEnd : nl;
-    for (let p0 = pos; p0 < rowEnd; p0 += room) {
-      const p1 = Math.min(p0 + room, rowEnd);
+    for (let p0 = pos, p1 = pos; p0 < rowEnd; p0 = p1) {
+      p1 = cutEnd(fullText, p0, room, rowEnd);
       if (partStart >= 0 && p1 - partStart > room && !flush()) return false;
       if (partStart < 0) partStart = p0;
       partEnd = p1;
@@ -797,11 +818,13 @@ export class DocumentChunker {
     };
 
     const advance = this.config.chunkSize - this.config.chunkOverlap;
-    // The unchanged pre-#273 window, run over [segStart, segEnd) of the full text. `emit` false stops it.
+    // The pre-#273 window, run over [segStart, segEnd) of the full text. `emit` false stops it. #460: both ends move back
+    // by one unit when they would split a pair (so a window can be one unit longer); the nominal starts stay as they were.
     const windowChunks = (segStart: number, segEnd: number, emit: (chunk: RawChunk) => boolean): boolean => {
-      let chunkStart = segStart;
-      while (chunkStart < segEnd) {
-        const chunkEnd = Math.min(chunkStart + this.config.chunkSize, segEnd);
+      let nominal = segStart;
+      while (nominal < segEnd) {
+        const chunkStart = safeCut(fullText, nominal);
+        const chunkEnd = Math.min(safeCut(fullText, nominal + this.config.chunkSize), segEnd);
         const content = fullText.slice(chunkStart, chunkEnd);
         const { sectionStart, sectionEnd } = sectionRange(chunkStart, chunkEnd);
 
@@ -813,7 +836,7 @@ export class DocumentChunker {
         }, chunkStart, chunkEnd))) return false;
 
         // Advance with overlap
-        chunkStart += advance;
+        nominal += advance;
 
         // Avoid infinite loop on very small texts
         if (advance <= 0) break;
@@ -884,7 +907,7 @@ export class DocumentChunker {
       P += bytesOf(segStart, segEnd);
       for (let s = segStart; s < segEnd; s += advance) {
         W++;
-        B0 += bytesOf(s, Math.min(s + this.config.chunkSize, segEnd));
+        B0 += bytesOf(safeCut(fullText, s), Math.min(safeCut(fullText, s + this.config.chunkSize), segEnd));
         if (advance <= 0) break;
       }
     }
@@ -947,7 +970,7 @@ export class DocumentChunker {
         NON_BLANK_RE.lastIndex = s;
         if (!NON_BLANK_RE.test(fullText) || NON_BLANK_RE.lastIndex - 1 >= e) return true; // test(): no match array
         for (let c = s; c < e; c += advance) {
-          if (!push(OP_WINDOW, c, Math.min(c + this.config.chunkSize, e), 0, 0, -1)) return false;
+          if (!push(OP_WINDOW, safeCut(fullText, c), Math.min(safeCut(fullText, c + this.config.chunkSize), e), 0, 0, -1)) return false;
           if (advance <= 0) break;
         }
         return true;
@@ -1070,7 +1093,7 @@ export class DocumentChunker {
           const labelLen = hasCaption ? capLabelEnd - capLabelStart : 0;
           const labelCut = labelLen > TABLE_LABEL_MAX_CHARS;
           const label = hasCaption
-            ? fullText.slice(capLabelStart, capLabelStart + Math.min(labelLen, TABLE_LABEL_MAX_CHARS)) : '';
+            ? fullText.slice(capLabelStart, cutEnd(fullText, capLabelStart, TABLE_LABEL_MAX_CHARS, capLabelEnd)) : '';
           const header = kind === 'T1' ? fullText.slice(run.start, run.headerEnd) : '';
           prefix = label !== '' && header !== '' ? `${label}\n${header}` : label + header;
           rowsStart = kind === 'T1' ? run.headerEnd + 1 : run.start;
